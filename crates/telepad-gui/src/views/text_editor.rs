@@ -509,7 +509,7 @@ fn tab_button(
     if matches!(t.state, TabState::Failed(_)) {
         label = label.color(red());
     }
-    let r = ui.selectable_label(active, label).on_hover_text(format!(
+    let r = crate::widgets::tab(ui, active, label).on_hover_text(format!(
         "{}\non {}",
         t.path,
         place(s, t.side)

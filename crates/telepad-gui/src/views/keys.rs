@@ -8,20 +8,20 @@ use telepad_core::authorized_keys::{AuthKey, KeyAction, PublicKey};
 use telepad_core::config::Access;
 
 use crate::icons::{self, label as il};
-use crate::widgets::{Act, act_button, act_small, usage_color};
+use crate::widgets::{Act, act_button, act_small, tab, tab_bar, usage_color};
 
 /// The Authorized keys page (an inner window of the workspace).
 pub fn keys_page(ui: &mut egui::Ui, m: &Model, d: &mut Drafts, out: &mut Vec<Msg>) {
     let Some(k) = &mut d.keys else { return };
-    ui.horizontal_wrapped(|ui| {
-        for (tab, icon, name) in [
+    tab_bar(ui, |ui| {
+        for (t, icon, name) in [
             (KeysTab::ByServer, icons::DESKTOP, "By server"),
             (KeysTab::ByKey, icons::KEY, "By public key"),
             (KeysTab::AddRevoke, icons::PLUS, "Add / revoke"),
             (KeysTab::MyKeys, icons::KEY, "My keys"),
         ] {
-            if ui.selectable_label(k.tab == tab, il(icon, name)).clicked() {
-                out.push(Msg::AkTab(tab));
+            if tab(ui, k.tab == t, il(icon, name)).clicked() {
+                out.push(Msg::AkTab(t));
             }
         }
         ui.separator();
@@ -42,7 +42,6 @@ pub fn keys_page(ui: &mut egui::Ui, m: &Model, d: &mut Drafts, out: &mut Vec<Msg
             ui.label(RichText::new(format!("reading {loading} host(s)…")).weak());
         }
     });
-    ui.separator();
     match k.tab {
         KeysTab::ByServer => by_server(ui, m, k, &mut d.tables, out),
         KeysTab::ByKey => by_key(ui, m, k, &mut d.tables, out),

@@ -1204,20 +1204,19 @@ pub fn stack_editor_page(
     let git = e.detail.as_ref().and_then(|x| x.git.clone());
     let dirty = editor_dirty(e, dr);
     stack_header(ui, m, e, out);
-    ui.horizontal(|ui| {
-        for (tab, label) in [
+    tab_bar(ui, |ui| {
+        for (t, label) in [
             (StackTab::Containers, il(icons::CONTAINER, "Containers")),
             (
                 StackTab::Editor,
                 il(icons::CODE, if dirty { "Editor ●" } else { "Editor" }),
             ),
         ] {
-            if ui.selectable_label(e.tab == tab, label).clicked() && e.tab != tab {
-                pt(out, PtMsg::SetTab { editor: id, tab });
+            if tab(ui, e.tab == t, label).clicked() && e.tab != t {
+                pt(out, PtMsg::SetTab { editor: id, tab: t });
             }
         }
     });
-    ui.separator();
     if e.tab == StackTab::Containers {
         containers_tab(ui, d, e, out);
         let Some(dr) = d.pt.editors.get_mut(&id) else {

@@ -32,6 +32,9 @@ pub struct Palette {
     pub title_text: Color32,
     /// Navy buttons (#218): the shown page in the sidebar, pager buttons.
     pub nav: ActColors,
+    /// Tabs that are not shown (#225): light blue in the light theme, dark
+    /// blue in the dark one; the shown tab is `nav`.
+    pub tab: ActColors,
 }
 
 /// The navy shared by both themes (#218): the dark theme's selection colour.
@@ -106,6 +109,7 @@ pub const DARK: Palette = Palette {
     title: [TITLE_ON, Color32::from_rgb(0x24, 0x28, 0x31)],
     title_text: Color32::WHITE,
     nav: NAV,
+    tab: act(0x1a2a4c, 0x243a68, 0x15223e, 0xdbe6fb),
 };
 
 pub const LIGHT: Palette = Palette {
@@ -135,6 +139,7 @@ pub const LIGHT: Palette = Palette {
     title: [TITLE_ON, Color32::from_rgb(0xe3, 0xe9, 0xf1)],
     title_text: Color32::WHITE,
     nav: NAV,
+    tab: act(0xd6e4fb, 0xbfd4f6, 0xa9c3f0, 0x1a3366),
 };
 
 /// Telepad's light theme (#86). egui's own light colours put panels, windows
@@ -538,6 +543,51 @@ pub fn side_section(ui: &mut egui::Ui, title: &str, folded: bool) {
         });
     }
     ui.add_space(2.0);
+}
+
+/// One tab of a tab bar (#225): rounded at the top only, filled light blue
+/// (light theme) or dark blue (dark theme) while not shown and navy while
+/// shown, so a tab never looks like a button. Use inside `tab_bar`.
+pub fn tab(ui: &mut egui::Ui, shown: bool, text: impl Into<egui::WidgetText>) -> egui::Response {
+    let c = if shown { pal().nav } else { pal().tab };
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = egui::vec2(12.0, 5.0);
+        let w = &mut ui.visuals_mut().widgets;
+        for (state, fill) in [
+            (&mut w.inactive, c.fill),
+            (&mut w.hovered, c.hover),
+            (&mut w.active, c.press),
+        ] {
+            state.weak_bg_fill = fill;
+            state.bg_fill = fill;
+            state.bg_stroke = egui::Stroke::NONE;
+            state.fg_stroke.color = c.text;
+            state.expansion = 0.0;
+            state.corner_radius = egui::CornerRadius {
+                nw: 6,
+                ne: 6,
+                sw: 0,
+                se: 0,
+            };
+        }
+        ui.add(egui::Button::new(text).min_size(egui::vec2(0.0, 28.0)))
+    })
+    .inner
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A row of `tab`s standing on a navy line as wide as the page (#225).
+pub fn tab_bar<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let r = ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 3.0;
+        add(ui)
+    });
+    let y = r.response.rect.bottom() + 1.0;
+    let x = ui.max_rect().x_range();
+    ui.painter()
+        .hline(x, y, egui::Stroke::new(2.0, pal().nav.fill));
+    ui.add_space(6.0);
+    r.inner
 }
 
 /// What an action button does, which sets its colour (#76).
@@ -1114,6 +1164,24 @@ mod tests {
             );
             let r = contrast(v.strong_text_color(), shown);
             assert!(r >= 4.5, "hovered page text: {r:.2}");
+        }
+        for p in [&DARK, &LIGHT] {
+            for (state, fill) in [
+                ("rest", p.tab.fill),
+                ("hover", p.tab.hover),
+                ("pressed", p.tab.press),
+            ] {
+                let r = contrast(p.tab.text, fill);
+                assert!(r >= 4.5, "tab {state}: {r:.2}");
+            }
+        }
+        // A tab is not a button (#225): its fill differs from a plain button's
+        // and from the shown tab's, and it is blue (blue above red and green).
+        for (p, v) in [(&DARK, dark_visuals()), (&LIGHT, light_visuals())] {
+            let t = p.tab.fill;
+            assert_ne!(t, v.widgets.inactive.weak_bg_fill);
+            assert_ne!(t, p.nav.fill);
+            assert!(t.b() > t.r() && t.b() > t.g(), "blue tab");
         }
         let l = light_visuals();
         assert!(
