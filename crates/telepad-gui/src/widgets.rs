@@ -411,45 +411,133 @@ pub fn drop_target(resp: &egui::Response, onto: usize, accent: Color32, out: &mu
     }
 }
 
-/// Full-width page button that reads as a button in both themes: filled with
-/// the accent colour while its page is shown, otherwise a raised fill with an
-/// accent outline that brightens on hover.
-pub fn nav_button(ui: &mut egui::Ui, shown: bool, icon: &str, text: &str) -> egui::Response {
-    ui.scope(|ui| {
-        // Navy in both themes (#218).
+/// Soft tint under an unshown sidebar page or the sidebar toggle while the
+/// mouse is on it (#224); stronger while pressed.
+pub fn side_tint(pressed: bool) -> Color32 {
+    NAV.fill.gamma_multiply(if pressed { 0.4 } else { 0.22 })
+}
+
+/// One sidebar page (#224): a flat row as wide as the sidebar with a fixed
+/// icon column and the name left-aligned, or a square icon when the sidebar
+/// is folded. The shown page is navy (#218) with an accent bar on its left
+/// edge; the others have no box and get a soft tint under the mouse.
+pub fn nav_button(
+    ui: &mut egui::Ui,
+    shown: bool,
+    icon: &str,
+    name: &str,
+    folded: bool,
+) -> egui::Response {
+    let size = if folded {
+        egui::vec2(40.0, 36.0)
+    } else {
+        egui::vec2(ui.available_width(), 34.0)
+    };
+    let (rect, resp) = if folded {
+        ui.vertical_centered(|ui| ui.allocate_exact_size(size, egui::Sense::click()))
+            .inner
+    } else {
+        ui.allocate_exact_size(size, egui::Sense::click())
+    };
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, shown, name));
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if ui.is_rect_visible(rect) {
         let nav = pal().nav;
-        let (accent, on_accent, outline) = (nav.fill, nav.text, nav.fill);
-        let strong = ui.visuals().strong_text_color();
-        let w = &mut ui.visuals_mut().widgets;
-        for (state, width) in [
-            (&mut w.inactive, 1.5),
-            (&mut w.hovered, 2.0),
-            (&mut w.active, 2.0),
-        ] {
-            state.bg_stroke = egui::Stroke::new(width, outline);
-            state.corner_radius = egui::CornerRadius::same(6);
-        }
-        w.hovered.weak_bg_fill = accent.gamma_multiply(0.35);
-        w.active.weak_bg_fill = accent.gamma_multiply(0.6);
-        // Icon only (folded sidebar, #83): a square button in the middle.
-        let label = if text.is_empty() {
-            RichText::new(icon).strong().size(18.0)
-        } else {
-            RichText::new(icons::label(icon, text)).strong().size(16.0)
+        let pressed = resp.is_pointer_button_down_on();
+        let fill = match (shown, pressed, resp.hovered()) {
+            (true, true, _) => nav.press,
+            (true, false, true) => nav.hover,
+            (true, false, false) => nav.fill,
+            (false, p, true) => side_tint(p),
+            (false, _, false) => Color32::TRANSPARENT,
         };
-        let button = if shown {
-            egui::Button::new(label.color(on_accent)).fill(accent)
+        let painter = ui.painter();
+        painter.rect_filled(rect, 6.0, fill);
+        let v = ui.visuals();
+        let (icon_c, text_c) = if shown {
+            (nav.text, nav.text)
+        } else if resp.hovered() {
+            (v.strong_text_color(), v.strong_text_color())
         } else {
-            egui::Button::new(label.color(strong))
+            (v.text_color(), v.strong_text_color())
         };
-        if text.is_empty() {
-            ui.vertical_centered(|ui| ui.add(button.min_size(egui::vec2(40.0, 36.0))))
-                .inner
+        let icon_x = if folded {
+            rect.center().x
         } else {
-            ui.add(button.min_size(egui::vec2(ui.available_width(), 36.0)))
+            if shown {
+                let bar = egui::Rect::from_min_size(
+                    rect.min + egui::vec2(0.0, 8.0),
+                    egui::vec2(3.0, rect.height() - 16.0),
+                );
+                painter.rect_filled(bar, 1.5, HEAD.line);
+            }
+            rect.left() + 22.0
+        };
+        painter.text(
+            egui::pos2(icon_x, rect.center().y),
+            egui::Align2::CENTER_CENTER,
+            icon,
+            egui::FontId::proportional(18.0),
+            icon_c,
+        );
+        if !folded {
+            painter.with_clip_rect(rect.shrink(2.0)).text(
+                egui::pos2(rect.left() + 42.0, rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                name,
+                egui::FontId::proportional(14.5),
+                text_c,
+            );
         }
-    })
-    .inner
+    }
+    if folded {
+        resp.on_hover_text(name)
+    } else {
+        resp
+    }
+}
+
+/// The sidebar's show names / icons only button (#224): a square icon button
+/// without a box, tinted under the mouse like the pages.
+pub fn side_toggle(ui: &mut egui::Ui, icon: &str, tip: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(34.0, 32.0), egui::Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
+    let resp = resp
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(tip);
+    if ui.is_rect_visible(rect) {
+        let pressed = resp.is_pointer_button_down_on();
+        let v = ui.visuals();
+        let color = if resp.hovered() {
+            ui.painter().rect_filled(rect, 6.0, side_tint(pressed));
+            v.strong_text_color()
+        } else {
+            v.text_color()
+        };
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            icon,
+            egui::FontId::proportional(19.0),
+            color,
+        );
+    }
+    resp
+}
+
+/// A small heading over a group of sidebar pages (#224); a thin line when the
+/// sidebar is folded.
+pub fn side_section(ui: &mut egui::Ui, title: &str, folded: bool) {
+    ui.add_space(8.0);
+    if folded {
+        ui.separator();
+    } else {
+        ui.horizontal(|ui| {
+            ui.add_space(10.0);
+            ui.label(RichText::new(title.to_uppercase()).small().strong().weak());
+        });
+    }
+    ui.add_space(2.0);
 }
 
 /// What an action button does, which sets its colour (#76).
@@ -1014,8 +1102,8 @@ mod tests {
                 let r = contrast(p.nav.text, fill);
                 assert!(r >= 4.5, "nav {state}: {r:.2}");
             }
-            // Unshown sidebar pages: strong text on the hover tint.
-            let tint = p.nav.fill.gamma_multiply(0.35);
+            // Unshown sidebar pages: strong text on the pressed tint (#224).
+            let tint = side_tint(true);
             let under = v.panel_fill;
             let a = f32::from(tint.a()) / 255.0;
             let mix = |t: u8, u: u8| (f32::from(t) + f32::from(u) * (1.0 - a)) as u8;

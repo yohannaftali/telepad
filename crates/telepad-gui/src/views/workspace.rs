@@ -14,7 +14,7 @@ use telepad_app::{Drafts, Model, Msg};
 use telepad_core::config::SetKind;
 
 use crate::icons::{self, label as il};
-use crate::widgets::nav_button;
+use crate::widgets::{nav_button, side_section, side_toggle};
 
 const TITLE_H: f32 = 28.0;
 const STRIP_H: f32 = 32.0;
@@ -153,125 +153,155 @@ fn default_size(w: Win) -> Vec2 {
 // ---------------------------------------------------------------- sidebar
 
 pub fn sidebar(ui: &mut egui::Ui, m: &Model, out: &mut Vec<Msg>) {
-    let collapsed = m.ws.sidebar_collapsed;
-    ui.add_space(4.0);
-    let (icon, tip) = if collapsed {
-        (icons::CARET_RIGHT, "Show page names")
+    let folded = m.ws.sidebar_collapsed;
+    ui.add_space(6.0);
+    let tip = if folded {
+        "Show page names"
     } else {
-        (icons::CARET_LEFT, "Icons only")
+        "Icons only"
     };
     let toggle = |ui: &mut egui::Ui, out: &mut Vec<Msg>| {
-        if ui
-            .button(format!("{} {icon}", icons::SIDEBAR))
-            .on_hover_text(tip)
-            .clicked()
-        {
-            ws(out, WsMsg::SetSidebarCollapsed(!collapsed));
+        if side_toggle(ui, icons::SIDEBAR, tip).clicked() {
+            ws(out, WsMsg::SetSidebarCollapsed(!folded));
         }
     };
-    if collapsed {
+    if folded {
         ui.vertical_centered(|ui| toggle(ui, out));
     } else {
         ui.horizontal(|ui| {
             toggle(ui, out);
-            ui.label(RichText::new("Pages").weak());
+            ui.label(RichText::new("Pages").strong());
         });
     }
-    ui.add_space(6.0);
-    let text = |t: &'static str| if collapsed { "" } else { t };
     let focused = m.ws.focused;
     let shown = |w: Win| focused == Some(w) && m.ws.is_open(w);
+    // This computer's file window (#224), when it is open.
+    let local_files = m
+        .files
+        .iter()
+        .find(|s| s.host.alias == telepad_core::config::LOCAL_ALIAS)
+        .map(|s| Win::Files(s.id));
 
-    for (w, icon, name, tip) in [
+    // (window shown, icon, name, tip, what a click sends)
+    type Page = (bool, &'static str, &'static str, &'static str, Msg);
+    let open = |w: Win| Msg::Ws(WsMsg::Open(w));
+    let sections: [(&str, Vec<Page>); 3] = [
         (
-            Win::MyComputer,
-            icons::DESKTOP,
-            "My Computer",
-            "This computer: system, usage, disks, network, Docker, ports; Terminal and Files",
+            "Monitor",
+            vec![
+                (
+                    shown(Win::MyComputer),
+                    icons::DESKTOP,
+                    "My Computer",
+                    "This computer: system, usage, disks, network, Docker, ports; Terminal and Files",
+                    open(Win::MyComputer),
+                ),
+                (
+                    shown(Win::Sets(SetKind::Group)),
+                    icons::FOLDERS,
+                    "Groups",
+                    "Your host groups (and Ungrouped); open one for its hosts",
+                    open(Win::Sets(SetKind::Group)),
+                ),
+                (
+                    shown(Win::Sets(SetKind::Cluster)),
+                    icons::CIRCLES_THREE,
+                    "Clusters",
+                    "Your host clusters (separate from groups); open one for its hosts",
+                    open(Win::Sets(SetKind::Cluster)),
+                ),
+                (
+                    shown(Win::Overview),
+                    icons::OVERVIEW,
+                    "Hosts",
+                    "All hosts as a table or cards; SSH and Files per host",
+                    open(Win::Overview),
+                ),
+            ],
         ),
         (
-            Win::Sets(SetKind::Group),
-            icons::FOLDERS,
-            "Groups",
-            "Your host groups (and Ungrouped); open one for its hosts",
+            "Containers",
+            vec![
+                (
+                    shown(Win::Docker),
+                    icons::CONTAINER,
+                    "Docker / Podman",
+                    "Containers of all hosts, grouped by stack",
+                    open(Win::Docker),
+                ),
+                (
+                    shown(Win::Kube),
+                    icons::NETWORK,
+                    "Kubernetes",
+                    "Kubernetes clusters found on your hosts",
+                    open(Win::Kube),
+                ),
+                (
+                    shown(Win::Swarm),
+                    icons::STACK,
+                    "Docker Swarm",
+                    "Docker Swarm clusters found on your hosts",
+                    open(Win::Swarm),
+                ),
+                (
+                    shown(Win::Portainers),
+                    super::portainer::ICON,
+                    "Portainers",
+                    "Your Portainer servers, their environments and stacks",
+                    Msg::Portainer(telepad_app::portainer::PtMsg::OpenList),
+                ),
+            ],
         ),
         (
-            Win::Sets(SetKind::Cluster),
-            icons::CIRCLES_THREE,
-            "Clusters",
-            "Your host clusters (separate from groups); open one for its hosts",
+            "Tools",
+            vec![
+                (
+                    local_files.is_some_and(shown),
+                    icons::FOLDER_OPEN,
+                    "This computer files",
+                    "Browse this computer's folders side by side and copy between them",
+                    Msg::Files(telepad_app::files::FmMsg::Open(
+                        telepad_core::config::LOCAL_ALIAS.to_string(),
+                    )),
+                ),
+                (
+                    shown(Win::Keys),
+                    icons::KEY,
+                    "Authorized keys",
+                    "The keys on each server, by server or by key; add or revoke",
+                    if m.ws.is_open(Win::Keys) {
+                        open(Win::Keys)
+                    } else {
+                        Msg::KeysOpen
+                    },
+                ),
+                (
+                    shown(Win::HostSync),
+                    icons::SYNC,
+                    "Host Management",
+                    "Compare and sync with an OpenSSH config",
+                    if m.ws.is_open(Win::HostSync) {
+                        open(Win::HostSync)
+                    } else {
+                        Msg::HostSync(telepad_app::hostsync::HsMsg::Open)
+                    },
+                ),
+            ],
         ),
-        (
-            Win::Overview,
-            icons::OVERVIEW,
-            "Hosts",
-            "All hosts as a table or cards; SSH and Files per host",
-        ),
-        (
-            Win::Docker,
-            icons::CONTAINER,
-            "Docker / Podman",
-            "Containers of all hosts, grouped by stack",
-        ),
-        (
-            Win::Kube,
-            icons::NETWORK,
-            "Kubernetes",
-            "Kubernetes clusters found on your hosts",
-        ),
-        (
-            Win::Swarm,
-            icons::STACK,
-            "Docker Swarm",
-            "Docker Swarm clusters found on your hosts",
-        ),
-    ] {
-        if nav_button(ui, shown(w), icon, text(name))
-            .on_hover_text(format!("{name}: {tip}"))
-            .clicked()
-        {
-            ws(out, WsMsg::Open(w));
-        }
-        ui.add_space(3.0);
-    }
-    if nav_button(
-        ui,
-        shown(Win::Portainers),
-        super::portainer::ICON,
-        text("Portainers"),
-    )
-    .on_hover_text("Portainers: your Portainer servers, their environments and stacks (read-only)")
-    .clicked()
-    {
-        out.push(Msg::Portainer(telepad_app::portainer::PtMsg::OpenList));
-    }
-    ui.add_space(3.0);
-    if nav_button(ui, shown(Win::Keys), icons::KEY, text("Authorized keys"))
-        .on_hover_text(
-            "Authorized keys: the keys on each server, by server or by key; add or revoke",
-        )
-        .clicked()
-    {
-        if m.ws.is_open(Win::Keys) {
-            ws(out, WsMsg::Open(Win::Keys));
-        } else {
-            out.push(Msg::KeysOpen);
-        }
-    }
-    ui.add_space(3.0);
-    if nav_button(
-        ui,
-        shown(Win::HostSync),
-        icons::SYNC,
-        text("Host Management"),
-    )
-    .on_hover_text("Host Management: compare and sync with an OpenSSH config")
-    .clicked()
-    {
-        if m.ws.is_open(Win::HostSync) {
-            ws(out, WsMsg::Open(Win::HostSync));
-        } else {
-            out.push(Msg::HostSync(telepad_app::hostsync::HsMsg::Open));
+    ];
+    for (title, pages) in sections {
+        side_section(ui, title, folded);
+        for (on, icon, name, tip, msg) in pages {
+            let r = nav_button(ui, on, icon, name, folded);
+            let r = if folded {
+                r
+            } else {
+                r.on_hover_text(format!("{name}: {tip}"))
+            };
+            if r.clicked() {
+                out.push(msg);
+            }
+            ui.add_space(2.0);
         }
     }
 }
