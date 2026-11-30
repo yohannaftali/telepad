@@ -395,6 +395,6 @@ the updater sets the execute bit on `telepad-check` (`platform::make_executable`
 | #216 | feat(sensors): Graphics section — VRAM size and use, GPU load, driver, every adapter | closed | 2026-11-30 |
 | #218 | fix(ui): light theme table headers, title bars, sidebar page and pager buttons in the dark theme's navy | closed | 2026-11-30 |
 | #223 | fix(ui): table filter box padded inside its row, same height as the Groups search box, own blue filter row; pointer cursor on links and buttons | open | 2026-11-30 |
-| #224 | feat(ui): sidebar shortcut to this computer files below Portainers; modern sidebar buttons and toggle | open | 2026-11-30 |
-| #225 | fix(ui): tab bars look like tabs - light / dark blue inactive tabs, shared tab widget (Authorized keys, database, Stack page) | open | 2026-11-30 |
-| #226 | feat(config): Config page - every config file and database, edit by form or JSON, export / import all settings as a zip | open | 2026-11-30 |
+| #224 | feat(ui): sidebar shortcut to this computer files below Portainers; modern sidebar buttons and toggle | ready-for-review | 2026-11-30 |
+| #225 | fix(ui): tab bars look like tabs - light / dark blue inactive tabs, shared tab widget (Authorized keys, database, Stack page) | ready-for-review | 2026-11-30 |
+| #226 | feat(config): Config page - every config file and database, edit by form or JSON, export / import all settings as a zip | ready-for-review | 2026-11-30 |
