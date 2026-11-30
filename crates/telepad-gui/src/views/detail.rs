@@ -446,6 +446,13 @@ fn report_body(
             section(ui, &il(icons::THERMOMETER, "Sensors"));
             sensors(ui, r, host, alias, d, out);
 
+            // Graphics adapters (#216); none on a typical VM or server.
+            let gpus = r.graphics();
+            if !gpus.is_empty() {
+                section(ui, &il(icons::MONITOR, "Graphics"));
+                graphics(ui, &gpus, alias, d, out);
+            }
+
             section(ui, &il(icons::CONTAINER, "Docker"));
             match &r.docker.unavailable {
                 Some(why) => {
@@ -587,6 +594,62 @@ fn network(
 }
 
 /// Installed programs of My Computer (#211).
+/// The Graphics table (#216): one row per adapter; a cell stays empty when
+/// its source does not report it.
+fn graphics(
+    ui: &mut egui::Ui,
+    gpus: &[telepad_core::gpu::Gpu],
+    alias: &str,
+    d: &mut telepad_app::Drafts,
+    out: &mut Vec<Msg>,
+) {
+    use crate::table::{self, Col, Spec};
+    let cols = [
+        Col::new("Name").initial(320.0),
+        Col::new("Driver").initial(140.0),
+        Col::new("VRAM")
+            .initial(110.0)
+            .tip("Memory on the graphics card"),
+        Col::new("VRAM used")
+            .initial(140.0)
+            .tip("NVIDIA (nvidia-smi) and AMD on Linux (amdgpu) only"),
+        Col::new("GPU load")
+            .initial(90.0)
+            .tip("NVIDIA (nvidia-smi) and AMD on Linux (amdgpu) only"),
+        Col::new("Power").remainder().tip("Draw / limit (NVIDIA)"),
+    ];
+    let cells: Vec<Vec<String>> = gpus
+        .iter()
+        .map(|g| {
+            vec![
+                g.name.clone(),
+                g.driver.clone(),
+                g.vram_text(),
+                g.used_text(),
+                g.load_text(),
+                g.power_text(),
+            ]
+        })
+        .collect();
+    let title = format!("Graphics of {alias}");
+    let st = table::state(d, format!("gpus:{alias}"));
+    let o = table::show(
+        ui,
+        &Spec::new(("gpus", alias), &title, &cols),
+        st,
+        &cells,
+        |ui, ev| {
+            if let table::Ev::Cell { row, col } = ev {
+                match col {
+                    1 => table::mono(ui, &cells[row][col]),
+                    c => table::text(ui, &cells[row][c]),
+                }
+            }
+        },
+    );
+    out.extend(o.msgs);
+}
+
 fn installed_apps(
     ui: &mut egui::Ui,
     apps: &[telepad_core::model::App],

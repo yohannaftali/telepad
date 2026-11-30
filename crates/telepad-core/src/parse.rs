@@ -81,6 +81,9 @@ pub fn parse_report(output: &str) -> HostReport {
     r.addresses = parse_ip(get("IPADDR"));
     r.sensors = parse_sensors(get("THERMAL"), get("HWMON"));
     r.sensors.extend(parse_nvidia(get("NVIDIA")));
+    r.gpus = crate::gpu::parse_gpuinfo(get("GPUINFO"));
+    r.gpu_live = crate::gpu::parse_nvidia_gpus(get("NVIDIA"));
+    r.gpu_live.extend(crate::gpu::parse_gpuload(get("GPULOAD")));
     let (has_bmc, bmc_error, bmc) = parse_ipmi(get("IPMI"));
     r.has_bmc = has_bmc;
     r.bmc_error = bmc_error;
@@ -373,7 +376,12 @@ pub fn parse_nvidia(lines: &[String]) -> Vec<Sensor> {
         let Ok(index) = p[0].parse::<u32>() else {
             continue;
         };
-        let n = p.len();
+        // #216 asks for six more fields after these five (bus id first).
+        let n = if p.len() >= 11 && crate::gpu::is_bus_id(p[p.len() - 6]) {
+            p.len() - 6
+        } else {
+            p.len()
+        };
         let name = p[1..n - 3].join(", ");
         let chip = format!("GPU {index}");
         let num = |v: &str| v.parse::<f32>().ok().filter(|x| x.is_finite());

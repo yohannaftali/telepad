@@ -43,6 +43,17 @@ pub struct HostReport {
     pub security: Option<Security>,
     /// Installed programs of My Computer on Windows (#211); `None` = not read.
     pub apps: Option<Vec<App>>,
+    /// Graphics adapters (#216), daily tier: name, bus, driver, VRAM size.
+    pub gpus: Vec<crate::gpu::Gpu>,
+    /// Graphics readings of this round (#216): `nvidia-smi`, `amdgpu`.
+    pub gpu_live: Vec<crate::gpu::Gpu>,
+}
+
+impl HostReport {
+    /// The Graphics section (#216): adapters joined with this round's readings.
+    pub fn graphics(&self) -> Vec<crate::gpu::Gpu> {
+        crate::gpu::graphics(&self.gpus, &self.gpu_live)
+    }
 }
 
 /// Windows Security of this computer (#211), as Windows Security shows it.

@@ -2,6 +2,12 @@
 
 Newest first.
 
+## [2026-11-30] — feat(sensors): Graphics section — VRAM, load, driver, every adapter (#216)
+- Issue #216 addressed on GitHub: new `gpu.rs`; script `===GPUINFO===` (daily: sysfs drm + lspci, macOS system_profiler) and `===GPULOAD===` (live: amdgpu); `nvidia-smi` asks bus id, driver, memory, load and power limit (falls back to the #193 query); Windows: WMI adapters + display class registry VRAM (slow tier, `keep_slow`); `HostReport::gpus` / `gpu_live` / `graphics()`, `StaticFacts::gpus`; Graphics table on host page and My Computer; `telepad-check` `GPU` lines
+- Files: core `gpu.rs`, `lib.rs`, `model.rs`, `parse.rs`, `script.sh`, `strategy.rs`, `local.rs`, `local/sensors.rs`; check `main.rs`; gui `views/detail.rs`; docs
+- Verified: fmt, clippy, tests (sysfs / BMC / VM filtering, macOS, nvidia extended + old, amdgpu join, Windows registry join, texts); `telepad-check --local` on Windows 11: RTX 3070 Ti 8.0 GiB / used / load / 10.6 W / 310 W, AMD Radeon 512 MiB; demo hosts (Alpine containers) show no section; GUI Graphics table present (read through UI Automation)
+- Not verified: a Linux host with an AMD or NVIDIA card, macOS, an old NVIDIA driver (unit tests only); no manual screenshot of the section (the desktop was locked, input blocked)
+
 ## [2026-11-30] — fix(ui): light theme table headers, title bars, sidebar page and pager buttons in the dark theme's navy
 - Issue #218 created on GitHub
 - Scope: telepad-gui (widgets, workspace, table)
