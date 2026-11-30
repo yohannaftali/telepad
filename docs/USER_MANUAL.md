@@ -306,8 +306,12 @@ setting, the default), **Light** and **Dark**. The choice is saved in the databa
 theme uses a blue-grey (slate) background, sidebar and top bar behind white windows with a
 border, and blue-grey buttons and input boxes, so every layer stands apart (#167). Both themes
 share one navy blue with white text (#218) for the table headers, the title bar of the window
-in front (windows behind keep a light title bar), the shown page's button in the sidebar and
-the pager buttons under paged tables. The dark theme also uses dark blue for the selection;
+in front (windows behind keep a light title bar), the shown page's button in the sidebar,
+the shown tab of a tab bar and the pager buttons under paged tables. Tabs (Authorized keys,
+the database window, query and result tabs, a file window's Transfers / History, the Stack
+page, the editor's files) have rounded top corners and stand on a navy line; tabs that are not
+shown are light blue in the light theme and dark blue in the dark theme, so a tab never looks
+like a button (#225). The dark theme also uses dark blue for the selection;
 the light theme keeps a light blue selection with dark text. Text is near white in the dark theme and near black in the light one;
 secondary text (hints, "updated … ago", notes, status lines) is a lighter / darker grey that
 still meets a 4.5 : 1 contrast on every background (#181).

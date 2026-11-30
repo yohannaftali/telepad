@@ -476,7 +476,7 @@ fn browser(
         .default_size(270.0)
         .show(ui, |ui| tree(ui, s, d, out));
     egui::CentralPanel::default().show(ui, |ui| {
-        ui.horizontal(|ui| {
+        crate::widgets::tab_bar(ui, |ui| {
             for tab in DbTab::ALL {
                 let text = match tab {
                     DbTab::Table | DbTab::Data => match &s.data.table {
@@ -499,12 +499,11 @@ fn browser(
                     DbTab::Data => icons::ROWS,
                     DbTab::Query => icons::CODE,
                 };
-                if ui.selectable_label(s.tab == tab, il(icon, &text)).clicked() {
+                if crate::widgets::tab(ui, s.tab == tab, il(icon, &text)).clicked() {
                     send(out, DbMsg::Tab(id, tab));
                 }
             }
         });
-        ui.separator();
         match s.tab {
             DbTab::Host => host_tab(ui, s, tables, out),
             DbTab::Database => database_tab(ui, s, tables, out),
@@ -2142,13 +2141,13 @@ fn query_tab(
     while d.queries.len() < s.queries.len() {
         d.queries.push(String::new());
     }
-    ui.horizontal(|ui| {
+    crate::widgets::tab_bar(ui, |ui| {
         for i in 0..s.queries.len() {
             let mut t = format!("Query {}", i + 1);
             if s.queries[i].running {
                 t.push_str(" …");
             }
-            if ui.selectable_label(s.query_tab == i, t).clicked() {
+            if crate::widgets::tab(ui, s.query_tab == i, t).clicked() {
                 send(out, DbMsg::QuerySelect { id, tab: i });
             }
         }
@@ -2269,7 +2268,7 @@ fn query_tab(
     if q.results.is_empty() {
         return;
     }
-    ui.horizontal_wrapped(|ui| {
+    crate::widgets::tab_bar(ui, |ui| {
         for (i, r) in q.results.iter().enumerate() {
             let label = match (&r.error, &r.grid, r.affected) {
                 (Some(_), _, _) => format!("{} Error", icons::X_CIRCLE),
@@ -2277,7 +2276,7 @@ fn query_tab(
                 (None, None, Some(n)) => format!("Result {} ({n} affected)", i + 1),
                 _ => format!("Result {}", i + 1),
             };
-            if ui.selectable_label(q.shown == i, label).clicked() {
+            if crate::widgets::tab(ui, q.shown == i, label).clicked() {
                 send(out, DbMsg::QueryResultTab { id, shown: i });
             }
         }

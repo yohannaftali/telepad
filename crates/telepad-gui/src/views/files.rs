@@ -772,17 +772,10 @@ fn queue(
             );
         }
         ui.separator();
-        if ui
-            .selectable_label(!d.show_history, RichText::new("Transfers").strong())
-            .clicked()
-        {
+        if crate::widgets::tab(ui, !d.show_history, "Transfers").clicked() {
             d.show_history = false;
         }
-        if ui
-            .selectable_label(
-                d.show_history,
-                RichText::new(format!("History ({})", s.history.len())).strong(),
-            )
+        if crate::widgets::tab(ui, d.show_history, format!("History ({})", s.history.len()))
             .on_hover_text(
                 "Every transfer and file operation on this host, also from earlier sessions",
             )
