@@ -1227,6 +1227,8 @@ SQLite databases; **JSON** is only the form you edit and export (Telepad does no
 Passwords and tokens stay in the OS password store and private keys in their files: they are
 never shown, exported or imported here.
 
+![The Config page: every configuration file with its size, time, schema and kind](images/config.png)
+
 The page has three tabs:
 
 - **Files**: `telepad.db` (hosts, groups, clusters, Remote Desktop settings, Portainers,
