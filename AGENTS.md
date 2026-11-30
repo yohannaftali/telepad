@@ -387,3 +387,4 @@ the updater sets the execute bit on `telepad-check` (`platform::make_executable`
 | #205 | feat(editor): keyboard shortcut profiles — VS Code, Sublime, JetBrains, Notepad++, Emacs, nano — with go to line, matching bracket, copy all | closed | 2026-11-27 |
 | #211 | feat(local): My Computer — Windows security and update status, installed applications | closed | 2026-11-27 |
 | #216 | feat(sensors): Graphics section — VRAM size and use, GPU load, driver, every adapter | open | 2026-11-30 |
+| #218 | fix(ui): light theme table headers, title bars, sidebar page and pager buttons in the dark theme's navy | open | 2026-11-30 |

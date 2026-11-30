@@ -2,6 +2,11 @@
 
 Newest first.
 
+## [2026-11-30] — fix(ui): light theme table headers, title bars, sidebar page and pager buttons in the dark theme's navy
+- Issue #218 created on GitHub
+- Scope: telepad-gui (widgets, workspace, table)
+- Labels: enhancement
+
 ## [2026-11-30] — feat(sensors): Graphics section — VRAM size and use, GPU load, driver, every adapter
 - Issue #216 created on GitHub
 - Scope: telepad-core (sensors / script.sh / parse), telepad-gui (detail), telepad-check
