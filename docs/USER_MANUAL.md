@@ -67,7 +67,7 @@ Pages            | +-[Hosts]-[Docker / Podman]---------- _ □ × ⧉ + |
 | Area | What it shows |
 |---|---|
 | **Top bar** | **Refresh all**, the **workspace** dropdown and the **window picker** (the window in front and how many are open; see below), **Arrange**, up/down/total counts, a spinner while hosts load, an **Update X available** button when a new release exists, and at the top right the **☰** menu (**Settings ▸ Theme**, **Update Strategy…**, **Software update…**; Host Management and Authorized keys are in the sidebar, adding, importing and exporting hosts is on the Host Management page) |
-| **Pages** (left sidebar) | One row per page in three sections: **Monitor** (**My Computer**, **Groups**, **Clusters**, **Hosts**), **Containers** (**Docker / Podman**, **Kubernetes**, **Docker Swarm**, **Portainers**) and **Tools** (**This computer files**, **Authorized keys**, **Host Management**). The page in front is navy with a blue bar on its left edge; the others light up under the mouse. **This computer files** opens the file window of this computer (both panes this computer, the same as **Open files…** on My Computer). Host file and database windows open from a host: right-click its row, or use its window or a container's menu. The **▯** button at the top folds the sidebar to centred icons (sections become thin lines, the page name shows on hover); Telepad remembers it |
+| **Pages** (left sidebar) | One row per page in three sections: **Monitor** (**My Computer**, **Groups**, **Clusters**, **Hosts**), **Containers** (**Docker / Podman**, **Kubernetes**, **Docker Swarm**, **Portainers**) and **Tools** (**This computer files**, **Authorized keys**, **Host Management**, **Config**). The page in front is navy with a blue bar on its left edge; the others light up under the mouse. **This computer files** opens the file window of this computer (both panes this computer, the same as **Open files…** on My Computer). Host file and database windows open from a host: right-click its row, or use its window or a container's menu. The **▯** button at the top folds the sidebar to centred icons (sections become thin lines, the page name shows on hover); Telepad remembers it |
 | **Workspace** | The open windows. Minimized windows wait in a strip at its bottom |
 | **Status bar** (bottom) | Path of the database in use (hover: the generated ssh config), the Telepad version, and short messages |
 
@@ -1216,7 +1216,67 @@ side (sidebar → **Host Management**): the **Import** menu and **Export…**.
   created on import).
 
 `telepad.db` is a normal SQLite file: back it up by copying it while Telepad is closed,
-or use Export. You can also inspect it with any SQLite tool.
+or use Export (hosts) or [Config → Export all…](#config-all-settings-export--import) (every
+setting). You can also inspect it with any SQLite tool.
+
+## Config (all settings, export / import)
+
+**Config** (sidebar, below **Host Management**) shows every file Telepad keeps its
+configuration in and lets you change it in one place. Telepad stores its configuration in
+SQLite databases; **JSON** is only the form you edit and export (Telepad does not use TOML).
+Passwords and tokens stay in the OS password store and private keys in their files: they are
+never shown, exported or imported here.
+
+![The Config page: every configuration file with its size, time, schema and kind](images/config.png)
+
+The page has three tabs:
+
+- **Files**: `telepad.db` (hosts, groups, clusters, Remote Desktop settings, Portainers,
+  database connections, settings), `preference.db` (workspaces), `update.db` (Update
+  Strategy, paused hosts, last known info), `history.db` (transfer / SQL / Portainer log),
+  the generated `telepad.ssh_config`, `.env` (the fallback key path) and, when there is one,
+  the OpenSSH `config` the first start imported. Each row shows the size, when it changed
+  (UTC), the schema version of a database, whether Telepad changes it here (**editable**),
+  only reads it (**read-only**) or does not find it (**not there**), the full path and
+  **Open folder**.
+- **Settings**: a form with **Appearance** (theme, sidebar icons only, Hosts as cards,
+  editor colours and keys), **Software update** (check, repository, install automatically),
+  **SSH** (fallback key = `SSH_IDENTITY_FILE` in `.env`, used after Telepad restarts; the
+  Host Management file) and **Database connections** (user, database, Read-only of each saved
+  connection; passwords stay in the OS store). **On their own pages** lists hosts, groups,
+  clusters, Portainers and the Update Strategy with **Open** buttons; workspaces are in the
+  workspace menu of the top bar. The tab shows **●** while it has changes; **Revert** drops
+  them.
+- **JSON**: the whole configuration as one document (`"format": "telepad/config"`) in
+  Telepad's editor, with find, go to line and JSON colours. **Save…** checks the whole
+  document first: a JSON mistake is listed with its line, and invalid values (a host twice, a
+  Portainer on a host that does not exist, an interval outside the Update Strategy limits, an
+  unknown current workspace, …) are listed by name. Nothing is written while there is a
+  problem. A JSON save works as **Replace**: what you delete in the document is removed
+  (for example a saved database connection).
+
+**Save…** (form or JSON) and **Import…** never write at once. A preview lists, per area
+(Hosts, Global OpenSSH options, Groups, Clusters, Remote Desktop settings, Portainers,
+Settings, Database connections, Workspaces, Update Strategy, Paused hosts, Fallback key), how
+many items are added, changed and removed. **Apply** (red when something is removed) first
+copies `telepad.db`, `preference.db` and `update.db` (and `history.db` when history comes
+in) to `<file>.telepad-<date>-<time>.bak` next to them, readable by you only, then writes.
+The result lists the backups with **Open folder**. If writing fails, the preview comes back
+with the error.
+
+**Export all…** writes `telepad-config-<date>.zip` with `manifest.json` (Telepad version,
+schema versions, time) and `config.json` (the JSON tab's document); tick **with history** to
+add `history.json`. **Import…** reads such a zip (other zips, and zips from a newer Telepad
+whose format this one cannot read, are refused) and shows the preview with **Merge** (add
+new items, update existing ones, keep the rest; the workspace you are in stays) or
+**Replace** (make the configuration exactly the file). History entries are added once each.
+When the imported layout of your workspace differs from the screen, its windows open as
+when you switch workspaces (with the same question if something unsaved would go). After an
+import the page lists what to do by hand on this computer: database passwords and Portainer
+tokens to enter again, and key files (IdentityFile, fallback key) that are not here.
+
+`telepad-check --export-config <file.zip> [--with-history]` writes the same zip without the
+GUI, for scheduled backups.
 
 ## Host Management (compare with an OpenSSH config)
 
@@ -2110,6 +2170,7 @@ telepad-check.exe web01 nas01 --json     # selected hosts, JSON
 telepad-check.exe --check-update         # newer release on GitHub?
 telepad-check.exe --logins web01         # SSH logins from the host's journal (Log info)
 telepad-check.exe --local [--json]       # this computer, as My Computer reads it
+telepad-check.exe --export-config C:ackup	elepad.zip [--with-history]  # all settings as a zip
 ```
 
 `telepad-check` exits 0 when every host answered and non-zero otherwise, so it fits in

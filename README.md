@@ -254,6 +254,7 @@ The **top bar** holds the tools for those windows:
 | **Portainers** | Your Portainer servers: add / edit / delete with an API token, status and version; click one for its environments, stacks and containers; start, stop, delete and edit stacks (compose file, variables, Update) and run container actions (the risky ones ask first) |
 | **Authorized keys** | Who can log in with which SSH key: by server or by key, grouped by the `#` comment lines in `authorized_keys`. Add or revoke a key on many servers at once (you type `add` / `revoke` to confirm), or edit the file |
 | **Host Management** | **Add host…**, **Import** (from a file, `~/.ssh/config` or pasted text) and **Export…**; compare Telepad's hosts with `~/.ssh/config` and copy, edit or delete hosts on either side |
+| **Config** | Every file Telepad keeps its configuration in; edit the settings as a form or as one JSON document (previewed, backed up, then applied); **Export all…** / **Import…** every setting as one zip to move Telepad to another computer (never a password, token or key) |
 
 ![Authorized keys, by server](docs/images/authorized-keys.png)
 

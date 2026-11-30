@@ -4,6 +4,7 @@
 
 mod cards;
 mod cluster;
+mod config;
 mod confirm;
 mod database;
 mod detail;
@@ -152,6 +153,7 @@ fn page(
         Win::Db(id) => database::db_page(ui, m, d, id, out),
         Win::Editor(id) => text_editor::editor_page(ui, m, d, id, focused, out),
         Win::Logins(id) => logins::logins_page(ui, m, d, id, out),
+        Win::Config => config::config_page(ui, m, d, focused, out),
     }
 }
 

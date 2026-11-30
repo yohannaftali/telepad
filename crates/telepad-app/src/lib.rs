@@ -9,6 +9,7 @@
 //!
 //! This crate does not depend on any GUI toolkit.
 
+pub mod config;
 pub mod db;
 pub mod editor;
 pub mod files;
@@ -42,6 +43,8 @@ pub use update::{background_transfers, leave_losses, update};
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_config;
 #[cfg(test)]
 mod tests_db;
 #[cfg(test)]

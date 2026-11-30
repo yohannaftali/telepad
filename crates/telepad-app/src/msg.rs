@@ -294,6 +294,8 @@ pub enum Msg {
     Sets(crate::sets::StMsg),
     /// Portainers (#171).
     Portainer(crate::portainer::PtMsg),
+    /// Config page (#226).
+    Config(crate::config::CfgMsg),
     /// Table menu exports (#153).
     Table(crate::grid::TableMsg),
 }
@@ -429,6 +431,8 @@ pub enum Effect {
     Sets(crate::sets::StEffect),
     /// Portainers (#171): store changes, tokens, reads through a tunnel.
     Portainer(crate::portainer::PtEffect),
+    /// Config page (#226): read, export, import, apply.
+    Config(crate::config::CfgEffect),
     /// Read this computer (#129, background) → [`Msg::LocalCollected`];
     /// `slow`: also Windows Update and installed programs (#211).
     CollectLocal {

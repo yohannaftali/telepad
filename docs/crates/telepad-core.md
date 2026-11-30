@@ -49,6 +49,7 @@ outside libraries: [DEPENDENCIES.md](../DEPENDENCIES.md)
 | `prefs.rs` | `preference.db`: named workspaces and their layouts |
 | `history.rs` | `history.db`: log of transfers, file operations, SQL and Portainer changes; trimming, `mask_secrets`, CSV export |
 | `strategy.rs` | `update.db`: Update Strategy (intervals, pause), last known static / slow facts, paused hosts |
+| `config_bundle.rs` | Config page (#226): `Paths` (every config file, `for_db`), `TelepadConfig` (one JSON document: inventory, settings, database connections, workspaces, strategy, fallback key; `collect`, `to_json`, `parse` + `validate` → `Problem` with line), `preview` (`AreaChange` per area, Merge / Replace), `apply_store` (telepad.db + `.env`), `merge_workspaces` / `merge_paused` (written by the caller's writer threads), `after_import_notes`, `files` (`ConfigFile`), `backup` (`VACUUM INTO` `<file>.telepad-<stamp>.bak`, owner-only), zip `export_zip` / `read_zip` (`Manifest`, 64 MiB per entry), `export_headless` (`telepad-check --export-config`); never a password, token or key |
 
 ### Collection
 

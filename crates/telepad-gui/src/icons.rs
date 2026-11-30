@@ -81,6 +81,8 @@ pub const X: &str = "\u{e4f6}";
 pub const SIDEBAR: &str = "\u{ec24}";
 /// This computer's files in the sidebar (#224).
 pub const FOLDER_OPEN: &str = "\u{e256}";
+/// Config page (#226).
+pub const GEAR: &str = "\u{e270}";
 pub const APP_WINDOW: &str = "\u{e5da}";
 /// Windows Security (#211): shield-check / shield-warning.
 pub const SHIELD: &str = "\u{e40c}";
@@ -479,6 +481,7 @@ mod tests {
             FOLDERS,
             CIRCLES_THREE,
             FOLDER_OPEN,
+            GEAR,
         ] {
             for c in icon.chars() {
                 used.entry(c).or_insert_with(|| "icons.rs".to_string());

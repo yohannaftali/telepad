@@ -37,9 +37,9 @@ outside libraries: [DEPENDENCIES.md](../DEPENDENCIES.md)
 | `src/main.rs` | Arguments (`--config`, `--db`, `--prefs`, `--history`, `--update-db`, `--open-ssh <alias>`); no console window in Windows release builds (`windows_subsystem = "windows"`) |
 | `src/app.rs` | `run()` opens the eframe window (title, size, icon); `TelepadApp` installs fonts, image loaders and themes; each frame: `runtime.frame()` → apply theme → `views::draw()` → `runtime.dispatch()` every returned `Msg`; `on_exit` flushes the writer threads |
 | `src/runtime.rs` | `Runtime`: executes `Effect`s and feeds results back as `Msg`s — see below |
-| `src/views/` | One module per screen (`panels`, `workspace`, `overview`, `detail`, `docker`, `database`, `files`, `text_editor`, `portainer`, `keys`, `mykeys`, `logins`, `strategy`, `host_sync`, …); `views::draw` is the entry point |
+| `src/views/` | One module per screen (`panels`, `workspace`, `overview`, `detail`, `docker`, `database`, `files`, `text_editor`, `portainer`, `keys`, `mykeys`, `logins`, `strategy`, `host_sync`, `config` (#226), …); `views::draw` is the entry point |
 | `src/table.rs` | The shared table component: columns, sort, filter row, value dropdown, pager, right-click menu, exports |
-| `src/widgets.rs` | Drawing helpers and colours: bars, status dot, action buttons by risk (`Act`), host right-click menu, light / dark visuals, `Palette` |
+| `src/widgets.rs` | Drawing helpers and colours: bars, status dot, action buttons by risk (`Act`), host right-click menu, light / dark visuals, `Palette`; sidebar rows (`nav_button`, `side_toggle`, `side_section`, #224); tabs (`tab`, `tab_bar`, `Palette::tab`, #225: every tab bar uses them) |
 | `src/editor_theme.rs` | Editor colour schemes (`SCHEMES`) |
 | `src/keymap.rs` | Editor keyboard shortcut profiles (#205): commands, the six profiles, the matcher that takes their keys out of a frame's input before the text field sees them |
 | `src/icons.rs` | Phosphor icon font, font setup (`install`, `definitions`), OS logo detection |
@@ -59,6 +59,7 @@ outside libraries: [DEPENDENCIES.md](../DEPENDENCIES.md)
 | `db` | one worker thread per database window (dropping it closes the connection and tunnel) |
 | `files` | one browse worker (one SFTP connection) and transfer cancel flags per file window |
 | `prefs`, `history`, `strategy` | one writer thread each for `preference.db`, `history.db`, `update.db` |
+| `paths` | every configuration file (`config_bundle::Paths`) for the Config page (#226): load, export (zip on a thread), import, apply (backup first) |
 
 Three entry points, all called from `app.rs`:
 

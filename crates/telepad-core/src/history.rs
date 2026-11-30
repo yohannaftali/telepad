@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, params};
+use serde::{Deserialize, Serialize};
 
 use crate::store::StoreError;
 
@@ -20,7 +21,8 @@ pub const KEEP_ROWS: i64 = 50_000;
 /// Entries a window loads (newest).
 pub const LOAD_LIMIT: usize = 2_000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Kind {
     #[default]
     Transfer,
@@ -49,13 +51,16 @@ impl Kind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Outcome {
+    #[serde(rename = "done")]
     #[default]
     Done,
     Failed,
     Cancelled,
     /// Database: the transaction was rolled back.
+    #[serde(rename = "rolled back")]
     RolledBack,
 }
 
@@ -78,8 +83,9 @@ impl Outcome {
     }
 }
 
-/// One thing Telepad did.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+/// One thing Telepad did (JSON in a Config page export, #226).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Entry {
     /// Unix seconds; `None` until written (the runtime stamps it).
     pub at: Option<i64>,
@@ -246,9 +252,36 @@ impl History {
     /// The newest `limit` entries of `scope`, oldest first.
     pub fn list(&self, scope: &Scope, limit: usize) -> Result<Vec<Entry>, StoreError> {
         let (cond, key) = match scope {
-            Scope::Files(h) => ("kind IN ('transfer', 'fileop') AND host = ?1", h),
-            Scope::Db(k) => ("kind = 'sql' AND target = ?1", k),
+            Scope::Files(h) => ("kind IN ('transfer', 'fileop') AND host = ?1", h.as_str()),
+            Scope::Db(k) => ("kind = 'sql' AND target = ?1", k.as_str()),
         };
+        self.select(cond, key, limit)
+    }
+
+    /// The newest `limit` entries of every kind, oldest first (#226 export).
+    pub fn all(&self, limit: usize) -> Result<Vec<Entry>, StoreError> {
+        self.select("?1 = ?1", "", limit)
+    }
+
+    /// Whether an entry with the same time, kind, host, target and title is
+    /// already kept (an import adds each entry once, #226).
+    pub fn contains(&self, e: &Entry) -> Result<bool, StoreError> {
+        let n: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM entries WHERE at = ?1 AND kind = ?2 AND host = ?3
+                 AND target = ?4 AND title = ?5",
+            params![
+                e.at.unwrap_or(0),
+                e.kind.as_str(),
+                e.host,
+                e.target,
+                mask_secrets(&e.title)
+            ],
+            |r| r.get(0),
+        )?;
+        Ok(n > 0)
+    }
+
+    fn select(&self, cond: &str, key: &str, limit: usize) -> Result<Vec<Entry>, StoreError> {
         let sql = format!(
             "SELECT at, kind, host, target, title, detail, outcome, error, rows, bytes, files,
                  duration_ms, method, user, database

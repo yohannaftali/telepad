@@ -123,6 +123,8 @@ pub struct Model {
     pub portainers_loaded: bool,
     /// Open "Portainer - [name]" pages.
     pub pt_pages: Vec<crate::portainer::PtPage>,
+    /// Config page (#226).
+    pub config: crate::config::ConfigPage,
     pub pt_pages_next: crate::portainer::PtPageId,
     /// Open stack editors (#173).
     pub pt_editors: Vec<crate::portainer::StackEditor>,
@@ -205,6 +207,8 @@ pub struct Drafts {
     pub sets: crate::sets::SetsDraft,
     /// Portainers page form and delete question (#171).
     pub pt: crate::portainer::PtDraft,
+    /// Config page tabs, form and JSON text (#226).
+    pub config: crate::config::ConfigDraft,
     /// Sort, filter boxes and page of every table (#153), by table key.
     pub tables: std::collections::BTreeMap<String, crate::grid::TableState>,
 }
@@ -457,6 +461,7 @@ impl Default for Drafts {
             logins: Default::default(),
             sets: Default::default(),
             pt: Default::default(),
+            config: Default::default(),
             tables: Default::default(),
         }
     }

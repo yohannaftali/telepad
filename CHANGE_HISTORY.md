@@ -2,6 +2,24 @@
 
 Newest first.
 
+## [2026-11-30] — feat(config): Config page — every config file, edit by form or JSON, export / import all settings as a zip (#226)
+- Issue #226 addressed on GitHub (branch `226-config`, stacked on `225-tabs` / `224-sidebar`)
+- New core `config_bundle.rs` (`TelepadConfig` JSON `telepad/config` v1, `collect` / `parse` / `validate` with line numbers, `preview` per area, `apply_store`, `merge_workspaces` / `merge_paused`, `backup` via `VACUUM INTO`, zip `export_zip` / `read_zip`, `export_headless`); `Store::db_profiles` / `settings_all` / `apply_config_tables`; `History::all` / `contains`, serde on `history::Entry`; app `config.rs` (`ConfigPage`, `ConfigDraft`, `Form`, `CfgMsg` / `CfgEffect`), `update.rs` `config_msg` (reload view settings, strategy / paused hosts / workspaces through their writers, imported current layout opened like a workspace switch); `Win::Config` (`config`); runtime `run_config` (export zip on a thread); gui `views/config.rs` (Files / Settings / JSON tabs, preview with Merge / Replace, Apply with backup); sidebar **Config** below Host Management; `telepad-check --export-config <zip> [--with-history]`
+- Answer in the issue: storage stays SQLite; JSON is the editable / exported form; no TOML
+- Verified: fmt, clippy `-D warnings`, `cargo test --workspace` (6 core + 8 app tests new: round trip into empty databases, no secrets in the zip, refused zips / newer versions, Merge vs Replace, form only writes changed fields, bad JSON line, apply failure back to preview, strategy / paused hosts saved, imported layout opens); `telepad-check --export-config` on a demo copy; GUI on a demo copy (desktop locked, driven by UI Automation and Win32 messages): Files tab, Settings form → preview "Settings 1 changed" → Apply (theme switched at once, 3 `.bak` written), JSON tab, Import of a zip (preview, Merge, Apply: 4 backups incl. history, page stays open), Export all with history (zip with manifest / config / history; test file deleted)
+- Not verified: macOS / Linux; a Replace import that removes Portainers or database connections on a real inventory (unit tests only); passwords / tokens re-entry after an import on a second machine
+
+## [2026-11-30] — fix(ui): tab bars look like tabs, blue inactive tabs (#225)
+- Issue #225 addressed on GitHub (branch `225-tabs`)
+- `widgets::tab` / `tab_bar`, `Palette::tab` (light `#D6E4FB` / dark `#1A2A4C`, text contrast ≥ 4.5 tested), shown tab navy; used by Authorized keys, database window tabs, query and result tabs, file window Transfers / History, Portainer Stack page, editor file tabs
+- Verified: fmt, clippy, tests (new contrast and "a tab is not a button" asserts); GUI light and dark on a demo copy (Authorized keys, file window)
+- Not verified on screen: database and Stack page tab bars (no database / Portainer in the demo lab)
+
+## [2026-11-30] — feat(ui): sidebar shortcut to this computer files, flat modern sidebar (#224)
+- Issue #224 addressed on GitHub (branch `224-sidebar`)
+- Sidebar in sections Monitor / Containers / Tools; `nav_button` flat rows (fixed icon column, navy shown page with an accent bar, hover tint, pointer cursor, accesskit label), `side_toggle` icon-only, `side_section`; **This computer files** below Portainers opens My Computer's file window
+- Verified: fmt, clippy, tests; GUI expanded and folded, hover, shown state, the new entry opens / raises the local file window; screenshots `hosts-dark.png` / `hosts-light.png` retaken from the demo lab
+
 ## [2026-11-30] — feat(config): Config page - every config file and database, edit by form or JSON, export / import all settings as a zip
 - Issue #226 created on GitHub
 - Scope: telepad-core (config bundle, store, prefs, strategy), telepad-app, telepad-gui, telepad-check
