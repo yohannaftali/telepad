@@ -38,6 +38,9 @@ pub fn keep_slow(new: &mut HostReport, prev: &HostReport) {
     if new.apps.is_none() {
         new.apps.clone_from(&prev.apps);
     }
+    if new.os_id == "windows" && new.gpus.is_empty() {
+        new.gpus.clone_from(&prev.gpus);
+    }
     if new.os_id == "windows" {
         new.maintenance.updates = prev.maintenance.updates;
         new.maintenance
@@ -183,7 +186,7 @@ fn collect_impl(slow: bool) -> Result<HostReport, String> {
     }
     r.addresses
         .sort_by(|a, b| a.interface.cmp(&b.interface).then(a.family.cmp(&b.family)));
-    (r.sensors, r.sensors_note) = sensors::read(run);
+    (r.sensors, r.sensors_note, r.gpu_live) = sensors::read(run);
     let names = |pid: u32| {
         sys.process(sysinfo::Pid::from_u32(pid))
             .map(|p| {
@@ -203,6 +206,7 @@ fn collect_impl(slow: bool) -> Result<HostReport, String> {
     if slow {
         (r.maintenance.updates, r.maintenance.last_update) = security::read_update(run);
         r.apps = Some(security::read_apps(run));
+        r.gpus = sensors::adapters(run);
     }
     r.docker = docker();
     Ok(r)

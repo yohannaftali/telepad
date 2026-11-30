@@ -170,6 +170,8 @@ pub struct StaticFacts {
     pub arch: String,
     pub cpu_model: String,
     pub cpu_cores: Option<u32>,
+    /// Graphics adapters (#216).
+    pub gpus: Vec<crate::gpu::Gpu>,
 }
 
 impl StaticFacts {
@@ -185,6 +187,7 @@ impl StaticFacts {
             arch: r.arch.clone(),
             cpu_model: r.cpu_model.clone(),
             cpu_cores: r.cpu_cores,
+            gpus: r.gpus.clone(),
         }
     }
 
@@ -199,6 +202,7 @@ impl StaticFacts {
         r.arch.clone_from(&self.arch);
         r.cpu_model.clone_from(&self.cpu_model);
         r.cpu_cores = self.cpu_cores;
+        r.gpus.clone_from(&self.gpus);
     }
 }
 

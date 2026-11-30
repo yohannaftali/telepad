@@ -196,6 +196,9 @@ fn report(results: &[Collected], json: bool) -> ExitCode {
                     if let Some(n) = &r.sensors_note {
                         println!("   Sensors : {n}");
                     }
+                    for g in r.graphics() {
+                        println!("   GPU     : {}", g.summary());
+                    }
                     if r.maintenance.last_update.is_some() || r.security.is_some() {
                         let on = |v: Option<bool>| match v {
                             Some(true) => "on",

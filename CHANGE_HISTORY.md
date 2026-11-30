@@ -2,6 +2,15 @@
 
 Newest first.
 
+## [2026-11-30] — Tested and merged: #218, #216
+- #218 merged in PR #220, #216 in PR #221 (CI green on Windows, Ubuntu, macOS); see the entries below for what was and was not verified
+
+## [2026-11-30] — feat(sensors): Graphics section — VRAM, load, driver, every adapter (#216)
+- Issue #216 addressed on GitHub: new `gpu.rs`; script `===GPUINFO===` (daily: sysfs drm + lspci, macOS system_profiler) and `===GPULOAD===` (live: amdgpu); `nvidia-smi` asks bus id, driver, memory, load and power limit (falls back to the #193 query); Windows: WMI adapters + display class registry VRAM (slow tier, `keep_slow`); `HostReport::gpus` / `gpu_live` / `graphics()`, `StaticFacts::gpus`; Graphics table on host page and My Computer; `telepad-check` `GPU` lines
+- Files: core `gpu.rs`, `lib.rs`, `model.rs`, `parse.rs`, `script.sh`, `strategy.rs`, `local.rs`, `local/sensors.rs`; check `main.rs`; gui `views/detail.rs`; docs
+- Verified: fmt, clippy, tests (sysfs / BMC / VM filtering, macOS, nvidia extended + old, amdgpu join, Windows registry join, texts); `telepad-check --local` on Windows 11: RTX 3070 Ti 8.0 GiB / used / load / 10.6 W / 310 W, AMD Radeon 512 MiB; demo hosts (Alpine containers) show no section; GUI Graphics table present (read through UI Automation)
+- Not verified: a Linux host with an AMD or NVIDIA card, macOS, an old NVIDIA driver (unit tests only); no manual screenshot of the section (the desktop was locked, input blocked)
+
 ## [2026-11-30] — fix(ui): light theme headers, title bars, sidebar page and pager buttons in navy (#218)
 - Issue #218 addressed on GitHub: `Palette::nav` (fill `#1E3F8A`, hover `#1E4FB8`, light text) and the dark theme's `head` / focused `title` shared by both themes; focused title bar draws its text, icons, tab menu and tabs light; sidebar `nav_button` and pager buttons (`nav_small`) navy; light selection unchanged
 - Files: `crates/telepad-gui/src/widgets.rs`, `views/workspace.rs`; `docs/USER_MANUAL.md`, `docs/images/hosts-light.png` (demo lab; demo hosts moved to ports 2401–2406 because Windows now reserves 2180–2379)

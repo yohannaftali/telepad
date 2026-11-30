@@ -794,6 +794,8 @@ exported, imported or written into `telepad.ssh_config`. It shows the same secti
   them; Telepad installs no driver, so many desktop PCs show only the graphics card (running
   Telepad as administrator does not change that) and the section says why. See
   [Sensors on each computer](#sensors-on-each-computer).
+- **Graphics** lists every graphics adapter, also integrated ones (see
+  [Graphics](#graphics-vram-load-driver)).
 - **Open Terminal** opens a shell of this computer in a new terminal window, in your home
   folder (Windows Terminal, else PowerShell; Terminal on macOS; the first terminal
   emulator found on Linux).
@@ -826,6 +828,8 @@ of being cut off. Below that:
 - **Usage**: CPU, Memory and Swap bars.
 - **Disks**: every mount with size, used and free space.
 - **Network**: interfaces and their IP addresses.
+- **Graphics**: each graphics card with its driver, VRAM, VRAM used, load and power (see
+  [Graphics](#graphics-vram-load-driver)); not shown when the host has none.
 - **Sensors**: temperatures, fan speeds (RPM, or % for graphics cards) and graphics card
   power. Fans spin faster in the drawing the faster they run. When readings are missing, a
   line under the title says why (for example *not available on macOS*). On a physical server
@@ -2004,6 +2008,26 @@ publishes its readings in WMI (LibreHardwareMonitor) happens to run, Telepad als
 readings, read-only; a graphics card it reports and `nvidia-smi` also reports is shown once,
 and so is a drive that Windows already reported. When only the graphics card and / or the
 drives can be read, the note says so (*only the GPU and the drives are readable: …*).
+
+## Graphics: VRAM, load, driver
+
+The **Graphics** section of a host page and of My Computer lists each graphics adapter,
+one row per card, with **Name**, **Driver**, **VRAM** (memory on the card), **VRAM used**
+(with its share of the VRAM), **GPU load** and **Power** (draw / limit). A cell stays empty
+when its source does not report it. Everything is read without administrator rights and
+without installing anything:
+
+| Computer | Adapters and VRAM size | VRAM used, GPU load, power |
+|---|---|---|
+| Windows (My Computer) | every present adapter, integrated ones included, from Windows (WMI); the VRAM size from the display driver's registry key (Windows' own `AdapterRAM` stops at 4 GB) | NVIDIA cards through `nvidia-smi`; *empty for AMD and Intel* (AMD's ADLX library is not used, its licence does not allow it here) |
+| Linux host | each card in `/sys/class/drm` with its name from `lspci` (when installed) and AMD's VRAM size | NVIDIA through `nvidia-smi`; AMD (`amdgpu`) from `/sys`: VRAM used and GPU load |
+| macOS | each GPU from `system_profiler`; Apple silicon shows *shared with system memory* | — |
+
+Name, driver and VRAM size are read with the daily facts (on My Computer with the slow
+facts) and kept in between; VRAM used, load and power are read every round. Server
+display chips (ASPEED / Matrox BMC graphics) and virtual machines' display devices are left
+out, so a typical server or VM shows no Graphics section. Older NVIDIA drivers that reject
+one of the new fields still show the card's temperature, fan and power under **Sensors**.
 
 ## Fan speeds and BMC temperatures (IPMI)
 

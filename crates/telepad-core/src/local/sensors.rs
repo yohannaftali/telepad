@@ -234,25 +234,65 @@ fn drives() -> Vec<Sensor> {
 #[cfg(target_os = "windows")]
 pub fn read(
     run: impl Fn(&str, &[&str]) -> Option<(bool, String)>,
-) -> (Vec<Sensor>, Option<String>) {
-    let mut gpus = Vec::new();
-    if let Some((true, out)) = run(
-        "nvidia-smi",
-        &[
-            "--query-gpu=index,name,temperature.gpu,fan.speed,power.draw",
-            "--format=csv,noheader,nounits",
-        ],
-    ) {
-        let lines: Vec<String> = out.lines().map(str::to_string).collect();
-        gpus = crate::parse::parse_nvidia(&lines);
-    }
+) -> (Vec<Sensor>, Option<String>, Vec<crate::gpu::Gpu>) {
+    const BASE: &str = "index,name,temperature.gpu,fan.speed,power.draw";
+    let format = "--format=csv,noheader,nounits";
+    // #216: bus id, driver, memory and load too; drivers that reject a
+    // field get the #193 query.
+    let full = format!("--query-gpu={BASE},{}", crate::gpu::NVIDIA_EXTRA);
+    let out = match run("nvidia-smi", &[&full, format]) {
+        Some((true, out)) => Some(out),
+        Some((false, _)) => match run("nvidia-smi", &[&format!("--query-gpu={BASE}"), format]) {
+            Some((true, out)) => Some(out),
+            _ => None,
+        },
+        None => None,
+    };
+    let lines: Vec<String> = out
+        .iter()
+        .flat_map(|o| o.lines().map(str::to_string))
+        .collect();
+    let gpus = crate::parse::parse_nvidia(&lines);
+    let live = crate::gpu::parse_nvidia_gpus(&lines);
     let lhm = wmi_read::lhm();
     let zones = if lhm.is_empty() {
         thermal_zones()
     } else {
         Vec::new()
     };
-    merge(gpus, drives(), lhm, zones, wmi_read::thermal_zone_probe)
+    let (sensors, note) = merge(gpus, drives(), lhm, zones, wmi_read::thermal_zone_probe);
+    (sensors, note, live)
+}
+
+/// Graphics adapters (#216): WMI lists the present ones, the display class
+/// registry keys hold their real VRAM size.
+#[cfg(target_os = "windows")]
+pub fn adapters(run: impl Fn(&str, &[&str]) -> Option<(bool, String)>) -> Vec<crate::gpu::Gpu> {
+    use std::collections::BTreeMap;
+
+    const CLASS: &str =
+        r"HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
+    // One value per call: a full `/s` read of this class takes ~20 s.
+    let mut keys: BTreeMap<String, (String, String, Option<u64>)> = BTreeMap::new();
+    for value in [
+        "DriverDesc",
+        "MatchingDeviceId",
+        "HardwareInformation.qwMemorySize",
+    ] {
+        let Some((true, out)) = run("reg", &["query", CLASS, "/s", "/v", value]) else {
+            continue;
+        };
+        for k in crate::local::security::parse_reg(&out) {
+            let e = keys.entry(k.path.clone()).or_default();
+            match value {
+                "DriverDesc" => e.0 = k.get(value).unwrap_or("").to_string(),
+                "MatchingDeviceId" => e.1 = k.get(value).unwrap_or("").to_string(),
+                _ => e.2 = k.dword(value),
+            }
+        }
+    }
+    let regs: Vec<_> = keys.into_values().collect();
+    crate::gpu::windows_gpus(&wmi_read::video_controllers(), &regs)
 }
 
 /// ACPI thermal zone temperatures through `sysinfo`.
@@ -332,6 +372,37 @@ mod wmi_read {
             })
             .collect();
         super::lhm_readings(rows, &hardware)
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct WVideo {
+        name: Option<String>,
+        adapter_compatibility: Option<String>,
+        driver_version: Option<String>,
+        #[serde(rename = "PNPDeviceID")]
+        pnp_device_id: Option<String>,
+    }
+
+    /// Display adapters that are present (#216).
+    pub fn video_controllers() -> Vec<crate::gpu::WinAdapter> {
+        let Ok(con) = wmi::WMIConnection::new() else {
+            return Vec::new();
+        };
+        con.raw_query::<WVideo>(
+            "SELECT Name, AdapterCompatibility, DriverVersion, PNPDeviceID FROM Win32_VideoController",
+        )
+        .map(|v| {
+            v.into_iter()
+                .map(|w| crate::gpu::WinAdapter {
+                    name: w.name.unwrap_or_default(),
+                    vendor: w.adapter_compatibility.unwrap_or_default(),
+                    driver: w.driver_version.unwrap_or_default(),
+                    pnp_id: w.pnp_device_id.unwrap_or_default(),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
     }
 
     /// Ask WMI for the ACPI thermal zone directly: `sysinfo` hides the error

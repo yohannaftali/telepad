@@ -27,6 +27,24 @@ uname -m 2>/dev/null
 echo "===CPUINFO==="
 grep -m1 -E '^(model name|Hardware|Processor|cpu model)' /proc/cpuinfo 2>/dev/null
 echo "cores: $(grep -c '^processor' /proc/cpuinfo 2>/dev/null)"
+
+echo "===GPUINFO==="
+# Graphics adapters (#216): slot|vendor|device|driver|vram bytes|lspci name.
+for c in /sys/class/drm/card[0-9]*; do
+  case "${c##*/}" in *-*) continue ;; esac
+  d="$c/device"
+  [ -r "$d/vendor" ] || continue
+  slot=$(readlink -f "$d" 2>/dev/null); slot=${slot##*/}
+  drv=$(readlink "$d/driver" 2>/dev/null); drv=${drv##*/}
+  name=""
+  if [ -n "$slot" ] && command -v lspci >/dev/null 2>&1; then
+    name=$(lspci -s "$slot" 2>/dev/null | head -n 1 | cut -d: -f3-)
+  fi
+  echo "$slot|$(cat "$d/vendor" 2>/dev/null)|$(cat "$d/device" 2>/dev/null)|$drv|$(cat "$d/mem_info_vram_total" 2>/dev/null)|$name"
+done
+if [ "$(uname -s 2>/dev/null)" = Darwin ] && command -v system_profiler >/dev/null 2>&1; then
+  system_profiler SPDisplaysDataType 2>/dev/null
+fi
 fi
 
 echo "===UPTIME==="
@@ -69,8 +87,20 @@ echo "===NVIDIA==="
 # NVIDIA GPUs (#193): the proprietary driver publishes nothing in hwmon. Read-only, no sudo.
 if command -v nvidia-smi >/dev/null 2>&1; then
   NT=""; command -v timeout >/dev/null 2>&1 && NT="timeout 10"
-  $NT nvidia-smi --query-gpu=index,name,temperature.gpu,fan.speed,power.draw     --format=csv,noheader,nounits 2>/dev/null
+  # #216: bus id, driver, memory and load too; drivers that reject a field get the #193 query.
+  Q=index,name,temperature.gpu,fan.speed,power.draw
+  $NT nvidia-smi --query-gpu=$Q,pci.bus_id,driver_version,memory.total,memory.used,utilization.gpu,power.limit --format=csv,noheader,nounits 2>/dev/null     || $NT nvidia-smi --query-gpu=$Q --format=csv,noheader,nounits 2>/dev/null
 fi
+
+echo "===GPULOAD==="
+# AMD graphics load and VRAM in use (#216, amdgpu), read-only sysfs.
+for c in /sys/class/drm/card[0-9]*; do
+  case "${c##*/}" in *-*) continue ;; esac
+  d="$c/device"
+  [ -r "$d/gpu_busy_percent" ] || [ -r "$d/mem_info_vram_used" ] || continue
+  slot=$(readlink -f "$d" 2>/dev/null); slot=${slot##*/}
+  echo "$slot|$(cat "$d/mem_info_vram_used" 2>/dev/null)|$(cat "$d/gpu_busy_percent" 2>/dev/null)"
+done
 
 echo "===IPMI==="
 # BMC sensors (Dell iDRAC etc.). /dev/ipmi0 is root-only, so this needs a sudoers rule
