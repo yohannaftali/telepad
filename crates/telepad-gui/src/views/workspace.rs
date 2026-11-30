@@ -814,6 +814,27 @@ fn title_bar(
             .layout(egui::Layout::right_to_left(egui::Align::Center)),
     );
     let ui = &mut bar;
+    if focused {
+        // Light text, icons and tabs on the navy bar (#218).
+        let p = crate::widgets::pal();
+        let v = ui.visuals_mut();
+        v.override_text_color = Some(p.title_text);
+        for st in [
+            &mut v.widgets.inactive,
+            &mut v.widgets.hovered,
+            &mut v.widgets.active,
+            &mut v.widgets.open,
+        ] {
+            st.fg_stroke.color = p.title_text;
+        }
+        v.widgets.inactive.weak_bg_fill = p.nav.fill;
+        v.widgets.inactive.bg_stroke.color = p.nav.hover;
+        v.widgets.hovered.weak_bg_fill = p.nav.hover;
+        v.widgets.active.weak_bg_fill = p.nav.press;
+        v.widgets.open.weak_bg_fill = p.nav.hover;
+        v.selection.bg_fill = p.nav.hover;
+        v.selection.stroke.color = p.title_text;
+    }
     if ui
         .add(egui::Button::new(icons::X).frame(false))
         .on_hover_text("Close")
