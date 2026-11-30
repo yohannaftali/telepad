@@ -24,6 +24,9 @@ minimized, maximized, tabbed and arranged, kept in named workspaces like MikroTi
   antivirus definitions, Windows Security (virus & threat protection, firewall, app & browser
   control) and the installed applications; **Open Terminal**, **Open files…** with this
   computer on both sides, and its local MariaDB / MySQL / PostgreSQL
+- **Config**: every file Telepad keeps its settings in, the settings as a form or one JSON
+  document, and **Export all…** / **Import…** of every setting as one zip to move Telepad to
+  another computer (never a password, token or key)
 - **Groups** and **Clusters**: optional, independent labels for your hosts (a host can be in
   group *Office* and cluster *Web*); each has a "Hosts - [name]" page like the Hosts page
 - **Portainers**: register your Portainer servers (API token in the OS password store) and see
