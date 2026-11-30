@@ -2,6 +2,11 @@
 
 Newest first.
 
+## [2026-11-30] — feat(sensors): Graphics section — VRAM size and use, GPU load, driver, every adapter
+- Issue #216 created on GitHub
+- Scope: telepad-core (sensors / script.sh / parse), telepad-gui (detail), telepad-check
+- Labels: enhancement
+
 ## [2026-11-30] — Tested and merged: #196 (drive temperatures; ADLX not used)
 - Owner decision on #196: AMD graphics through ADLX is not done. The ADLX SDK licence (read 2026-11-30) requires distribution under an end-user licence that forbids copying and reverse engineering (§2c, §3), forbids use that needs a free-software licence (§4f), treats the SDK incl. headers and documentation as confidential (§12) and limits use to AMD hardware (§1.6) — incompatible with this public MIT / Apache project
 - Drive-temperature branch merged with `Closes #196`
