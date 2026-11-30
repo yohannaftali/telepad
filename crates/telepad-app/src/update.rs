@@ -19,21 +19,17 @@ use crate::state::{
 
 /// Apply `msg` to `state` at time `now`; return the effects to run.
 pub fn update(state: &mut State, msg: Msg, now: Instant) -> Vec<Effect> {
-    if let Msg::Wk(wk) = msg {
-        let mut fx = workspaces(state, wk, now);
-        let State {
-            model: m,
-            drafts: d,
-        } = state;
-        let mut ws = std::mem::take(&mut m.ws);
-        ws.sync(m);
-        ws.sync_keys(d.keys.is_some());
-        m.ws = ws;
-        if m.db_path.is_some() {
-            autosave(m, d, now, &mut fx);
-        }
-        return fx;
-    }
+    // Workspaces and the Config page (#226, it may switch workspace) need
+    // the whole state.
+    let early = match msg {
+        Msg::Wk(wk) => Err(workspaces(state, wk, now)),
+        Msg::Config(c) => Err(config_msg(state, c, now)),
+        other => Ok(other),
+    };
+    let msg = match early {
+        Ok(msg) => msg,
+        Err(fx) => return after_whole_state(state, fx, now),
+    };
     let mut fx = Vec::new();
     let State {
         model: m,
@@ -70,14 +66,8 @@ pub fn update(state: &mut State, msg: Msg, now: Instant) -> Vec<Effect> {
                 form: m.strategy,
                 ..Default::default()
             };
-            d.compact_host_list = ui_prefs.compact_host_list;
-            d.group_by_status = ui_prefs.group_by_status;
-            d.overview_cards = ui_prefs.overview_cards;
-            d.theme = ui_prefs.theme;
-            d.editor_scheme = ui_prefs.editor_scheme.clone();
-            d.editor_keymap = ui_prefs.editor_keymap.clone();
+            set_ui_prefs(m, d, &ui_prefs);
             m.ws_legacy = ui_prefs.workspace.clone();
-            m.ws.sidebar_collapsed = ui_prefs.sidebar_collapsed;
             match prefs {
                 Ok(p) => {
                     m.wss = p;
@@ -524,7 +514,7 @@ pub fn update(state: &mut State, msg: Msg, now: Instant) -> Vec<Effect> {
         Msg::UiPrefsSaved(Ok(())) => {}
         Msg::PrefsSaved(Ok(())) => {}
         Msg::PrefsSaved(Err(e)) => say(m, now, format!("Cannot save the workspaces: {e}")),
-        Msg::Wk(_) => {}
+        Msg::Wk(_) | Msg::Config(_) => {}
         Msg::UiPrefsSaved(Err(e)) => say(m, now, format!("Cannot save view settings: {e}")),
         Msg::SelectAlias(alias) => {
             m.selected = m.hosts.iter().position(|h| h.entry.alias == alias);
@@ -1343,6 +1333,18 @@ fn autosave(m: &mut Model, d: &crate::Drafts, now: Instant, fx: &mut Vec<Effect>
     }
 }
 
+/// View settings read from `telepad.db` (start, Config page apply #226).
+fn set_ui_prefs(m: &mut Model, d: &mut crate::Drafts, p: &telepad_core::store::UiPrefs) {
+    d.compact_host_list = p.compact_host_list;
+    d.group_by_status = p.group_by_status;
+    d.overview_cards = p.overview_cards;
+    d.theme = p.theme;
+    d.editor_scheme = p.editor_scheme.clone();
+    d.editor_keymap = p.editor_keymap.clone();
+    m.ws.sidebar_collapsed = p.sidebar_collapsed;
+    m.ws_saved.1 = p.sidebar_collapsed;
+}
+
 fn write_prefs(m: &mut Model, now: Instant, fx: &mut Vec<Effect>) {
     m.prefs_dirty = false;
     if m.prefs_ok {
@@ -1892,6 +1894,22 @@ pub fn leave_losses(state: &State, quit: bool) -> (Vec<(String, String)>, usize)
 
 /// The workspace list (#94). Switching closes every window first (their
 /// sessions end); unsaved editor tabs stop it and ask instead.
+/// Window sync and autosave after a message handled with the whole state.
+fn after_whole_state(state: &mut State, mut fx: Vec<Effect>, now: Instant) -> Vec<Effect> {
+    let State {
+        model: m,
+        drafts: d,
+    } = state;
+    let mut ws = std::mem::take(&mut m.ws);
+    ws.sync(m);
+    ws.sync_keys(d.keys.is_some());
+    m.ws = ws;
+    if m.db_path.is_some() {
+        autosave(m, d, now, &mut fx);
+    }
+    fx
+}
+
 fn workspaces(state: &mut State, wk: crate::workspace::WkMsg, now: Instant) -> Vec<Effect> {
     use crate::workspace::WkMsg;
     use telepad_core::prefs::Current;
@@ -2607,4 +2625,284 @@ fn local_due(m: &mut Model, now: Instant, fx: &mut Vec<Effect>) {
         };
         collect_local(m, slow, fx);
     }
+}
+
+// ---------------------------------------------------------------- Config page (#226)
+
+fn config_load(m: &Model) -> Effect {
+    Effect::Config(crate::config::CfgEffect::Load {
+        workspaces: m.wss.clone(),
+        strategy: m.strategy,
+        paused: m.paused_hosts.iter().cloned().collect(),
+    })
+}
+
+/// The loaded configuration with the workspaces and the strategy as the app
+/// holds them now (windows moved, hosts paused since the page loaded).
+fn config_now(m: &Model) -> Option<telepad_core::config_bundle::TelepadConfig> {
+    let mut c = m.config.current.clone()?;
+    c.workspaces = (&m.wss).into();
+    let paused: Vec<String> = m.paused_hosts.iter().cloned().collect();
+    c.strategy = telepad_core::config_bundle::StrategyConf::of(&m.strategy, &paused);
+    Some(c)
+}
+
+fn config_pending(
+    m: &mut Model,
+    source: crate::config::Source,
+    config: telepad_core::config_bundle::TelepadConfig,
+    manifest: Option<telepad_core::config_bundle::Manifest>,
+    history: Vec<telepad_core::history::Entry>,
+    mode: telepad_core::store::ImportMode,
+) {
+    let areas = config_now(m)
+        .map(|cur| telepad_core::config_bundle::preview(&cur, &config, mode))
+        .unwrap_or_default();
+    m.config.error = None;
+    m.config.pending = Some(crate::config::Pending {
+        source,
+        config,
+        manifest,
+        history,
+        mode,
+        areas,
+    });
+}
+
+/// The Config page: read, preview a form / JSON save or a zip import, apply
+/// it and reload what the app holds of it (#226).
+fn config_msg(state: &mut State, msg: crate::config::CfgMsg, now: Instant) -> Vec<Effect> {
+    use crate::config::{CfgEffect, CfgMsg, Form, Source};
+    use crate::workspace::Win;
+    use telepad_core::config_bundle::{self as cb, StrategyConf};
+    use telepad_core::store::ImportMode;
+    let mut fx = Vec::new();
+    let mut switch = None;
+    {
+        let State {
+            model: m,
+            drafts: d,
+        } = &mut *state;
+        match msg {
+            CfgMsg::Open => {
+                m.ws.open(Win::Config);
+                if m.config.current.is_none() && !m.config.loading {
+                    m.config.loading = true;
+                    fx.push(config_load(m));
+                }
+            }
+            CfgMsg::Refresh => {
+                m.config.loading = true;
+                m.config.error = None;
+                fx.push(config_load(m));
+            }
+            CfgMsg::Loaded(Ok(b)) => {
+                let (files, c) = *b;
+                m.config.loading = false;
+                m.config.files = files;
+                d.config.json = cb::to_json(&c);
+                d.config.json_base = d.config.json.clone();
+                d.config.form = Form::of(&c);
+                d.config.form_base = d.config.form.clone();
+                m.config.problems.clear();
+                m.config.current = Some(c);
+            }
+            CfgMsg::Loaded(Err(e)) => {
+                m.config.loading = false;
+                m.config.error = Some(e);
+            }
+            CfgMsg::Tab(t) => d.config.tab = t,
+            CfgMsg::SaveForm => {
+                if let Some(base) = m.config.current.clone() {
+                    match d.config.form.apply(&base) {
+                        Err(ps) => m.config.error = Some(ps.join("; ")),
+                        Ok(mut c) => {
+                            // The workspaces and strategy as they are now
+                            // (they may have changed since the page loaded).
+                            c.workspaces = (&m.wss).into();
+                            let paused: Vec<String> = m.paused_hosts.iter().cloned().collect();
+                            c.strategy = StrategyConf::of(&m.strategy, &paused);
+                            config_pending(m, Source::Form, c, None, vec![], ImportMode::Merge);
+                        }
+                    }
+                }
+            }
+            CfgMsg::RevertForm => d.config.form = d.config.form_base.clone(),
+            CfgMsg::SaveJson => match cb::parse(&d.config.json) {
+                Err(ps) => {
+                    m.config.problems = ps;
+                    m.config.pending = None;
+                }
+                Ok(mut c) => {
+                    m.config.problems.clear();
+                    // Parts the user did not edit follow what the app holds
+                    // now (windows moved, a host paused since loading).
+                    if let Ok(base) = cb::parse(&d.config.json_base) {
+                        if c.workspaces == base.workspaces {
+                            c.workspaces = (&m.wss).into();
+                        }
+                        if c.strategy == base.strategy {
+                            let paused: Vec<String> = m.paused_hosts.iter().cloned().collect();
+                            c.strategy = StrategyConf::of(&m.strategy, &paused);
+                        }
+                    }
+                    config_pending(m, Source::Json, c, None, vec![], ImportMode::Replace);
+                }
+            },
+            CfgMsg::RevertJson => {
+                d.config.json = d.config.json_base.clone();
+                m.config.problems.clear();
+            }
+            CfgMsg::Export => {
+                if m.config.busy.is_none() {
+                    m.config.busy = Some("Exporting…");
+                    fx.push(Effect::Config(CfgEffect::Export {
+                        workspaces: m.wss.clone(),
+                        strategy: m.strategy,
+                        paused: m.paused_hosts.iter().cloned().collect(),
+                        history: d.config.with_history,
+                    }));
+                }
+            }
+            CfgMsg::Exported(r) => {
+                m.config.busy = None;
+                match r {
+                    Ok(Some(p)) => {
+                        say(m, now, format!("Configuration exported to {}", p.display()))
+                    }
+                    Ok(None) => {}
+                    Err(e) => m.config.error = Some(format!("Export failed: {e}")),
+                }
+            }
+            CfgMsg::PickImport => {
+                if m.config.busy.is_none() {
+                    fx.push(Effect::Config(CfgEffect::PickImport));
+                }
+            }
+            CfgMsg::ImportRead(Ok(Some((path, b)))) => {
+                let b = *b;
+                config_pending(
+                    m,
+                    Source::Zip(path),
+                    b.config,
+                    Some(b.manifest),
+                    b.history,
+                    ImportMode::Merge,
+                );
+            }
+            CfgMsg::ImportRead(Ok(None)) => {}
+            CfgMsg::ImportRead(Err(e)) => m.config.error = Some(e),
+            CfgMsg::Mode(mode) => {
+                let cur = config_now(m);
+                if let Some(p) = &mut m.config.pending {
+                    p.mode = mode;
+                    if let Some(cur) = &cur {
+                        p.areas = cb::preview(cur, &p.config, mode);
+                    }
+                }
+            }
+            CfgMsg::CancelPending => m.config.pending = None,
+            CfgMsg::Apply => {
+                if m.config.busy.is_none()
+                    && let Some(p) = m.config.pending.take()
+                {
+                    m.config.busy = Some("Applying…");
+                    m.config.notes.clear();
+                    m.config.backups.clear();
+                    fx.push(Effect::Config(CfgEffect::Apply {
+                        config: Box::new(p.config.clone()),
+                        mode: p.mode,
+                        history: p.history.clone(),
+                    }));
+                    m.config.applying = Some(p);
+                }
+            }
+            CfgMsg::Applied(Err(e)) => {
+                m.config.busy = None;
+                // Back to the preview; the backups are next to the files.
+                m.config.pending = m.config.applying.take();
+                m.config.error = Some(format!("Not applied: {e}"));
+            }
+            CfgMsg::Applied(Ok(a)) => {
+                m.config.busy = None;
+                m.config.backups = a.backups.clone();
+                set_ui_prefs(m, d, &a.ui_prefs);
+                d.update_form = a.update_config.clone();
+                m.update.config = Some(a.update_config.clone());
+                if let Some(p) = m.config.applying.take() {
+                    let c = &p.config;
+                    let s = c.strategy.strategy();
+                    if s != m.strategy {
+                        m.strategy = s;
+                        m.paused_at = s.paused.then_some(now);
+                        d.strategy.form = s;
+                        fx.push(Effect::SaveStrategy(s));
+                    }
+                    let before: Vec<String> = m.paused_hosts.iter().cloned().collect();
+                    let after = cb::merge_paused(&before, &c.strategy.paused_hosts, p.mode);
+                    for a in before.iter().filter(|a| !after.contains(a)) {
+                        fx.push(Effect::SaveHostPaused {
+                            alias: a.clone(),
+                            paused: false,
+                        });
+                    }
+                    for a in after.iter().filter(|a| !before.contains(a)) {
+                        fx.push(Effect::SaveHostPaused {
+                            alias: a.clone(),
+                            paused: true,
+                        });
+                    }
+                    m.paused_hosts = after.into_iter().collect();
+                    let merged = cb::merge_workspaces(&m.wss, &c.workspaces, p.mode);
+                    if merged != m.wss {
+                        let was = m.wss.current.clone();
+                        let live = crate::workspace::layout(m);
+                        let to = merged.current.clone();
+                        let differs = to != was || merged.layout(&to) != Some(live.as_str());
+                        m.wss = merged;
+                        if differs {
+                            // Shown like a workspace switch (#99): the leave
+                            // question first if something would go.
+                            m.wss.current = was;
+                            switch = Some(to);
+                        }
+                        write_prefs(m, now, &mut fx);
+                    }
+                    if matches!(p.source, Source::Zip(_)) {
+                        m.config.notes = cb::after_import_notes(c);
+                    }
+                    if a.history_added > 0 {
+                        m.config
+                            .notes
+                            .push(format!("{} history entries added", a.history_added));
+                    }
+                }
+                let n = m.config.backups.len();
+                say(
+                    m,
+                    now,
+                    format!(
+                        "Configuration applied ({n} backup file(s) written next to the databases)"
+                    ),
+                );
+                fx.push(Effect::LoadHosts);
+                m.config.loading = true;
+                fx.push(config_load(m));
+            }
+            CfgMsg::DismissNotes => {
+                m.config.notes.clear();
+                m.config.backups.clear();
+            }
+        }
+    }
+    if let Some(to) = switch {
+        let config_open = state.model.ws.is_open(Win::Config);
+        if !ask_leave(state, Some(to.clone()), None) {
+            switch_to(state, to, now, &mut fx);
+            if config_open {
+                state.model.ws.open(Win::Config);
+            }
+        }
+    }
+    fx
 }

@@ -202,6 +202,11 @@ more here than in a small egui app.
 - **Action buttons.** `widgets::act_button` / `act_small` with `Act::Danger` (red: delete,
   revoke, kill), `Act::Edit` (yellow), `Act::Add` (green), `Act::Caution` (amber: stop,
   open a session). Use them instead of hand-coloured buttons.
+- **Tabs and the sidebar.** A tab bar is `widgets::tab_bar` with one `widgets::tab` per tab
+  (#225): top-rounded, light blue (light theme) / dark blue (dark theme) when not shown, navy
+  when shown, on a navy line — never `selectable_label`, which looks like plain text. Sidebar
+  pages are `widgets::nav_button` rows (#224), painted by hand with an accesskit label so UI
+  Automation can still find and press them.
 - **Icons** come from the Phosphor font (`crates/telepad-gui/src/icons.rs`, constants like
   `icons::STACK`, `icons::PALETTE`; `icons::label(icon, text)` puts one before a label). The
   test `every_character_in_the_ui_has_a_glyph` fails when a string uses a character no
@@ -513,6 +518,16 @@ sequenceDiagram
 
 Each of the four SQLite files has its own writer thread in the runtime and is flushed on exit;
 `update()` only emits effects such as `Effect::SaveUiPrefs`.
+
+The **Config page** (#226, `telepad-core/src/config_bundle.rs`) turns all of this into one
+JSON document (`TelepadConfig`) and back. Storage stays SQLite; JSON is only the editable and
+exported form. A save or import is previewed (`preview` → `AreaChange` per area) and written
+only on Apply: `backup` copies the databases first (`VACUUM INTO`), `apply_store` writes
+`telepad.db` and `.env` in the runtime, and `update()` merges the workspaces and the strategy
+(`merge_workspaces`, `merge_paused`) and saves them through the same writer threads as
+always, so no thread writes over an import. A new setting that should travel needs nothing
+extra when it lives in the `settings` table; a new table needs a field in `TelepadConfig`,
+its `collect` / `apply_store` / `preview` lines and a round-trip test.
 
 ## Testing
 

@@ -40,6 +40,7 @@ It uses the same `telepad.db`, generated `telepad.ssh_config` and ssh settings a
 | `telepad-check --local [--json]` | Collect this computer (My Computer, #129) |
 | `telepad-check --portainer <name> [--json]` | Read a registered Portainer: status, environments, stacks (#171) |
 | `telepad-check --portainer <name> --stack <stack>` | One stack: variable *names*, compose file size, containers (#173); read-only, never values |
+| `telepad-check --export-config <file.zip> [--with-history]` | Every setting as the Config page's zip (#226): `manifest.json`, `config.json`, optional `history.json`; never a password, token or key |
 
 Common options: `--db <telepad.db>`, `--config <ssh config>`, `-h` / `--help`.
 

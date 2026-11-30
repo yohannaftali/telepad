@@ -52,6 +52,8 @@ pub enum Win {
     PtStack(crate::portainer::EditorId),
     /// The Variables page of a stack editor.
     PtVars(crate::portainer::EditorId),
+    /// Config page (#226): every configuration file, form / JSON, zip.
+    Config,
 }
 
 impl Win {
@@ -71,6 +73,7 @@ impl Win {
             Win::Sets(SetKind::Group) => Some("groups"),
             Win::Sets(SetKind::Cluster) => Some("clusters"),
             Win::Portainers => Some("portainers"),
+            Win::Config => Some("config"),
             Win::Host
             | Win::Files(_)
             | Win::Db(_)
@@ -96,6 +99,7 @@ impl Win {
             "groups" => Win::Sets(SetKind::Group),
             "clusters" => Win::Sets(SetKind::Cluster),
             "portainers" => Win::Portainers,
+            "config" => Win::Config,
             _ => return None,
         })
     }

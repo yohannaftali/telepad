@@ -9,7 +9,7 @@ use serde::Serialize;
 use crate::config::{self, Access, HostEntry, HostSet, Inventory, SetKind};
 use crate::update::UpdateConfig;
 
-const SCHEMA_VERSION: i32 = 6;
+pub const SCHEMA_VERSION: i32 = 6;
 /// Oldest schema version that can safely open a database created/upgraded by
 /// this build (#180). Schema 6 (`portainers`) is additive, so v5 builds
 /// compatible with this mechanism can open v6 files without losing data.
@@ -474,6 +474,79 @@ PRAGMA user_version = {SCHEMA_VERSION};"
                 p.read_only as i64
             ],
         )?;
+        Ok(())
+    }
+
+    /// Every saved database connection (#226), by key.
+    pub fn db_profiles(&self) -> Result<Vec<crate::db::Profile>, StoreError> {
+        let mut st = self.conn.prepare(
+            "SELECT key, user, database, save_password, read_only FROM db_connections ORDER BY key",
+        )?;
+        let rows = st.query_map([], |r| {
+            Ok(crate::db::Profile {
+                key: r.get(0)?,
+                user: r.get(1)?,
+                database: r.get(2)?,
+                save_password: r.get::<_, i64>(3)? != 0,
+                read_only: r.get::<_, i64>(4)? != 0,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Every row of the `settings` table by key (#226), except `ui_workspace`
+    /// (only read once, imported into `preference.db` by #94) and
+    /// `global_ssh` (the inventory's `global`).
+    pub fn settings_all(&self) -> Result<std::collections::BTreeMap<String, String>, StoreError> {
+        let mut st = self.conn.prepare(
+            "SELECT key, value FROM settings WHERE key NOT IN ('ui_workspace', 'global_ssh') ORDER BY key",
+        )?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Settings and saved database connections from a Config page save or
+    /// import (#226), in one transaction. `replace`: rows missing from the
+    /// given ones are deleted (never `ui_workspace`).
+    pub fn apply_config_tables(
+        &mut self,
+        settings: &std::collections::BTreeMap<String, String>,
+        connections: &[crate::db::Profile],
+        replace: bool,
+    ) -> Result<(), StoreError> {
+        let tx = self.conn.transaction()?;
+        if replace {
+            tx.execute(
+                "DELETE FROM settings WHERE key NOT IN ('ui_workspace', 'global_ssh')",
+                [],
+            )?;
+            tx.execute("DELETE FROM db_connections", [])?;
+        }
+        for (k, v) in settings {
+            if k == "ui_workspace" || k == "global_ssh" {
+                continue;
+            }
+            tx.execute(
+                "INSERT OR REPLACE INTO settings(key, value) VALUES(?1, ?2)",
+                params![k, v],
+            )?;
+        }
+        for p in connections {
+            tx.execute(
+                "INSERT INTO db_connections (key, user, database, save_password, read_only, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, CURRENT_TIMESTAMP)
+                 ON CONFLICT(key) DO UPDATE SET user = ?2, database = ?3, save_password = ?4,
+                     read_only = ?5, updated_at = CURRENT_TIMESTAMP",
+                params![
+                    p.key,
+                    p.user,
+                    p.database,
+                    p.save_password as i64,
+                    p.read_only as i64
+                ],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
     }
 

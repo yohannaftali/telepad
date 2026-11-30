@@ -52,6 +52,7 @@ and an effect enum, with an `update` that the main `update()` forwards to.
 | Log info | `logins.rs`: `LoginSession` / `LoginDraft` | `LgMsg` / `LgEffect` | `tests_logins.rs` |
 | Groups and clusters | `sets.rs`: `SetPage`, `SetsDraft` | `StMsg` / `StEffect` | `tests_sets.rs` |
 | Portainers | `portainer.rs`: `PtRow`, `PtPage`, `StackEditor` / `PtDraft`, `EditorDraft` | `PtMsg` / `PtEffect` | `tests_portainer.rs` |
+| Config page (#226) | `config.rs`: `ConfigPage` (files, loaded config, `Pending` preview, notes, backups), `ConfigDraft` (tab, JSON text, `Form`) — handled in `update.rs` `config_msg` (it reloads view settings, saves strategy / workspaces through their effects and opens an imported layout like a workspace switch) | `CfgMsg` / `CfgEffect` | `tests_config.rs` |
 
 Shared, toolkit-free helpers used by the views:
 

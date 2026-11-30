@@ -4,6 +4,7 @@
 //!        telepad-check --logins alias ...  (SSH logins from the journal, #126)
 //!        telepad-check --local [--json]  (this computer, #129)
 //!        telepad-check --portainer name [--json]  (a registered Portainer, #171)
+//!        telepad-check --export-config file.zip [--with-history]  (all settings, #226)
 
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -20,6 +21,8 @@ fn main() -> ExitCode {
     let mut local = false;
     let mut portainer: Option<String> = None;
     let mut stack: Option<String> = None;
+    let mut export: Option<String> = None;
+    let mut with_history = false;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--config" => cfg = args.next(),
@@ -30,10 +33,12 @@ fn main() -> ExitCode {
             "--local" => local = true,
             "--portainer" => portainer = args.next(),
             "--stack" => stack = args.next(),
+            "--export-config" => export = args.next(),
+            "--with-history" => with_history = true,
             "-h" | "--help" => {
                 println!(
                     "telepad-check [--db <telepad.db>] [--config <ssh config>] [--json] [alias ...]
-\n                     telepad-check [--db <telepad.db>] --check-update\n                     telepad-check --local [--json]\n                     telepad-check [--db <telepad.db>] --portainer <name> [--json]"
+\n                     telepad-check [--db <telepad.db>] --check-update\n                     telepad-check --local [--json]\n                     telepad-check [--db <telepad.db>] --portainer <name> [--json]\n                     telepad-check [--db <telepad.db>] --export-config <file.zip> [--with-history]"
                 );
                 return ExitCode::SUCCESS;
             }
@@ -64,6 +69,42 @@ fn main() -> ExitCode {
     }
     if check_update {
         return run_check_update(&ws);
+    }
+    if let Some(out) = export {
+        let p = telepad_core::config_bundle::Paths::for_db(
+            ws.store.path(),
+            &ws.ssh_config,
+            cfg.as_deref(),
+            None,
+            None,
+            None,
+        );
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        return match telepad_core::config_bundle::export_headless(
+            &ws.store,
+            &p,
+            std::path::Path::new(&out),
+            with_history,
+            now,
+        ) {
+            Ok(c) => {
+                println!(
+                    "wrote {out}: {} hosts, {} settings, {} database connections, {} workspaces{}",
+                    c.inventory.hosts.len(),
+                    c.settings.len(),
+                    c.db_connections.len(),
+                    c.workspaces.custom.len() + 1,
+                    if with_history { ", history" } else { "" }
+                );
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::from(2)
+            }
+        };
     }
     if let Some(name) = portainer {
         return run_portainer(&ws, &name, stack.as_deref(), json);

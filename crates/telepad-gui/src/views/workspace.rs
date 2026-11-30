@@ -73,6 +73,7 @@ pub fn title(m: &Model, w: Win) -> (&'static str, String) {
             (icon, p.map_or("Hosts".into(), |p| p.title()))
         }
         Win::Portainers => (super::portainer::ICON, "Portainers".into()),
+        Win::Config => (super::config::ICON, "Config".into()),
         Win::Portainer(id) => (
             super::portainer::ICON,
             m.pt_pages
@@ -109,7 +110,8 @@ fn close_msg(w: Win) -> Msg {
         | Win::Swarm
         | Win::Strategy
         | Win::Sets(_)
-        | Win::Portainers => Msg::Ws(WsMsg::Close(w)),
+        | Win::Portainers
+        | Win::Config => Msg::Ws(WsMsg::Close(w)),
         Win::Portainer(id) => Msg::Portainer(telepad_app::portainer::PtMsg::ClosePage(id)),
         Win::PtStack(id) => Msg::Portainer(telepad_app::portainer::PtMsg::EditorClose(id)),
         Win::PtVars(id) => Msg::Portainer(telepad_app::portainer::PtMsg::CloseVars(id)),
@@ -144,6 +146,7 @@ fn default_size(w: Win) -> Vec2 {
         Win::Sets(_) => egui::vec2(820.0, 520.0),
         Win::SetHosts(_) => egui::vec2(1000.0, 600.0),
         Win::Portainers => egui::vec2(1000.0, 480.0),
+        Win::Config => egui::vec2(1100.0, 680.0),
         Win::Portainer(_) => egui::vec2(1100.0, 700.0),
         Win::PtStack(_) => egui::vec2(1050.0, 720.0),
         Win::PtVars(_) => egui::vec2(760.0, 520.0),
@@ -285,6 +288,13 @@ pub fn sidebar(ui: &mut egui::Ui, m: &Model, out: &mut Vec<Msg>) {
                     } else {
                         Msg::HostSync(telepad_app::hostsync::HsMsg::Open)
                     },
+                ),
+                (
+                    shown(Win::Config),
+                    icons::GEAR,
+                    "Config",
+                    "Every configuration file; edit settings as a form or JSON; export / import all as a zip",
+                    Msg::Config(telepad_app::config::CfgMsg::Open),
                 ),
             ],
         ),

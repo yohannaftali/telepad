@@ -41,7 +41,7 @@ library at all in `telepad-app`), and add an entry here in the same PR.
 | [ureq](#ureq) | core | self-update HTTPS requests |
 | [semver](#semver) | core | version comparison (updates, Portainer minimum) |
 | [self-replace](#self-replace) | core | replacing the running executable |
-| [zip](#zip) | core | unpacking the release zip |
+| [zip](#zip) | core | unpacking the release zip; Config page export / import (#226) |
 | [sha2](#sha2) | core | SHA-256 of downloads, key fingerprints, certificate pins |
 | [rustls](#rustls) | core | TLS to Portainer with a pinned certificate |
 | [keyring](#keyring) | core | database passwords and Portainer tokens in the OS password store |
@@ -250,10 +250,13 @@ and `known_hosts` work exactly as in their terminal.
 
 - **What:** reading and writing ZIP archives.
 - **Who:** `telepad-core`.
-- **Where:** `update.rs` (extract the two executables from the release zip); tests in
+- **Where:** `update.rs` (extract the two executables from the release zip);
+  `config_bundle.rs` (#226: write / read the Config page's `telepad-config-<date>.zip`:
+  `manifest.json`, `config.json`, optional `history.json`; entries over 64 MiB refused); tests in
   `table_export.rs` read the generated `.xlsx` (which is a zip) back.
-- **When:** installing an update.
-- **Why:** releases are published as zips on every platform.
+- **When:** installing an update; Config → Export all… / Import….
+- **Why:** releases are published as zips on every platform; one zip carries every setting to
+  another computer.
 - **How:** `default-features = false`, feature `deflate` only (no encryption, no other
   compression methods). Only the two exact executable names are taken from the archive, so no
   path inside the zip can make it write anywhere else.
