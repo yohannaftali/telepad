@@ -2,6 +2,26 @@
 
 Newest first.
 
+## [2026-11-30] — feat(config): Config page - every config file and database, edit by form or JSON, export / import all settings as a zip
+- Issue #226 created on GitHub
+- Scope: telepad-core (config bundle, store, prefs, strategy), telepad-app, telepad-gui, telepad-check
+- Labels: enhancement
+
+## [2026-11-30] — fix(ui): tab bars look like tabs - light / dark blue inactive tabs, shared tab widget (Authorized keys, database, Stack page)
+- Issue #225 created on GitHub
+- Scope: telepad-gui (widgets, keys, database, portainer views)
+- Labels: enhancement
+
+## [2026-11-30] — feat(ui): sidebar shortcut to this computer files below Portainers; modern sidebar buttons and toggle
+- Issue #224 created on GitHub
+- Scope: telepad-gui (workspace sidebar, widgets)
+- Labels: enhancement
+
+## [2026-11-30] — fix(ui): table filter box padded inside its row, same height as the Groups search box, own blue filter row; pointer cursor on links and buttons
+- Issue #223 created on GitHub
+- Scope: telepad-gui (table, widgets)
+- Labels: enhancement, accessibility
+
 ## [2026-11-30] — Telepad 0.9.17
 - #216 Graphics section on host pages and My Computer: every graphics adapter with driver, VRAM, VRAM used, GPU load and power (NVIDIA via nvidia-smi, AMD on Linux via amdgpu, Windows adapters with their real VRAM size from the registry, macOS via system_profiler); `telepad-check` prints a GPU line per adapter
 - #218 Light theme: table headers, the focused window's title bar, the shown page in the sidebar and the pager buttons use the dark theme's navy with white text

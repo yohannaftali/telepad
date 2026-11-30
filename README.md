@@ -226,7 +226,7 @@ Telepad is one window. The **sidebar** on the left opens pages; each page opens 
 **inside** Telepad that you can move (drag its title), resize (drag its right or bottom
 edge), minimize (**−**, it waits in a strip at the bottom), maximize (corners out, or
 double-click the title) and close (**×**). Put two pages in one window as tabs with the
-**⧉** button; the **▯ ‹** button folds the sidebar to icons.
+**⧉** button; the **▯** button folds the sidebar to icons.
 
 The **top bar** holds the tools for those windows:
 

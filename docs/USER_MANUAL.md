@@ -67,7 +67,7 @@ Pages            | +-[Hosts]-[Docker / Podman]---------- _ □ × ⧉ + |
 | Area | What it shows |
 |---|---|
 | **Top bar** | **Refresh all**, the **workspace** dropdown and the **window picker** (the window in front and how many are open; see below), **Arrange**, up/down/total counts, a spinner while hosts load, an **Update X available** button when a new release exists, and at the top right the **☰** menu (**Settings ▸ Theme**, **Update Strategy…**, **Software update…**; Host Management and Authorized keys are in the sidebar, adding, importing and exporting hosts is on the Host Management page) |
-| **Pages** (left sidebar) | One button per page: **My Computer**, **Groups**, **Clusters**, **Hosts**, **Docker / Podman**, **Kubernetes**, **Docker Swarm**, **Portainers**, **Authorized keys**, **Host Management** (file and database windows open from a host: right-click its row, or use its window or a container's menu). The **▯ ‹** button at the top folds the sidebar to centred icons only; Telepad remembers it |
+| **Pages** (left sidebar) | One row per page in three sections: **Monitor** (**My Computer**, **Groups**, **Clusters**, **Hosts**), **Containers** (**Docker / Podman**, **Kubernetes**, **Docker Swarm**, **Portainers**) and **Tools** (**This computer files**, **Authorized keys**, **Host Management**). The page in front is navy with a blue bar on its left edge; the others light up under the mouse. **This computer files** opens the file window of this computer (both panes this computer, the same as **Open files…** on My Computer). Host file and database windows open from a host: right-click its row, or use its window or a container's menu. The **▯** button at the top folds the sidebar to centred icons (sections become thin lines, the page name shows on hover); Telepad remembers it |
 | **Workspace** | The open windows. Minimized windows wait in a strip at its bottom |
 | **Status bar** (bottom) | Path of the database in use (hover: the generated ssh config), the Telepad version, and short messages |
 
@@ -1290,7 +1290,7 @@ Changed hosts are marked **pending** and counted at the bottom. **Discard** drop
 
 ![A file window: this computer on the left, the host on the right, the transfer panel below](images/files.png)
 
-**Open files…** in a host's window (or **Files** in the sidebar) opens a file window, WinSCP style: **This computer**
+**Open files…** in a host's window opens a file window (**This computer files** in the sidebar opens one for this computer on both sides), WinSCP style: **This computer**
 on the left, the host on the right. It logs in as the host's normal SSH login (the same
 user and key as **Open SSH**); nothing has to be installed on the host. Several file
 windows can be open at once, one per host.

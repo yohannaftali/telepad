@@ -79,6 +79,8 @@ pub const ROW_PLUS: &str = "\u{e59e}";
 /// Workspace windows (#77): close, maximize, sidebar toggle, window list.
 pub const X: &str = "\u{e4f6}";
 pub const SIDEBAR: &str = "\u{ec24}";
+/// This computer's files in the sidebar (#224).
+pub const FOLDER_OPEN: &str = "\u{e256}";
 pub const APP_WINDOW: &str = "\u{e5da}";
 /// Windows Security (#211): shield-check / shield-warning.
 pub const SHIELD: &str = "\u{e40c}";
@@ -476,6 +478,7 @@ mod tests {
             LAYOUT,
             FOLDERS,
             CIRCLES_THREE,
+            FOLDER_OPEN,
         ] {
             for c in icon.chars() {
                 used.entry(c).or_insert_with(|| "icons.rs".to_string());
