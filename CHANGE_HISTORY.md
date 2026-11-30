@@ -2,6 +2,38 @@
 
 Newest first.
 
+## [2026-11-30] — Tested and merged: #196 (drive temperatures; ADLX not used)
+- Owner decision on #196: AMD graphics through ADLX is not done. The ADLX SDK licence (read 2026-11-30) requires distribution under an end-user licence that forbids copying and reverse engineering (§2c, §3), forbids use that needs a free-software licence (§4f), treats the SDK incl. headers and documentation as confidential (§12) and limits use to AMD hardware (§1.6) — incompatible with this public MIT / Apache project
+- Drive-temperature branch merged with `Closes #196`
+
+## [2026-11-27] — Telepad 0.9.16
+- #201 Editor: the indentation Size is a field — type any size from 1 to 16 or pick 2 / 4 / 8 from its dropdown; files indented with 3 or 6 spaces keep their size
+- #211 My Computer on Windows: Windows Update (pending from the local cache, last install), antivirus definitions, Virus & threat protection, Firewall & network protection and App & browser control On / Off with a security flag, and an Installed applications table; Ports in use right after Network
+
+## [2026-11-27] — Tested and merged: #201, #211; #196 tested, partly done (not merged)
+- Windows 11, release builds on the demo database (the owner's Telepad untouched), window captures + UI Automation; fmt, clippy `-D warnings`, `cargo test --workspace` green; CI green on Windows, Ubuntu, macOS
+- #201 merged in PR #212, #211 merged in PR #213 (details in the issue comments)
+- #196: drive temperatures on branch `196-drive-temps` (pushed, not merged): this PC's NVMe gives its temperature only to administrators, so no reading was seen; AMD ADLX not implemented — licence not read / not cleared, owner to decide
+- Not verified: Portainer stack editor live (#201, same code as the file editor), third-party antivirus / firewall and Windows Server (#211, unit tests)
+
+## [2026-11-27] — feat(local): My Computer — Windows security and update status, installed applications
+- Issue #211 addressed on GitHub
+- Files: core `local/security.rs` (new), `local.rs` (`collect(slow)`, `keep_slow`), `model.rs` (`Security`, `Antivirus`, `FirewallProfile`, `App`, `Maintenance::last_update`); app `msg.rs` (`CollectLocal { slow }`, `LocalCollected::slow`), `state.rs` (`Model::local_slow`), `update.rs`, `table.rs` (`FlagKind::Security`), `tests_local.rs`, `tests.rs`; gui `views/detail.rs` (Maintenance rows, Installed applications table, Ports in use after Network on My Computer, flags in the header), `icons.rs` (shield), `widgets.rs`, `runtime.rs`; `telepad-check` text output; `README.md`, `docs/USER_MANUAL.md`, `docs/crates/telepad-core.md`, `AGENTS.md`, `docs/images/my-computer-security.png`, `docs/images/my-computer-apps.png`
+- Verified: fmt, clippy `-D warnings`, `cargo test --workspace`; `telepad-check --local [--json]` on Windows 11 (Defender on, definitions read with the +07:00 offset converted to UTC, 3 firewall profiles, SmartScreen, Windows Update offline search 0 pending / last install, 104 programs); release GUI on the demo db: Maintenance rows, Installed applications table (sort, filter), order Network → Ports in use → Sensors, live read 1.2 s, slow read 4.6 s
+- Not verified: a third-party antivirus / firewall (none on the test PC; covered by unit tests), Windows Server without Security Center, a PC with security switched off (flag covered by tests), program names outside the console code page (`reg` output)
+
+## [2026-11-27] — feat(editor): indentation Size as an editable field with a 2 / 4 / 8 dropdown
+- Issue #201 addressed on GitHub
+- Files: core `files/text.rs` (`Indent::MIN` / `MAX`, `parse_size`, `size_ok`), app `editor.rs` (`indent_allowed` refuses sizes outside 1–16), `tests_editor.rs`, gui `views/text_editor.rs` (`size_field`, ▾ submenu, menu closes only on outside click or a choice), `docs/USER_MANUAL.md`, `docs/DEVELOPER_GUIDE.md`, `docs/images/editor-indent.png`
+- Verified: fmt, clippy `-D warnings`, `cargo test --workspace`; release build on the demo db (scratch Telepad, made-up `compose.yml` indented with 3 spaces): *Spaces: 3* detected, 20 + Enter stays red with "1 to 16" and is not applied, Esc restores 3, 6 + Enter → *Spaces: 6* with the file unchanged, dropdown 4 → *Spaces: 4*
+- Not verified: Portainer stack editor (`embedded`, same menu code; demo stacks not running), a host over SFTP
+
+## [2026-11-27] — feat(local): My Computer — Windows security and update status, installed applications
+- Issue #211 created on GitHub
+- Scope: local (core local.rs / platform.rs / model.rs; gui views/detail.rs; telepad-check --local)
+- Labels: enhancement
+- Owner decisions: Usage section and Disks Free column stay; Windows Update = pending from the local cache (offline search) + last install date; installed applications = Windows desktop programs from the Uninstall keys (no Store apps, Linux / macOS later); Ports in use moves directly after Network
+
 ## [2026-11-27] — feat(sensors): drive temperatures on Windows My Computer (#196, part)
 - Issue #196 partly addressed on GitHub: NVMe / SATA drive temperature through `IOCTL_STORAGE_QUERY_PROPERTY` (drive opened without read / write access), `Disk <n>` rows named after the drive model, LibreHardwareMonitor drive rows de-duplicated, the #193 note names what is readable (GPU / drives)
 - Not done: AMD graphics through ADLX — the ADLX SDK licence (`ADLX SDK License Agreement.pdf`, metadata title "Non-disclosure and limited use agreement", text not read) is not cleared for this MIT project; left for the owner

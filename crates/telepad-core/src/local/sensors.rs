@@ -14,8 +14,9 @@
 //!    read / write access, see `platform::storage_property`).
 //!
 //! [`merge`] puts them together and says why readings are missing.
-//! AMD graphics (ADLX) is not read: its SDK licence has not been cleared for
-//! this project (#196).
+//! AMD graphics (ADLX) is not read: its SDK licence (end-user licence that
+//! forbids copying, confidential headers, AMD-only use) does not fit this
+//! MIT / Apache project (owner decision on #196).
 
 use crate::model::{Sensor, SensorKind};
 
