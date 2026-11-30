@@ -2,6 +2,12 @@
 
 Newest first.
 
+## [2026-11-30] — fix(ui): light theme headers, title bars, sidebar page and pager buttons in navy (#218)
+- Issue #218 addressed on GitHub: `Palette::nav` (fill `#1E3F8A`, hover `#1E4FB8`, light text) and the dark theme's `head` / focused `title` shared by both themes; focused title bar draws its text, icons, tab menu and tabs light; sidebar `nav_button` and pager buttons (`nav_small`) navy; light selection unchanged
+- Files: `crates/telepad-gui/src/widgets.rs`, `views/workspace.rs`; `docs/USER_MANUAL.md`, `docs/images/hosts-light.png` (demo lab; demo hosts moved to ports 2401–2406 because Windows now reserves 2180–2379)
+- Verified: fmt, clippy, tests incl. new `light_theme_uses_the_dark_navy` (contrast of every new pair); light theme on the demo lab (Hosts, My Computer, title bars focused / not focused, sidebar)
+- Not verified on screen: the pager buttons (only database grids and Log info page, not reachable in the demo lab); covered by the contrast test
+
 ## [2026-11-30] — fix(ui): light theme table headers, title bars, sidebar page and pager buttons in the dark theme's navy
 - Issue #218 created on GitHub
 - Scope: telepad-gui (widgets, workspace, table)

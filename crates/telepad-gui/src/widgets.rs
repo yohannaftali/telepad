@@ -28,7 +28,24 @@ pub struct Palette {
     pub head: HeadColors,
     /// Inner window title bars (#167): focused, not focused.
     pub title: [Color32; 2],
+    /// Text on the focused title bar (#218: navy in both themes).
+    pub title_text: Color32,
+    /// Navy buttons (#218): the shown page in the sidebar, pager buttons.
+    pub nav: ActColors,
 }
+
+/// The navy shared by both themes (#218): the dark theme's selection colour.
+const NAV: ActColors = act(0x1e3f8a, 0x1e4fb8, 0x16306a, 0xf1f5ff);
+/// Table headers in both themes (#218: the light theme took the dark one's).
+const HEAD: HeadColors = HeadColors {
+    bg: Color32::from_rgb(0x22, 0x35, 0x5c),
+    text: Color32::from_rgb(0xe2, 0xe8, 0xf4),
+    hover_bg: Color32::from_rgb(0x1e, 0x4f, 0xb8),
+    hover_text: Color32::WHITE,
+    line: Color32::from_rgb(0x4f, 0x86, 0xe8),
+};
+/// Focused inner window title bar in both themes (#167, #218).
+const TITLE_ON: Color32 = Color32::from_rgb(0x22, 0x3d, 0x75);
 
 /// Table header colours (#151): the header band stands apart from the rows,
 /// and a sortable title lights up under the mouse.
@@ -85,17 +102,10 @@ pub const DARK: Palette = Palette {
         act(0xb45309, 0xbd5410, 0x92400e, 0xffffff),
     ],
     // Dark navy, no green / teal tint (#167).
-    head: HeadColors {
-        bg: Color32::from_rgb(0x22, 0x35, 0x5c),
-        text: Color32::from_rgb(0xe2, 0xe8, 0xf4),
-        hover_bg: Color32::from_rgb(0x1e, 0x4f, 0xb8),
-        hover_text: Color32::WHITE,
-        line: Color32::from_rgb(0x4f, 0x86, 0xe8),
-    },
-    title: [
-        Color32::from_rgb(0x22, 0x3d, 0x75),
-        Color32::from_rgb(0x24, 0x28, 0x31),
-    ],
+    head: HEAD,
+    title: [TITLE_ON, Color32::from_rgb(0x24, 0x28, 0x31)],
+    title_text: Color32::WHITE,
+    nav: NAV,
 };
 
 pub const LIGHT: Palette = Palette {
@@ -119,18 +129,12 @@ pub const LIGHT: Palette = Palette {
         act(0x15803d, 0x13703a, 0x0f5e30, 0xffffff),
         act(0xc2410c, 0xb23c0b, 0x9a3412, 0xffffff),
     ],
-    // Blue-grey (slate) like the rest of the light theme (#167).
-    head: HeadColors {
-        bg: Color32::from_rgb(0xc9, 0xd5, 0xe6),
-        text: Color32::from_rgb(0x0f, 0x1b, 0x2d),
-        hover_bg: Color32::from_rgb(0x1e, 0x4a, 0xb0),
-        hover_text: Color32::WHITE,
-        line: Color32::from_rgb(0x1e, 0x4a, 0xb0),
-    },
-    title: [
-        Color32::from_rgb(0xbf, 0xce, 0xe3),
-        Color32::from_rgb(0xe3, 0xe9, 0xf1),
-    ],
+    // The dark theme's navy (#218); a window that is not focused stays a
+    // light blue-grey (#167), so the focused one is obvious.
+    head: HEAD,
+    title: [TITLE_ON, Color32::from_rgb(0xe3, 0xe9, 0xf1)],
+    title_text: Color32::WHITE,
+    nav: NAV,
 };
 
 /// Telepad's light theme (#86). egui's own light colours put panels, windows
@@ -412,14 +416,9 @@ pub fn drop_target(resp: &egui::Response, onto: usize, accent: Color32, out: &mu
 /// accent outline that brightens on hover.
 pub fn nav_button(ui: &mut egui::Ui, shown: bool, icon: &str, text: &str) -> egui::Response {
     ui.scope(|ui| {
-        let accent = ui.visuals().selection.bg_fill;
-        let on_accent = ui.visuals().selection.stroke.color;
-        // The light theme's accent fill is too pale for a 1.5 px outline.
-        let outline = if ui.visuals().dark_mode {
-            accent
-        } else {
-            on_accent
-        };
+        // Navy in both themes (#218).
+        let nav = pal().nav;
+        let (accent, on_accent, outline) = (nav.fill, nav.text, nav.fill);
         let strong = ui.visuals().strong_text_color();
         let w = &mut ui.visuals_mut().widgets;
         for (state, width) in [
@@ -780,6 +779,14 @@ pub fn pager_bar(
     changed
 }
 
+/// A navy pager button with light text (#218); egui fades it when disabled.
+fn nav_small(text: impl Into<String>) -> egui::Button<'static> {
+    let nav = pal().nav;
+    egui::Button::new(RichText::new(text.into()).color(nav.text))
+        .fill(nav.fill)
+        .small()
+}
+
 /// "N rows per page makes the list slow. Continue?" Yes / No.
 fn ask_size(ui: &mut egui::Ui, p: &mut telepad_app::pager::Pager, changed: &mut bool) {
     if let Some(n) = p.ask {
@@ -886,7 +893,7 @@ fn pager_controls(
                     ),
                 };
                 if ui
-                    .add_enabled(on, egui::Button::new(text).small())
+                    .add_enabled(on, nav_small(text))
                     .on_hover_text(tip)
                     .clicked()
                 {
@@ -922,7 +929,7 @@ fn pager_controls(
                         "Switch to continuous (load more rows on scroll)",
                     )
                 };
-                if ui.button(icon).on_hover_text(tip).clicked() {
+                if ui.add(nav_small(icon)).on_hover_text(tip).clicked() {
                     p.toggle();
                     *changed = true;
                 }
@@ -955,13 +962,14 @@ mod tests {
     fn title_bars_and_headers_are_blue_grey_or_navy() {
         for (p, v) in [(&DARK, dark_visuals()), (&LIGHT, light_visuals())] {
             let [on, off] = p.title;
-            // The title is drawn strong.
-            for bg in [on, off] {
-                assert!(
-                    contrast(v.strong_text_color(), bg) >= 4.5,
-                    "strong title text"
-                );
-            }
+            // The focused bar is navy with light text (#218); the other one
+            // keeps the theme's strong text.
+            assert!(contrast(p.title_text, on) >= 7.0, "focused title text");
+            assert!(contrast(p.title_text, p.nav.hover) >= 4.5, "tab on title");
+            assert!(
+                contrast(v.strong_text_color(), off) >= 4.5,
+                "strong title text"
+            );
             assert!(contrast(on, off) >= 1.15, "focused vs not focused");
         }
         let bluish = |c: Color32| c.b() as i32 - c.g() as i32 >= 25;
@@ -987,6 +995,43 @@ mod tests {
                 "light {what} {c:?} is not blue-grey"
             );
         }
+    }
+
+    /// #218: the light theme's headers, focused title bar, shown page and
+    /// pager buttons use the dark theme's navy, readable with light text;
+    /// selection (rows, text) stays light with dark text.
+    #[test]
+    fn light_theme_uses_the_dark_navy() {
+        assert_eq!(LIGHT.head.bg, DARK.head.bg);
+        assert_eq!(LIGHT.title[0], DARK.title[0]);
+        assert_eq!(LIGHT.nav.fill, dark_visuals().selection.bg_fill);
+        for (p, v) in [(&DARK, dark_visuals()), (&LIGHT, light_visuals())] {
+            for (state, fill) in [
+                ("rest", p.nav.fill),
+                ("hover", p.nav.hover),
+                ("pressed", p.nav.press),
+            ] {
+                let r = contrast(p.nav.text, fill);
+                assert!(r >= 4.5, "nav {state}: {r:.2}");
+            }
+            // Unshown sidebar pages: strong text on the hover tint.
+            let tint = p.nav.fill.gamma_multiply(0.35);
+            let under = v.panel_fill;
+            let a = f32::from(tint.a()) / 255.0;
+            let mix = |t: u8, u: u8| (f32::from(t) + f32::from(u) * (1.0 - a)) as u8;
+            let shown = Color32::from_rgb(
+                mix(tint.r(), under.r()),
+                mix(tint.g(), under.g()),
+                mix(tint.b(), under.b()),
+            );
+            let r = contrast(v.strong_text_color(), shown);
+            assert!(r >= 4.5, "hovered page text: {r:.2}");
+        }
+        let l = light_visuals();
+        assert!(
+            contrast(l.text_color(), l.selection.bg_fill) >= 4.5,
+            "light selection"
+        );
     }
 
     #[test]
