@@ -2,6 +2,10 @@
 
 Newest first.
 
+## [2026-11-30] — Tested and merged: #196 (drive temperatures; ADLX not used)
+- Owner decision on #196: AMD graphics through ADLX is not done. The ADLX SDK licence (read 2026-11-30) requires distribution under an end-user licence that forbids copying and reverse engineering (§2c, §3), forbids use that needs a free-software licence (§4f), treats the SDK incl. headers and documentation as confidential (§12) and limits use to AMD hardware (§1.6) — incompatible with this public MIT / Apache project
+- Drive-temperature branch merged with `Closes #196`
+
 ## [2026-11-27] — Telepad 0.9.16
 - #201 Editor: the indentation Size is a field — type any size from 1 to 16 or pick 2 / 4 / 8 from its dropdown; files indented with 3 or 6 spaces keep their size
 - #211 My Computer on Windows: Windows Update (pending from the local cache, last install), antivirus definitions, Virus & threat protection, Firewall & network protection and App & browser control On / Off with a security flag, and an Installed applications table; Ports in use right after Network
@@ -29,6 +33,13 @@ Newest first.
 - Scope: local (core local.rs / platform.rs / model.rs; gui views/detail.rs; telepad-check --local)
 - Labels: enhancement
 - Owner decisions: Usage section and Disks Free column stay; Windows Update = pending from the local cache (offline search) + last install date; installed applications = Windows desktop programs from the Uninstall keys (no Store apps, Linux / macOS later); Ports in use moves directly after Network
+
+## [2026-11-27] — feat(sensors): drive temperatures on Windows My Computer (#196, part)
+- Issue #196 partly addressed on GitHub: NVMe / SATA drive temperature through `IOCTL_STORAGE_QUERY_PROPERTY` (drive opened without read / write access), `Disk <n>` rows named after the drive model, LibreHardwareMonitor drive rows de-duplicated, the #193 note names what is readable (GPU / drives)
+- Not done: AMD graphics through ADLX — the ADLX SDK licence (`ADLX SDK License Agreement.pdf`, metadata title "Non-disclosure and limited use agreement", text not read) is not cleared for this MIT project; left for the owner
+- Files: core `platform.rs` (`StorageProperty`, `storage_property`), `local/sensors.rs` (`drive_name`, `drive_temperatures`, `drive_sensors`, `merge(drives)`), `Cargo.toml` (windows-sys features); `docs/USER_MANUAL.md`, `docs/DEPENDENCIES.md`, `docs/crates/telepad-core.md`, `AGENTS.md`
+- Verified: fmt, clippy `-D warnings`, `cargo test --workspace` (descriptor parsers, de-duplication, note); live on Windows 11: drive 0 opened and its model read without admin; its temperature query fails (error 1117) and Windows' own `Get-StorageReliabilityCounter` is refused to non-administrators too, so the row is left out silently as specified
+- Not verified: a PC whose drive gives its temperature to a normal user
 
 ## [2026-11-27] — Telepad 0.9.15
 - #193 Sensors: NVIDIA graphics cards (nvidia-smi) on hosts and on Windows My Computer; LibreHardwareMonitor readings when it happens to run; a note says why Sensors is empty (Windows without CPU / board temperatures, macOS)
