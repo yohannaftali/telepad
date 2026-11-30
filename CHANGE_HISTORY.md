@@ -2,6 +2,14 @@
 
 Newest first.
 
+## [2026-11-30] — Telepad 0.9.18
+- #224 Sidebar: flat page rows in Monitor / Containers / Tools sections, the page in front navy with an accent bar, an icon-only show / hide button, and **This computer files** below Portainers
+- #225 Tab bars look like tabs: light blue (light theme) / dark blue (dark theme) tabs on a navy line, the shown tab navy (Authorized keys, database, query / result, file window, Stack page, editor)
+- #226 **Config** page below Host Management: every configuration file, settings as a form or one JSON document (previewed, backed up, applied), **Export all…** / **Import…** of every setting as a zip; `telepad-check --export-config`
+
+## [2026-11-30] — Tested and merged: #224, #225, #226
+- #224 merged in PR #227, #225 in PR #228, #226 in PR #229 (CI green on Windows, Ubuntu, macOS, db-live, files-live); headless `telepad-check` against the demo lab unchanged (no `TESTER_HOSTS` set; nothing touches collection); GUI verified on Windows 11 as listed in the entries below
+
 ## [2026-11-30] — feat(config): Config page — every config file, edit by form or JSON, export / import all settings as a zip (#226)
 - Issue #226 addressed on GitHub (branch `226-config`, stacked on `225-tabs` / `224-sidebar`)
 - New core `config_bundle.rs` (`TelepadConfig` JSON `telepad/config` v1, `collect` / `parse` / `validate` with line numbers, `preview` per area, `apply_store`, `merge_workspaces` / `merge_paused`, `backup` via `VACUUM INTO`, zip `export_zip` / `read_zip`, `export_headless`); `Store::db_profiles` / `settings_all` / `apply_config_tables`; `History::all` / `contains`, serde on `history::Entry`; app `config.rs` (`ConfigPage`, `ConfigDraft`, `Form`, `CfgMsg` / `CfgEffect`), `update.rs` `config_msg` (reload view settings, strategy / paused hosts / workspaces through their writers, imported current layout opened like a workspace switch); `Win::Config` (`config`); runtime `run_config` (export zip on a thread); gui `views/config.rs` (Files / Settings / JSON tabs, preview with Merge / Replace, Apply with backup); sidebar **Config** below Host Management; `telepad-check --export-config <zip> [--with-history]`
