@@ -2,6 +2,11 @@
 
 Newest first.
 
+## [2026-11-30] — Telepad 0.9.17
+- #216 Graphics section on host pages and My Computer: every graphics adapter with driver, VRAM, VRAM used, GPU load and power (NVIDIA via nvidia-smi, AMD on Linux via amdgpu, Windows adapters with their real VRAM size from the registry, macOS via system_profiler); `telepad-check` prints a GPU line per adapter
+- #218 Light theme: table headers, the focused window's title bar, the shown page in the sidebar and the pager buttons use the dark theme's navy with white text
+- #196 My Computer on Windows: NVMe / SATA drive temperatures as Disk 0, Disk 1, … when Windows gives them to a normal user (AMD graphics through ADLX is not used: licence)
+
 ## [2026-11-30] — Tested and merged: #218, #216
 - #218 merged in PR #220, #216 in PR #221 (CI green on Windows, Ubuntu, macOS); see the entries below for what was and was not verified
 

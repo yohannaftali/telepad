@@ -12,7 +12,9 @@ minimized, maximized, tabbed and arranged, kept in named workspaces like MikroTi
 - CPU model, cores, usage %, load average
 - Memory and swap capacity vs usage
 - Disk capacity vs usage per mount
-- Temperatures and fan speeds (hwmon/thermal; BMC via `ipmitool` on physical servers)
+- Temperatures and fan speeds (hwmon/thermal; BMC via `ipmitool` on physical servers;
+  NVIDIA cards via `nvidia-smi`; on Windows also drive temperatures when Windows allows it)
+- Graphics cards: name, driver, VRAM size and use, GPU load and power
 - IP addresses and listening ports
 - Docker containers and compose stacks: image, state, container IP per network, published ports
 - **Open SSH** (a terminal logged in to the host), **Copy ssh command**, and **Open RDP**
@@ -276,7 +278,7 @@ right-click menu with Filter by, exports (CSV, Excel, PDF) and Copy as JSON.
 ![The value list of the Group column](docs/images/table-values.png)
 
 **The host page** has the system, maintenance flags (end-of-life OS, reboot, pending
-updates), usage, disks, network, sensors, the Docker containers by stack — with each stack's
+updates), usage, disks, network, sensors, graphics cards, the Docker containers by stack — with each stack's
 compose menu, or **Open stack** for a Portainer stack — and the ports in use with the
 container behind each one.
 
