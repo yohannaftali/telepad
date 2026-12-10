@@ -2,6 +2,12 @@
 
 Newest first.
 
+## [2026-12-10] — Tested and merged: #223 review follow-up
+- Branch `223-cursor-layers` (pointing hand over widgets in a window lying on a table): fmt, clippy,
+  539 tests and the release build green; on Windows with the demo lab only, the OS cursor read over
+  the Update Strategy checkboxes lying on the Hosts table rows (hand) and a row outside it (arrow).
+  Merged through a pull request; #223 stays closed.
+
 ## [2026-12-10] — fix(ui): pointing hand over widgets in a window lying on a table (#223)
 - Found by the post-merge review of #223: `widgets::no_hand` kept only a rect, so a table row's
   arrow-only area also took the hand away from checkboxes, radio buttons and dropdowns in an inner
