@@ -112,6 +112,7 @@ impl eframe::App for TelepadApp {
 
         let State { model, drafts } = &mut self.state;
         let msgs = views::draw(root, model, drafts, Instant::now());
+        crate::widgets::hand_cursor(root.ctx());
         for msg in msgs {
             self.runtime.dispatch(&mut self.state, msg);
         }

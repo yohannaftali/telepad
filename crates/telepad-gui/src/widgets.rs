@@ -26,6 +26,9 @@ pub struct Palette {
     pub act: [ActColors; 4],
     /// Table headers (#151).
     pub head: HeadColors,
+    /// The table filter row under the navy title band (#223): a lighter blue
+    /// in the light theme, a darker one in the dark theme.
+    pub filter_row: Color32,
     /// Inner window title bars (#167): focused, not focused.
     pub title: [Color32; 2],
     /// Text on the focused title bar (#218: navy in both themes).
@@ -106,6 +109,7 @@ pub const DARK: Palette = Palette {
     ],
     // Dark navy, no green / teal tint (#167).
     head: HEAD,
+    filter_row: Color32::from_rgb(0x16, 0x24, 0x40),
     title: [TITLE_ON, Color32::from_rgb(0x24, 0x28, 0x31)],
     title_text: Color32::WHITE,
     nav: NAV,
@@ -136,6 +140,7 @@ pub const LIGHT: Palette = Palette {
     // The dark theme's navy (#218); a window that is not focused stays a
     // light blue-grey (#167), so the focused one is obvious.
     head: HEAD,
+    filter_row: Color32::from_rgb(0xc6, 0xd6, 0xf2),
     title: [TITLE_ON, Color32::from_rgb(0xe3, 0xe9, 0xf1)],
     title_text: Color32::WHITE,
     nav: NAV,
@@ -177,6 +182,8 @@ pub fn light_visuals() -> egui::Visuals {
         st.bg_stroke = egui::Stroke::new(1.0, c(border));
         st.fg_stroke.color = c(text);
     }
+    // The pointing hand over every button, link and other clickable widget (#223).
+    v.interact_cursor = Some(egui::CursorIcon::PointingHand);
     v
 }
 
@@ -197,7 +204,59 @@ pub fn dark_visuals() -> egui::Visuals {
     v.weak_text_color = Some(c(DARK_WEAK));
     v.selection.bg_fill = Color32::from_rgb(0x1e, 0x3f, 0x8a);
     v.selection.stroke = egui::Stroke::new(1.0, Color32::from_rgb(0xe6, 0xee, 0xff));
+    v.interact_cursor = Some(egui::CursorIcon::PointingHand);
     v
+}
+
+/// Rects where `hand_cursor` leaves the arrow this frame: clickable table
+/// rows, which are rows to select, not links.
+fn no_hand_id() -> egui::Id {
+    egui::Id::unique("telepad-no-hand")
+}
+
+/// Keep the arrow over `rect` this frame (table bodies, #223).
+pub fn no_hand(ctx: &egui::Context, rect: egui::Rect) {
+    ctx.data_mut(|d| {
+        d.get_temp_mut_or_default::<Vec<egui::Rect>>(no_hand_id())
+            .push(rect)
+    });
+}
+
+/// The pointing hand over every clickable widget (#223). egui 0.37 applies
+/// `Visuals::interact_cursor` to buttons only; checkboxes, radio buttons,
+/// combo boxes, collapsing headers and clickable labels keep the arrow. Run
+/// once at the end of a frame: when nothing set a cursor and the widget a
+/// click would reach senses clicks but not drags (title bars, panes and
+/// resize handles drag), show the hand. Text fields and resize edges set
+/// their own cursor first, so they keep it.
+pub fn hand_cursor(ctx: &egui::Context) {
+    let skip: Vec<egui::Rect> = ctx
+        .data_mut(|d| d.remove_temp(no_hand_id()))
+        .unwrap_or_default();
+    if ctx.output(|o| o.cursor_icon) != egui::CursorIcon::Default || ctx.dragged_id().is_some() {
+        return;
+    }
+    let Some(p) = ctx.pointer_hover_pos() else {
+        return;
+    };
+    if skip.iter().any(|r| r.contains(p)) {
+        return;
+    }
+    let clickable = ctx.viewport(|v| {
+        v.hits.click.is_some_and(|w| {
+            // An `Area`'s own background senses clicks to come to the
+            // front (inner windows): not a link.
+            let area = w.id == w.layer_id.id.with("move");
+            w.enabled
+                && !area
+                && w.sense.senses_click()
+                && !w.sense.senses_drag()
+                && w.interact_rect.contains(p)
+        })
+    });
+    if clickable {
+        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
 }
 
 static DARK_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
@@ -1218,6 +1277,87 @@ mod tests {
     fn contrast(a: Color32, b: Color32) -> f64 {
         let (x, y) = (luminance(a), luminance(b));
         (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    /// The cursor `hand_cursor` leaves with the pointer at `at`, after a
+    /// first frame that lays the widgets out.
+    fn cursor_over(at: egui::Pos2, draw: impl Fn(&mut egui::Ui)) -> egui::CursorIcon {
+        let ctx = egui::Context::default();
+        ctx.set_visuals(light_visuals());
+        let input = || egui::RawInput {
+            events: vec![egui::Event::PointerMoved(at)],
+            ..Default::default()
+        };
+        let mut icon = egui::CursorIcon::Default;
+        for _ in 0..2 {
+            let mut o = ctx.run_ui(input(), |ui| {
+                draw(ui);
+                hand_cursor(ui.ctx());
+            });
+            icon = o.platform_output.cursor_icon;
+            // No renderer in a test: drop the font-atlas upload on purpose.
+            o.textures_delta.clear();
+        }
+        icon
+    }
+
+    #[test]
+    fn pointing_hand_over_clickables_only() {
+        // #223: a checkbox (egui leaves it at the arrow) gets the hand ...
+        let at = egui::pos2(14.0, 14.0);
+        let checkbox = |ui: &mut egui::Ui| {
+            ui.checkbox(&mut true, "Pause");
+        };
+        assert_eq!(cursor_over(at, checkbox), egui::CursorIcon::PointingHand);
+        // ... a text field keeps the I-beam ...
+        let field = |ui: &mut egui::Ui| {
+            ui.text_edit_singleline(&mut String::from("x"));
+        };
+        assert_eq!(cursor_over(at, field), egui::CursorIcon::Text);
+        // ... and a clickable table row keeps the arrow.
+        let row = |ui: &mut egui::Ui| {
+            let r = ui.checkbox(&mut true, "Pause");
+            no_hand(ui.ctx(), r.rect);
+        };
+        assert_eq!(cursor_over(at, row), egui::CursorIcon::Default);
+        // The background of an area (inner windows) keeps the arrow.
+        let area = |ui: &mut egui::Ui| {
+            egui::Area::new(egui::Id::unique("tp-test-area"))
+                .fixed_pos(egui::pos2(0.0, 0.0))
+                .show(ui.ctx(), |ui| {
+                    ui.allocate_space(egui::vec2(200.0, 200.0));
+                });
+        };
+        assert_eq!(
+            cursor_over(egui::pos2(100.0, 100.0), area),
+            egui::CursorIcon::Default
+        );
+        // Nothing under the pointer: the arrow.
+        assert_eq!(
+            cursor_over(egui::pos2(600.0, 500.0), checkbox),
+            egui::CursorIcon::Default
+        );
+    }
+
+    #[test]
+    fn filter_row_is_its_own_blue_and_the_box_stays_readable() {
+        // #223: lighter than the navy band in the light theme, darker in the dark one.
+        let head = luminance(HEAD.bg);
+        assert!(luminance(LIGHT.filter_row) > head);
+        assert!(luminance(DARK.filter_row) < head);
+        for (p, v) in [(&LIGHT, light_visuals()), (&DARK, dark_visuals())] {
+            let blue = |c: Color32| c.b() > c.r() && c.b() > c.g();
+            assert!(blue(p.filter_row), "filter row is blue");
+            // The box stands out from the row, and its text from the box.
+            let field = v.extreme_bg_color;
+            let r = contrast(field, p.filter_row);
+            assert!(r >= 1.15, "box on filter row: {r:.2}");
+            let r = contrast(v.text_color(), field);
+            assert!(r >= 4.5, "filter text: {r:.2}");
+            let r = contrast(v.weak_text_color(), field);
+            assert!(r >= 4.5, "funnel / hint: {r:.2}");
+            assert_eq!(v.interact_cursor, Some(egui::CursorIcon::PointingHand));
+        }
     }
 
     #[test]

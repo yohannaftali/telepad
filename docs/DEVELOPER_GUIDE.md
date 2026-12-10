@@ -195,10 +195,19 @@ more here than in a small egui app.
   question, Portainer confirmations). Telepad never opens a second OS window.
 - **Themes.** `crates/telepad-gui/src/widgets.rs` builds the light and dark `egui::Visuals`
   (`light_visuals`, `dark_visuals`) and a `Palette` (status colours, action button fills,
-  table header band, title bars). `widgets::pal()` gives the palette of the theme in use;
+  table header band and the filter row's own blue `filter_row` under it, title bars).
+  `widgets::pal()` gives the palette of the theme in use;
   `set_dark_mode` is called once per frame. Tests in `widgets.rs` check contrast ratios
   (text ≥ 7 : 1, secondary text ≥ 4.5 : 1 on every surface), so a colour change that hurts
   readability fails `cargo test`.
+- **Pointer cursor** (#223). Both visuals set `interact_cursor` to the pointing hand, which
+  egui 0.37 applies to `Button` (and so to selectable labels, menu items and tabs) only.
+  `widgets::hand_cursor`, called once at the end of each frame in `app.rs`, gives the hand to
+  everything else a click reaches (checkboxes, radio buttons, combo boxes, collapsing headers,
+  clickable labels and areas) when no widget set a cursor and the widget does not also sense
+  drags; text fields and resize edges set theirs first and keep them. A clickable area that
+  should keep the arrow (table rows, non-sortable header titles) calls `widgets::no_hand` with
+  its rect for that frame.
 - **Action buttons.** `widgets::act_button` / `act_small` with `Act::Danger` (red: delete,
   revoke, kill), `Act::Edit` (yellow), `Act::Add` (green), `Act::Caution` (amber: stop,
   open a session). Use them instead of hand-coloured buttons.
