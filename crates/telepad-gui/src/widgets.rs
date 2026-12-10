@@ -208,17 +208,19 @@ pub fn dark_visuals() -> egui::Visuals {
     v
 }
 
-/// Rects where `hand_cursor` leaves the arrow this frame: clickable table
-/// rows, which are rows to select, not links.
+/// Rects where `hand_cursor` leaves the arrow this frame, with the layer
+/// they belong to: clickable table rows, which are rows to select, not links.
 fn no_hand_id() -> egui::Id {
     egui::Id::unique("telepad-no-hand")
 }
 
-/// Keep the arrow over `rect` this frame (table bodies, #223).
-pub fn no_hand(ctx: &egui::Context, rect: egui::Rect) {
+/// Keep the arrow over `rect` on `layer` this frame (table bodies, #223).
+/// Only widgets on that same layer keep it: a checkbox in an inner window
+/// lying over the table still gets the hand.
+pub fn no_hand(ctx: &egui::Context, layer: egui::LayerId, rect: egui::Rect) {
     ctx.data_mut(|d| {
-        d.get_temp_mut_or_default::<Vec<egui::Rect>>(no_hand_id())
-            .push(rect)
+        d.get_temp_mut_or_default::<Vec<(egui::LayerId, egui::Rect)>>(no_hand_id())
+            .push((layer, rect))
     });
 }
 
@@ -230,7 +232,7 @@ pub fn no_hand(ctx: &egui::Context, rect: egui::Rect) {
 /// resize handles drag), show the hand. Text fields and resize edges set
 /// their own cursor first, so they keep it.
 pub fn hand_cursor(ctx: &egui::Context) {
-    let skip: Vec<egui::Rect> = ctx
+    let skip: Vec<(egui::LayerId, egui::Rect)> = ctx
         .data_mut(|d| d.remove_temp(no_hand_id()))
         .unwrap_or_default();
     if ctx.output(|o| o.cursor_icon) != egui::CursorIcon::Default || ctx.dragged_id().is_some() {
@@ -239,16 +241,16 @@ pub fn hand_cursor(ctx: &egui::Context) {
     let Some(p) = ctx.pointer_hover_pos() else {
         return;
     };
-    if skip.iter().any(|r| r.contains(p)) {
-        return;
-    }
     let clickable = ctx.viewport(|v| {
         v.hits.click.is_some_and(|w| {
             // An `Area`'s own background senses clicks to come to the
             // front (inner windows): not a link.
             let area = w.id == w.layer_id.id.with("move");
+            // A table row under the pointer, on the widget's own layer.
+            let row = skip.iter().any(|(l, r)| *l == w.layer_id && r.contains(p));
             w.enabled
                 && !area
+                && !row
                 && w.sense.senses_click()
                 && !w.sense.senses_drag()
                 && w.interact_rect.contains(p)
@@ -1279,8 +1281,9 @@ mod tests {
         (x.max(y) + 0.05) / (x.min(y) + 0.05)
     }
 
-    /// The cursor `hand_cursor` leaves with the pointer at `at`, after a
-    /// first frame that lays the widgets out.
+    /// The cursor `hand_cursor` leaves with the pointer at `at`. Several
+    /// frames: an `Area` lays itself out invisibly on its first frame, and
+    /// a frame's hit test uses the widgets of the frame before.
     fn cursor_over(at: egui::Pos2, draw: impl Fn(&mut egui::Ui)) -> egui::CursorIcon {
         let ctx = egui::Context::default();
         ctx.set_visuals(light_visuals());
@@ -1289,7 +1292,7 @@ mod tests {
             ..Default::default()
         };
         let mut icon = egui::CursorIcon::Default;
-        for _ in 0..2 {
+        for _ in 0..4 {
             let mut o = ctx.run_ui(input(), |ui| {
                 draw(ui);
                 hand_cursor(ui.ctx());
@@ -1317,9 +1320,25 @@ mod tests {
         // ... and a clickable table row keeps the arrow.
         let row = |ui: &mut egui::Ui| {
             let r = ui.checkbox(&mut true, "Pause");
-            no_hand(ui.ctx(), r.rect);
+            no_hand(ui.ctx(), ui.layer_id(), r.rect);
         };
         assert_eq!(cursor_over(at, row), egui::CursorIcon::Default);
+        // A checkbox in an inner window lying over a table row still gets
+        // the hand: the row keeps the arrow on its own layer only.
+        let over_row = |ui: &mut egui::Ui| {
+            let table = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(400.0, 400.0));
+            no_hand(ui.ctx(), ui.layer_id(), table);
+            egui::Area::new(egui::Id::unique("tp-test-window"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(egui::pos2(20.0, 20.0))
+                .show(ui.ctx(), |ui| {
+                    ui.checkbox(&mut true, "Pause");
+                });
+        };
+        assert_eq!(
+            cursor_over(egui::pos2(30.0, 30.0), over_row),
+            egui::CursorIcon::PointingHand
+        );
         // The background of an area (inner windows) keeps the arrow.
         let area = |ui: &mut egui::Ui| {
             egui::Area::new(egui::Id::unique("tp-test-area"))

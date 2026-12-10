@@ -2,6 +2,26 @@
 
 Newest first.
 
+## [2026-12-10] — Tested and merged: #223 review follow-up
+- Branch `223-cursor-layers` (pointing hand over widgets in a window lying on a table): fmt, clippy,
+  539 tests and the release build green; on Windows with the demo lab only, the OS cursor read over
+  the Update Strategy checkboxes lying on the Hosts table rows (hand) and a row outside it (arrow).
+  Merged through a pull request; #223 stays closed.
+
+## [2026-12-10] — fix(ui): pointing hand over widgets in a window lying on a table (#223)
+- Found by the post-merge review of #223: `widgets::no_hand` kept only a rect, so a table row's
+  arrow-only area also took the hand away from checkboxes, radio buttons and dropdowns in an inner
+  window lying over that table. `no_hand` now takes the layer (`LayerId`) too, and `hand_cursor`
+  skips a rect only for a widget on that same layer.
+- The `cursor_over` test helper runs 4 frames (an `Area` lays itself out invisibly on its first
+  frame, and a frame's hit test uses the frame before); with 2 frames the area cases checked nothing.
+  New assertion: a checkbox in a foreground area over a `no_hand` rect gets the hand (fails on the
+  old code, passes now).
+- Files: `crates/telepad-gui/src/widgets.rs`, `crates/telepad-gui/src/table.rs`, `docs/DEVELOPER_GUIDE.md`.
+- Verified: fmt, clippy, `cargo test --workspace` (539), release build; demo lab on Windows: the
+  Update Strategy window dragged over the Hosts rows: hand over its three checkboxes and Pause all,
+  arrow over a row outside it. Not verified: macOS / Linux on screen (CI only).
+
 ## [2026-12-10] — Tested and merged: #223
 - Branch `223-filter-row` synced with `main`; fmt, clippy `-D warnings`, `cargo test --workspace` (539 tests), `cargo build --release` green; no secrets in the diff
 - Headless `telepad-check` against the demo lab (web-01, db-01 up; legacy-01 down: clear error within the timeout); no `TESTER_HOSTS` set, collection untouched by this change
