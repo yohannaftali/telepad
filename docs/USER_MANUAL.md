@@ -254,12 +254,15 @@ window narrower than 768 points. In a narrow window the footer wraps onto a seco
   and on a narrow page the long columns give way first, down to their titles; after that
   the table scrolls sideways. Button columns always keep their buttons. If you drag a
   border, that column keeps its width until you double-click the border or right-click a
-  title ▸ **Auto-fit columns**. The filter box and the title row have the same height.
+  title ▸ **Auto-fit columns**.
 - **Sort:** click a column title: ascending, again descending, a third time back to the
   table's own order. Numbers sort by value, also with a unit (`5%` before `40%`, `980 MiB`
   before `1.5 GiB`, `5m ago` before `2h 5m ago`), addresses and names in natural order
   (`192.0.2.9` before `192.0.2.10`), empty cells always last.
-- **Filter row:** a box above each column title. Text = contains (any case), `=x` equal,
+- **Filter row:** a box above each column title, on a band of its own colour under the navy
+  titles (a lighter blue in the light theme, a darker blue in the dark theme). Each box is as
+  tall as the search box on the Groups page, with the same space around it on every side.
+  Text = contains (any case), `=x` equal,
   `!x` not equal, `>x` / `<x` greater / less (numbers by value, units understood: `>50`
   finds `75%`, `>1 GiB` finds `1.5 GiB`; dates as text, `>2026-11-20`), `NULL` empty,
   `!NULL` has a value. Hover a box for the rules. The database grid applies its boxes on

@@ -2,6 +2,14 @@
 
 Newest first.
 
+## [2026-12-10] — fix(ui): padded filter box, own blue filter row, pointer cursor (#223)
+- Issue #223 addressed on GitHub (branch `223-filter-row`)
+- `table.rs`: filter row height unchanged (`row_h + BOX_INSET`); the box is a plain text box's height (`interact_size.y`, 20 px = the Groups search box) centred in the cell's filter band with the same padding on all four sides; funnel sized to the box; band painted with the new `Palette::filter_row` (light `#C6D6F2`, dark `#162440`) under the #218 navy titles
+- Pointer cursor: `interact_cursor = PointingHand` in `light_visuals` / `dark_visuals` (egui 0.37 applies it to `Button` only); `widgets::hand_cursor` at the end of each frame gives the hand to other click-only widgets (checkboxes, radio, combo boxes, collapsing headers, clickable labels) when nothing set a cursor; `Area` backgrounds, table rows and non-sortable header titles (`widgets::no_hand`) keep the arrow; text fields keep the I-beam, resize edges theirs
+- Docs: USER_MANUAL Tables (filter row), DEVELOPER_GUIDE themes / pointer cursor, AGENTS.md; screenshots `table-filtered.png` / `table-values.png` retaken from the demo lab
+- Verified: fmt, clippy `-D warnings`, `cargo test --workspace` (new: filter row colour / contrast test, cursor behaviour test on a real egui context); GUI on the demo lab, light and dark: box height = Groups search box, even padding, funnel opens the value list and picks a value; OS cursor read over checkbox (hand), search / filter box (I-beam), funnel / sortable header / button / sidebar page / group link (hand), table row / title bar / window body (arrow), window resize corner (own)
+- Not verified: macOS / Linux; column resize handle cursor read (sets its own cursor before the fallback); other screenshots that show tables (hosts-light / hosts-dark) not retaken
+
 ## [2026-11-30] — Telepad 0.9.18
 - #224 Sidebar: flat page rows in Monitor / Containers / Tools sections, the page in front navy with an accent bar, an icon-only show / hide button, and **This computer files** below Portainers
 - #225 Tab bars look like tabs: light blue (light theme) / dark blue (dark theme) tabs on a navy line, the shown tab navy (Authorized keys, database, query / result, file window, Stack page, editor)

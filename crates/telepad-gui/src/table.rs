@@ -519,6 +519,10 @@ fn title_line(ui: &mut Ui, c: &Col, dir: Option<Dir>, h: f32, id: egui::Id) -> R
     };
     let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
     let resp = ui.interact(rect, id, egui::Sense::click());
+    if !c.sort {
+        // Clicks only for the right-click menu: no pointing hand (#223).
+        crate::widgets::no_hand(ui.ctx(), rect);
+    }
     let lit = c.sort && resp.hovered();
     // The highlight covers the whole cell width, gaps included.
     let half = ui.spacing().item_spacing.x / 2.0;
@@ -721,10 +725,10 @@ pub fn controlled(
     } else {
         row_h
     };
-    // The filter box is exactly one row tall (#164): its own size, not one
-    // that follows from the text height and a rounded margin.
-    let font_h = ui.text_style_height(&egui::TextStyle::Body);
-    let box_margin = ((box_h - font_h) / 2.0).floor().clamp(0.0, 8.0);
+    // The filter row keeps that height; the box in it is a plain text box's
+    // height (the Groups search box), centred with the same space on all
+    // four sides (#223).
+    let half_sp = ui.spacing().item_spacing.y / 2.0;
     let target_id = spec.stable.with("menu-target");
     // The filters as they were before this frame: the value dropdown of a
     // column lists the rows the other boxes let through.
@@ -871,6 +875,17 @@ pub fn controlled(
                     let half = ui.spacing().item_spacing.x / 2.0;
                     let band = ui.max_rect().expand2(egui::vec2(half, 0.0));
                     ui.painter().rect_filled(band, 0.0, colors.bg);
+                    // The filter row's own blue under the navy title band (#223):
+                    // the cell's width, which is what shows (the cell clips).
+                    let cell = ui.max_rect();
+                    let filter_band = egui::Rect::from_min_max(
+                        cell.min,
+                        egui::pos2(cell.max.x, cell.top() + box_h + half_sp),
+                    );
+                    if filter_row {
+                        ui.painter()
+                            .rect_filled(filter_band, 0.0, crate::widgets::pal().filter_row);
+                    }
                     ui.painter().hline(
                         band.x_range(),
                         band.bottom(),
@@ -880,22 +895,32 @@ pub fn controlled(
                         if filter_row {
                             match filters.as_deref_mut() {
                                 Some(fs) if c.filter => {
-                                    let w = ui.available_width().max(30.0);
-                                    // The funnel sits at the right end, inside the box (#170).
-                                    let btn = (box_h - 6.0).clamp(14.0, 24.0);
-                                    let r = ui.add(
-                                        egui::TextEdit::singleline(&mut fs[ci])
-                                            .id(spec.stable.with(("filter", ci)))
-                                            .margin(egui::Margin {
-                                                left: 4,
-                                                right: (btn + 4.0) as i8,
-                                                top: box_margin as i8,
-                                                bottom: box_margin as i8,
-                                            })
-                                            .min_size(egui::vec2(w, box_h))
-                                            .align(egui::Align2::LEFT_CENTER)
-                                            .desired_width(w),
+                                    ui.allocate_exact_size(
+                                        egui::vec2(ui.available_width().max(30.0), box_h),
+                                        egui::Sense::hover(),
                                     );
+                                    let field_h = ui.spacing().interact_size.y.min(filter_band.height());
+                                    let pad = ((filter_band.height() - field_h) / 2.0).max(0.0);
+                                    let field = filter_band.shrink(pad);
+                                    // The funnel sits at the right end, inside the box (#170).
+                                    let btn = (field_h - 6.0).clamp(12.0, 24.0);
+                                    let r = ui
+                                        .scope_builder(egui::UiBuilder::new().max_rect(field), |ui| {
+                                            ui.add(
+                                                egui::TextEdit::singleline(&mut fs[ci])
+                                                    .id(spec.stable.with(("filter", ci)))
+                                                    .margin(egui::Margin {
+                                                        left: 4,
+                                                        right: (btn + 4.0) as i8,
+                                                        top: 2,
+                                                        bottom: 2,
+                                                    })
+                                                    .min_size(field.size())
+                                                    .align(egui::Align2::LEFT_CENTER)
+                                                    .desired_width(field.width()),
+                                            )
+                                        })
+                                        .inner;
                                     if r.changed() {
                                         out.filter_changed = true;
                                     }
@@ -1020,6 +1045,13 @@ pub fn controlled(
                         *need = need.max(ui.min_rect().right() - start);
                     });
                     rects.push(r);
+                }
+                // A clickable row selects; only links and buttons in it get
+                // the pointing hand (#223).
+                if spec.sense
+                    && let Some(row_rect) = rects.iter().copied().reduce(|a, b| a.union(b))
+                {
+                    crate::widgets::no_hand(&row.response().ctx, row_rect);
                 }
                 let resp = row.response();
                 let col_at = |p: Option<egui::Pos2>| {
