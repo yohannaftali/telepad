@@ -521,7 +521,7 @@ fn title_line(ui: &mut Ui, c: &Col, dir: Option<Dir>, h: f32, id: egui::Id) -> R
     let resp = ui.interact(rect, id, egui::Sense::click());
     if !c.sort {
         // Clicks only for the right-click menu: no pointing hand (#223).
-        crate::widgets::no_hand(ui.ctx(), rect);
+        crate::widgets::no_hand(ui.ctx(), ui.layer_id(), rect);
     }
     let lit = c.sort && resp.hovered();
     // The highlight covers the whole cell width, gaps included.
@@ -1051,7 +1051,8 @@ pub fn controlled(
                 if spec.sense
                     && let Some(row_rect) = rects.iter().copied().reduce(|a, b| a.union(b))
                 {
-                    crate::widgets::no_hand(&row.response().ctx, row_rect);
+                    let resp = row.response();
+                    crate::widgets::no_hand(&resp.ctx, resp.layer_id, row_rect);
                 }
                 let resp = row.response();
                 let col_at = |p: Option<egui::Pos2>| {

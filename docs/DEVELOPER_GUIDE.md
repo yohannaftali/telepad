@@ -207,7 +207,8 @@ more here than in a small egui app.
   clickable labels and areas) when no widget set a cursor and the widget does not also sense
   drags; text fields and resize edges set theirs first and keep them. A clickable area that
   should keep the arrow (table rows, non-sortable header titles) calls `widgets::no_hand` with
-  its rect for that frame.
+  its layer and rect for that frame; only widgets on that same layer keep the arrow, so a
+  checkbox in an inner window lying over a table still gets the hand.
 - **Action buttons.** `widgets::act_button` / `act_small` with `Act::Danger` (red: delete,
   revoke, kill), `Act::Edit` (yellow), `Act::Add` (green), `Act::Caution` (amber: stop,
   open a session). Use them instead of hand-coloured buttons.
