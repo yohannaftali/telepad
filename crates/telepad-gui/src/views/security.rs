@@ -159,6 +159,7 @@ fn findings_tab(ui: &mut egui::Ui, m: &Model, d: &mut Drafts, out: &mut Vec<Msg>
             Col::new("Check"),
             Col::new("Detail").remainder(),
             Col::new("First seen"),
+            Col::new("Last seen"),
             Col::new("Status"),
         ];
         let cells: Vec<Vec<String>> = list
@@ -167,15 +168,16 @@ fn findings_tab(ui: &mut egui::Ui, m: &Model, d: &mut Drafts, out: &mut Vec<Msg>
                 let seen = m
                     .security
                     .host(a)
-                    .and_then(|h| h.seen.get(&format!("{}|{}", f.check, f.key)))
-                    .map(|x| ago(Some(x.0)))
-                    .unwrap_or_default();
+                    .and_then(|h| h.seen.get(&format!("{}|{}", f.check, f.key)));
+                let first = seen.map(|x| ago(Some(x.0))).unwrap_or_default();
+                let last = seen.map(|x| ago(Some(x.1))).unwrap_or_default();
                 vec![
                     a.to_string(),
                     f.severity.title().into(),
                     f.title().into(),
                     f.detail.clone(),
-                    seen,
+                    first,
+                    last,
                     match (acc, &f.approve) {
                         (Some(x), _) => format!("Accepted {}", x.note),
                         (None, Some(_)) => "Not approved".into(),
@@ -198,7 +200,7 @@ fn findings_tab(ui: &mut egui::Ui, m: &Model, d: &mut Drafts, out: &mut Vec<Msg>
                             RichText::new(f.severity.title()).strong(),
                         );
                     }
-                    5 if acc.is_some() => table::weak(ui, &cells[row][5]),
+                    6 if acc.is_some() => table::weak(ui, &cells[row][6]),
                     c => table::text(ui, &cells[row][c]),
                 }
             }
