@@ -417,9 +417,9 @@ the updater sets the execute bit on `telepad-check` (`platform::make_executable`
 | #226 | feat(config): Config page - every config file and database, edit by form or JSON, export / import all settings as a zip | closed | 2026-11-30 |
 | #233 | feat(certs): Certificates page — TLS certificates served by each host (ports, STARTTLS, containers, SNI), kind, expiry and overview flags | open | 2026-12-14 |
 | #234 | feat(certs): certificate files on disk (Zimbra, acme.sh, certbot, Nginx Proxy Manager) and a renewed-but-not-deployed flag | open | 2026-12-14 |
-| #235 | feat(security): Security page — exposed sensitive services, mail queue, host audit results and stale audits | ready-for-review | 2026-12-14 |
-| #236 | feat(security): read-only security helper with one argument-less sudoers rule, installed from a user-opened terminal | ready-for-review | 2026-12-14 |
-| #237 | feat(security): startup entries, all accounts' SSH keys, suspicious processes, outbound connections and hardening against an approved baseline | ready-for-review | 2026-12-14 |
-| #238 | feat(security): central IOC list, continuous matching and a read-only Hunt across all hosts | ready-for-review | 2026-12-14 |
-| #239 | feat(logs): security events — SSH / mail / web log rules for password spraying, success after failures, web shell requests and injection payloads | ready-for-review | 2026-12-14 |
-| #240 | feat(security): application check profiles — web shells, secrets in public folders, advisory rules on file and running copy, app end of support | ready-for-review | 2026-12-14 |
+| #235 | feat(security): Security page — exposed sensitive services, mail queue, host audit results and stale audits | closed | 2026-12-14 |
+| #236 | feat(security): read-only security helper with one argument-less sudoers rule, installed from a user-opened terminal | closed | 2026-12-14 |
+| #237 | feat(security): startup entries, all accounts' SSH keys, suspicious processes, outbound connections and hardening against an approved baseline | closed | 2026-12-14 |
+| #238 | feat(security): central IOC list, continuous matching and a read-only Hunt across all hosts | closed | 2026-12-14 |
+| #239 | feat(logs): security events — SSH / mail / web log rules for password spraying, success after failures, web shell requests and injection payloads | closed | 2026-12-14 |
+| #240 | feat(security): application check profiles — web shells, secrets in public folders, advisory rules on file and running copy, app end of support | closed | 2026-12-14 |
