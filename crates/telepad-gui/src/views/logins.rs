@@ -439,7 +439,7 @@ fn events_tab(ui: &mut egui::Ui, s: &LoginSession, id: LogId, d: &mut Drafts, ou
                 crate::table::Col::new("Event"),
                 crate::table::Col::new("Account"),
                 crate::table::Col::new("Address"),
-                crate::table::Col::new("Line").mono().remainder(),
+                crate::table::Col::new("Line").mono(),
             ];
             let cells: Vec<Vec<String>> = read
                 .events

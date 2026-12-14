@@ -504,7 +504,13 @@ pub fn refresh(m: &mut Model, alias: &str, now: Instant) {
                 "ioc_match",
                 Severity::Fail,
                 format!("hunt|{}|{}|{}", h.kind, h.value, h.place),
-                format!("Hunt found {} {} ({})", h.kind, h.value, h.place),
+                format!(
+                    "Hunt found {} {} in {}: {}",
+                    h.kind,
+                    h.value,
+                    h.place,
+                    h.evidence.chars().take(120).collect::<String>()
+                ),
             )
             .evidence([h.evidence.clone()]),
         );
@@ -980,6 +986,7 @@ pub fn update(
                         i
                     })
                     .collect();
+                d.ioc_error = None;
                 d.import_note = Some(if skipped.is_empty() {
                     format!("{n} IOCs imported from {source}")
                 } else {

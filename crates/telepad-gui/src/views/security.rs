@@ -25,7 +25,9 @@ pub fn color(s: Severity) -> Color32 {
     match s {
         Severity::Fail => usage_color(95.0),
         Severity::Warn => usage_color(80.0),
-        Severity::NeedsAccess | Severity::Info => info_fill(),
+        // Text colours (the bar fill of the same name is too light to read).
+        Severity::NeedsAccess => pal().purple,
+        Severity::Info => pal().blue,
         Severity::Ok => usage_color(0.0),
         Severity::NotApplicable => Color32::GRAY,
     }
@@ -157,7 +159,7 @@ fn findings_tab(ui: &mut egui::Ui, m: &Model, d: &mut Drafts, out: &mut Vec<Msg>
             Col::new("Host"),
             Col::new("Severity"),
             Col::new("Check"),
-            Col::new("Detail").remainder(),
+            Col::new("Detail"),
             Col::new("First seen"),
             Col::new("Last seen"),
             Col::new("Status"),
@@ -646,7 +648,7 @@ fn iocs_tab(ui: &mut egui::Ui, m: &Model, d: &mut Drafts, out: &mut Vec<Msg>) {
         Col::action(""),
         Col::new("Kind"),
         Col::new("Value").mono(),
-        Col::new("Note").remainder(),
+        Col::new("Note"),
         Col::new("Source"),
         Col::new("Added"),
         Col::new("Expires"),
@@ -785,7 +787,7 @@ fn hunt_tab(ui: &mut egui::Ui, m: &Model, d: &mut Drafts, out: &mut Vec<Msg>) {
         Col::new("Kind"),
         Col::new("IOC").mono(),
         Col::new("Where"),
-        Col::new("Evidence").mono().remainder(),
+        Col::new("Evidence").mono(),
     ];
     let cells: Vec<Vec<String>> = h
         .hits
