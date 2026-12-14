@@ -398,3 +398,5 @@ the updater sets the execute bit on `telepad-check` (`platform::make_executable`
 | #224 | feat(ui): sidebar shortcut to this computer files below Portainers; modern sidebar buttons and toggle | closed | 2026-11-30 |
 | #225 | fix(ui): tab bars look like tabs - light / dark blue inactive tabs, shared tab widget (Authorized keys, database, Stack page) | closed | 2026-11-30 |
 | #226 | feat(config): Config page - every config file and database, edit by form or JSON, export / import all settings as a zip | closed | 2026-11-30 |
+| #233 | feat(certs): Certificates page — TLS certificates served by each host (ports, STARTTLS, containers, SNI), kind, expiry and overview flags | open | 2026-12-14 |
+| #234 | feat(certs): certificate files on disk (Zimbra, acme.sh, certbot, Nginx Proxy Manager) and a renewed-but-not-deployed flag | open | 2026-12-14 |

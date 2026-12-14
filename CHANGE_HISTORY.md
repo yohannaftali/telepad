@@ -2,6 +2,16 @@
 
 Newest first.
 
+## [2026-12-14] — feat(certs): certificate files on disk (Zimbra, acme.sh, certbot, Nginx Proxy Manager) and a renewed-but-not-deployed flag
+- Issue #234 created on GitHub
+- Scope: telepad-core (script.sh `===TLSFILES===`, tls.rs), telepad-app, telepad-gui; depends on #233
+- Labels: enhancement
+
+## [2026-12-14] — feat(certs): Certificates page — TLS certificates served by each host (ports, STARTTLS, containers, SNI), kind, expiry and overview flags
+- Issue #233 created on GitHub
+- Scope: telepad-core (script.sh `===TLS===`, tls.rs), telepad-app (`Win::Certificates`, flag), telepad-gui (views/certs.rs), telepad-check `--certs`
+- Labels: enhancement
+
 ## [2026-12-10] — Tested and merged: #223 review follow-up
 - Branch `223-cursor-layers` (pointing hand over widgets in a window lying on a table): fmt, clippy,
   539 tests and the release build green; on Windows with the demo lab only, the OS cursor read over
