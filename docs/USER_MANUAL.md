@@ -27,11 +27,11 @@ flowchart TB
 
 | File | Holds | Never holds |
 |---|---|---|
-| `telepad.db` | hosts, settings, saved database connections, Remote Desktop settings | passwords (database passwords go to the system password store, if you tick it) |
+| `telepad.db` | hosts, settings, saved database connections, Remote Desktop settings, security accept marks, the IOC list and per-host security options | passwords (database passwords go to the system password store, if you tick it) |
 | `telepad.ssh_config` | the ssh config Telepad generates from `telepad.db` | — (rewritten on every change; do not edit) |
 | `preference.db` | workspaces: which windows, where, which folders / files / database | file contents, passwords |
 | `history.db` | transfers, file changes and SQL statements, 90 days | file contents, passwords (masked in SQL) |
-| `update.db` | the [Update Strategy](#update-strategy) (pause, paused hosts, which checks run and how often) and each host's last known OS / CPU info, addresses, ports and pending updates | live metrics, passwords |
+| `update.db` | the [Update Strategy](#update-strategy) (pause, paused hosts, which checks run and how often), each host's last known OS / CPU info, addresses, ports, pending updates and security facts, its approved security state and last integrity / application scan | live metrics, passwords |
 
 On macOS and Linux Telepad keeps `telepad.db`, `preference.db`, `history.db` and `update.db` (and
 SQLite's `-wal` / `-shm` files next to them) readable by your user only (mode `600`);
@@ -41,7 +41,7 @@ is as private as that folder.
 
 **What runs on a host.** Monitoring is one read-only shell script per round. Everything
 that changes a host is something you start and confirm: a Docker action (shown in a
-terminal), adding or revoking a key (you type `add` / `revoke`), a database change (you see
+terminal), setting up the security read helper (shown in a terminal), adding or revoking a key (you type `add` / `revoke`), a database change (you see
 the SQL and press **Run**), copying or changing files (Upload, Download, New, Rename,
 Delete, Save).
 
@@ -732,6 +732,7 @@ section show what needs doing on a host (hover for details):
 | yellow **EOL 75d** | support ends within 6 months | same |
 | yellow **reboot** | a reboot is pending (with the packages that asked for it) | `/var/run/reboot-required`, `needs-restarting -r`, or the running kernel older than the newest installed one |
 | **⬇ 12 (3 sec)** | 12 package updates waiting, 3 of them security updates (red when there are security updates) | `apt-check` / `apt-get -s`, `dnf` / `yum check-update --cacheonly`, `apk` |
+| red **security 3** | 3 security findings that are a Fail and not accepted (yellow: an audit result that stopped arriving); hover for the first one, see [Security](#security-findings-read-access-iocs-hunt) | the security read (read-only) |
 
 Update counts come from the host's local package cache, so they are only as fresh as the
 host's last `apt update` / `dnf makecache`. Releases not in the table show "unknown"
@@ -923,6 +924,235 @@ give it only to the account Telepad logs in with.
 | Alpine, BusyBox, NAS without systemd | no | *Journal not available on this host* |
 
 From the command line: `telepad-check --logins <alias>` prints the same read (newest 15).
+
+### Security events
+
+The **Security events** tab of a Log info page reads the host's logs on open and on Refresh
+(1, 7 or 30 days): SSH (`auth.log` / `secure`, or the journal when there is neither), mail
+(`maillog` / `mail.log` and other logs in `/var/log`, Postfix-based suites' `audit.log`),
+web server access logs (nginx, Apache, Tomcat / Jetty; script pages only) and fail2ban. Root-only
+logs need the security read helper. It shows the findings, then every event, or a summary
+**By account** / **By address** (failed and successful logins, distinct addresses / accounts).
+
+| Rule | Severity |
+|---|---|
+| One account failed from ≥ 5 addresses, or one address failed on ≥ 5 accounts | Warn |
+| A login succeeded from an address with ≥ 5 failures, or from a new address of an account that had failures there | Fail |
+| ≥ 5 successful logins of one account from one address within 10 seconds | Warn |
+| A rejected mail address holds shell syntax (`$(`, backticks, `/dev/tcp/`, a pipe into a shell); addresses inside it are shown as **IOC candidate** (add them on the IOCs tab yourself) | Fail |
+| A script page (`.php`, `.jsp`, `.asp`, `.cgi`…) answered 2xx but is not a known page: Fail for a POST or command-like parameters (`cmd=`, `c=`, `exec=`, `shell=`…), else Warn. **Approve all pages** makes the pages of this read the known ones | Fail / Warn |
+| fail2ban jail counts | Info |
+
+Thresholds are on Security → Settings. Findings also show on the Security page.
+
+## Security (findings, read access, IOCs, Hunt)
+
+Sidebar → Monitor → **Security**. Telepad reads the security state of every SSH host with the
+same read-only collection as everything else: it never changes a host, never installs an
+agent and uses `sudo` only as `sudo -n`. Findings also show on each host page (**Security**
+section and the **Security** button) and, when they are a Fail, as a red **security** flag on
+the Hosts table and cards.
+
+### What is read, and when
+
+| Tier | When | What |
+|---|---|---|
+| Live | every round | processes that hide what they are or run from temporary / hidden / deleted programs, established TCP connections, the mail queue (Postfix, Exim) |
+| Slow | every 6 hours (Update Strategy) | startup entries, SSH keys of every account, hardening (mounts, passwordless sudo rules, programs root runs that anyone can change, firewall in memory vs saved), host audit results, detected applications |
+| Daily | with the daily read, and the host's **Check integrity** / **Scan applications** buttons | package file checksums (`rpm -Va`, `debsums`, `dpkg --verify`), web roots, public folders, application rules, stale pid files, cron entries outside an application's managed block |
+| On request | Log info page, Hunt | security events from logs, the IOC search |
+
+### Severity
+
+| Severity | Meaning |
+|---|---|
+| **Fail** | something is very likely wrong (a program running from `/tmp`, a new SSH key, a web shell, an IOC); flags the host |
+| **Warn** | worth a look (a sensitive service on all interfaces, a risky sudo rule, firewall drift) |
+| **Needs read access** | a check could not read what it needs as the login user — see *Read access* below; never shown as OK |
+| **Info** | for your information (no approved state yet, fail2ban counts, a job that could not run) |
+| **OK** | an audit result that passed (shown with **Show OK**) |
+
+### Findings tab
+
+One row per finding of every host (choose one host in **Host**): host, severity, check,
+detail, first seen and status. Click a row for its details at the bottom: what was found, what
+to do, the evidence lines, and the buttons:
+
+- **Accept** (with a note) — a known and accepted finding stops flagging but stays visible
+  under **Show accepted**, with who accepted it, when and why. **Remove accept mark** undoes it.
+  Accept marks are kept in `telepad.db` and follow a renamed host.
+- **Approve** — for findings about the *approved state* (startup entries, SSH keys, outbound
+  destinations, web root scripts, web pages): adds the item to the host's approved state.
+- **Approve all** — the first read of a host shows one Info row "Not approved yet: N items";
+  Approve all makes everything the host shows now its approved state. From then on anything
+  new or changed is a Fail until approved. Approvals are kept in `update.db` and written to
+  the history.
+
+### Checks
+
+| Check | Severity | Fires when |
+|---|---|---|
+| Sensitive service on all interfaces | Warn | a port of the list (memcached, Redis, MySQL / MariaDB, PostgreSQL, MongoDB, Elasticsearch, etcd, Docker API, Kubelet, RabbitMQ management, admin consoles…; editable) listens on `0.0.0.0` / `::`, or a container publishes it on all interfaces |
+| Mail queue | Warn / Fail | the queue has at least Warn (200) / Fail (1000) messages, or grew three rounds in a row; the top senders are the evidence |
+| Host audit result / Audit result is stale | Fail, Warn / Warn | a result file says `fail` / `warn` (below), a Lynis report has warnings, or the result is older than 26 hours (the job stopped) |
+| Security read helper | Warn / Fail | the helper is installed without its sudo rule, outdated, changed, or has other owner / mode / sudo lines |
+| New startup entry | Fail | a new crontab line (any user), cron / systemd / init / xinetd / rc.local / profile.d / ld.so.preload / autostart file or line, or a new line in a login script, after Approve all |
+| Startup entry runs from a temporary or hidden place | Fail | a startup line runs something from `/tmp`, `/var/tmp`, `/dev/shm` or a hidden folder, or pipes a download (`curl` / `wget`) or `base64 -d` into a shell |
+| New SSH key / SSH key on an account without a login shell | Fail / Warn | a key in any account's `authorized_keys` that was not approved; a key on a `nologin` / `false` account |
+| Process runs a deleted or in-memory program / from a temporary or hidden folder / hides what it is | Fail (Warn) | the program was deleted after it started or lives in memory only; it runs from `/tmp`, `/dev/shm` or a hidden folder (well-known tool folders like `~/.vscode-server` are fine); it calls itself a kernel thread or a system program but runs something else |
+| Unknown process keeps the CPU busy | Warn | one process above 80 % CPU for 3 rounds (editable) |
+| Shell or script interpreter holds an outbound connection | Fail | `sh`, `bash`, `perl`, `python`, `php`, `nc`, `socat`… connected to an internet address: the shape of a reverse shell |
+| Outbound mail from a host that does not send mail | Fail | a connection to port 25 / 465 / 587 from a host without a mail server and not marked **Sends mail** |
+| New outbound destination | Warn | a program connects to a port it was not approved for (destinations are approved by program and port, not by address) |
+| Temporary folder allows running programs | Warn | `/tmp`, `/var/tmp` or `/dev/shm` without `noexec` |
+| Risky passwordless sudo rule | Warn | a `NOPASSWD` rule allows `ALL`, a wildcard, or a program with a shell / file-read escape (editors, pagers, `find`, interpreters, package managers, mail tools…; editable). Only the rule line is read |
+| Root runs a program anyone can change | Fail | a program in root's crontab or a system unit is writable by anyone, or sits in such a folder |
+| Firewall rules in memory differ from the saved rules | Warn | `iptables-save` vs `/etc/sysconfig/iptables` / `/etc/iptables/rules.v4`, firewalld runtime vs permanent: what is lost on the next reboot. Docker / Kubernetes / fail2ban chains are left out |
+| Changed package files | Fail | a program or library in `/bin`, `/sbin`, `/usr/bin`, `/usr/sbin`, `/lib*` differs from its package |
+| Indicator of compromise seen | Fail | an IOC matches a connection, process, startup entry, container, file hash, or a Hunt hit |
+| Password spraying or brute force / Login succeeded after failures / Burst of logins / Injection attempt in mail / Possible web shell request | Warn / Fail | from the Log info page's security events, see below |
+| Web shell pattern / Script file changed in a web root / Secret or dump in a public folder | Fail / Warn / Fail | from the daily application scan, see *Application profiles* |
+| Known-unsafe setting | Fail or Warn | an application rule matched, see *Application profiles* |
+| Service reports running but its process is gone | Warn | a pid file names a process that no longer runs |
+| Cron entry outside an application's managed block | Fail | a crontab with a `# …START` / `# …END` block has entries outside it |
+| Application past end of support | Fail / Warn | PHP, Node.js versions past (or within 6 months of) their end of support |
+
+### Read access (security read helper)
+
+Many checks need root to read: other users' crontabs and keys, sudo rules, the programs of
+other users' processes, firewall rules, root-only logs. When Telepad logs in as root, it
+reads everything. Otherwise those checks show **Needs read access** with the places they could
+not read.
+
+**Set up security read access…** (host page, Security page, finding details) opens a terminal
+on the host that:
+
+1. offers to show the full text of a read-only helper, `/usr/local/libexec/telepad-secread`,
+   and prints its SHA-256 next to the one Telepad expects;
+2. prints the exact commands and the one sudoers rule, in `/etc/sudoers.d/telepad-secread`:
+
+   ```
+   Defaults!/usr/local/libexec/telepad-secread !syslog, !pam_session
+   <you> ALL=(root) NOPASSWD: /usr/local/libexec/telepad-secread ""
+   ```
+
+   The `""` means the helper may be run with **no arguments** only; the `Defaults` line keeps
+   it out of the auth log (it runs every round);
+3. runs them after you press Enter; sudo asks for your password; the rule is checked with
+   `visudo -cf` before it is installed.
+
+Telepad never asks for broad rules such as `NOPASSWD: /bin/cat` or an editor: those hand out
+root. The helper only reads; it never prints `/etc/shadow`, private keys or process
+environments, and passwords in crontab or log lines are masked before they are shown or kept.
+**Remove security read access…** deletes both files the same way. Telepad reports a helper
+that was changed, has other owner / mode, or whose sudoers file holds other lines (Fail), and
+one from an older Telepad (Warn: set it up again).
+
+### Hosts tab
+
+Every SSH host with its worst severity, counts, how it is read (root, helper, login user),
+and when the integrity and application jobs last ran. Its menu: Show findings, Approve all,
+Check integrity, Scan applications, Set up / Remove security read access.
+
+### IOCs tab
+
+The central list of indicators of compromise: **Address**, **Network** (CIDR), **Domain**,
+**File path**, **File name** (`*` and `?` allowed), **SHA-256**, **Process name** and **Text**
+(at least 4 characters, searched as is). Add one with a note and an optional expiry date, or
+**Import…** a CSV (`kind,value,note,expires`), a plain text file (one value per line, the kind
+is recognised for addresses, networks, hashes, paths and domains) or a STIX 2.1 bundle
+(address, domain, file name and SHA-256 patterns; others are reported as skipped). **Export**
+writes CSV, text or STIX (STIX cannot express paths, process names and text, those are left
+out). Values with `|`, a backslash, a tab or a line break are refused. The list is part of the
+Config page's export.
+
+Every round the list is compared with the host's connections, processes, startup entries,
+containers and file hashes; a match is a Fail.
+
+### Hunt tab
+
+Searches hosts for the IOC list: all SSH hosts, one group or cluster, or chosen hosts. Each
+host searches its connections, processes, files (by path, name and SHA-256 in the usual
+places, depth and time limited), crontabs, units and logs. Values travel as data lines and are
+compared with `grep -F`, `find -name` or `test`; they are never run. Hits show in the results
+table and as Fail findings on the host; each Hunt is written to the history. **Cancel** stops
+hosts that have not started yet.
+
+### Host audit results
+
+Any audit script that already runs on a host (from cron) can report to Telepad by writing a
+file in `/var/lib/telepad/audit/` named `<name>.result`:
+
+```
+status=fail
+time=1797200000
+name=Nightly audit
+[FAIL] suspicious file in /tmp
+[OK] firewall rules saved
+```
+
+`status` is `ok`, `warn` or `fail`; `time` (Unix seconds) is optional (the file's time is used
+otherwise); the lines after the header are shown as evidence. A wrapper for an existing script:
+
+```sh
+#!/bin/sh
+out=$(/usr/local/sbin/my-audit.sh 2>&1); rc=$?
+case $rc in 0) st=ok ;; 1) st=warn ;; *) st=fail ;; esac
+mkdir -p /var/lib/telepad/audit
+{ echo "status=$st"; echo "time=$(date +%s)"; echo "name=My audit"; echo "$out" | tail -n 50; } \
+  > /var/lib/telepad/audit/my-audit.result
+```
+
+The Lynis report `/var/log/lynis-report.dat` is read too (hardening index, warnings,
+suggestions). A result older than 26 hours (editable) is **stale**: the job stopped.
+
+### Application profiles
+
+The slow read detects applications (Postfix and Postfix-based suites under `/opt`, Dovecot,
+Exim, nginx, Apache, Caddy, HAProxy, Traefik, PHP / PHP-FPM, Node.js, Tomcat / Jetty /
+WildFly, proxy and web containers, supervisord). The host page's Security section lists them
+with a switch each (and **webroot**, **services**, **cron**) to turn a profile off for that
+host. The daily **application scan**:
+
+- looks in web roots (`/var/www`, `/srv/www`, nginx `root`s, Tomcat / Jetty `webapps`) for
+  script files with command execution or dynamic class loading patterns, and lists every
+  script file (its time) — after Approve all a new or changed script is a Warn;
+- reports dumps, archives, `.env`, `.sql`, `.bak` and similar files inside web roots (names
+  only, never contents);
+- checks the **application rules**;
+- reports pid files whose process is gone, and crontab entries outside an application's
+  managed block.
+
+**Application rules** are known-unsafe settings from public documentation, shipped with
+Telepad (Security → Settings lists them). Add your own in `security_rules.toml` next to
+`telepad.db`; a rule with the id of a shipped one replaces it:
+
+```toml
+[[rule]]
+id = "app-monitor-capture"
+profile = "mailsuite"            # a detected profile
+title = "Monitor passes captured text to a shell"
+severity = "fail"                # or "warn"
+file = "/opt/*/conf/monitor.conf"              # the config file(s)
+template = "/opt/*/conf/monitor.conf.in"       # optional: what the application rebuilds it from
+running = "/opt/*/data/tmp/.monitor.*"         # optional: the copy the running service uses
+unsafe = "(.*) changed"                        # text that makes it unsafe
+safe = "([A-Za-z0-9_.-]+) changed"             # optional: text of the fixed form
+regex = false                                  # true: unsafe / safe are extended regexes
+max_version = "9.0"                            # optional version range
+reference = "https://example.com/advisory"
+```
+
+The outcome: **unsafe setting active** (in the config file: the rule's severity), **fixed in
+the file but not in the running copy** (Warn: restart the service), or **the template would
+restore it on regeneration or upgrade** (Warn: fix the template too).
+
+### Settings tab
+
+Sensitive ports, mail queue thresholds, audit result age, busy CPU, the risky sudo programs
+and the log rule thresholds; **Defaults** fills the form with the defaults, **Save** applies
+them to every host at once. Stored in `telepad.db` (`security_settings`) and in the Config
+export.
 
 ## Docker actions
 
@@ -1698,8 +1928,14 @@ away, using the access Telepad already has. It reads and changes only the
 
 When the page opens, Telepad reads that file on every SSH host (read-only, in parallel);
 **Refresh** reads them all again, the small ↻ next to a server only that one. The page has
-four tabs; the last one, **My keys**, is about the keys on this computer (see
-[My keys](#my-keys-this-computer)).
+five tabs; **My keys** is about the keys on this computer (see
+[My keys](#my-keys-this-computer)), and **All accounts** lists, read-only, the keys of every
+account with a home folder on every host, from the security read (every 6 hours; other
+accounts need root or the security read helper, see
+[Security](#security-findings-read-access-iocs-hunt)): host, account, shell (amber for an
+account without a login shell), type, fingerprint, comment, options, file, and whether the key
+is approved (**NEW** in red when it is not). Double-click opens the host's findings. Add /
+revoke still changes only the login user's file.
 
 **Groups.** A `#` comment line names the group of the keys below it, until the next comment
 line (blank lines do not end a group; with several comment lines in a row, the last one is
@@ -2174,6 +2410,8 @@ telepad-check.exe --check-update         # newer release on GitHub?
 telepad-check.exe --logins web01         # SSH logins from the host's journal (Log info)
 telepad-check.exe --local [--json]       # this computer, as My Computer reads it
 telepad-check.exe --export-config C:ackup	elepad.zip [--with-history]  # all settings as a zip
+telepad-check.exe --security [--json] [web01 ...]  # security findings (exit 3: an unaccepted Fail)
+telepad-check.exe --hunt [--json] all             # search the IOC list on every SSH host (exit 3: hits)
 ```
 
 `telepad-check` exits 0 when every host answered and non-zero otherwise, so it fits in

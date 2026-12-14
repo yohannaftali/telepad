@@ -516,6 +516,58 @@ sequenceDiagram
   `telepad-check --portainer <name> [--stack <stack>]` reads a real one headless (variable
   names only, never values).
 
+## Security checks
+
+The Security page (#235-#240) has three parts, each in its own crate:
+
+| Part | Where | What |
+|---|---|---|
+| Read | `telepad-core/src/secread.sh` | One read-only POSIX `sh` script for every security read. Its first stdin line is the mode (`live`, `slow`, `integrity`, `appscan`, `hunt`, `logs`); later lines are data. Output: `===SECMETA===` … `===SECEND===` with sections |
+| Rules | `telepad-core/src/security/` | `parse.rs` turns a run into facts, `eval.rs` turns facts + baseline + settings + IOCs into `Finding`s. Pure |
+| State | `telepad-app/src/security.rs` | Keeps the inputs (settings, accepts, baselines, IOCs, job results), calls `refresh` after each read and sets the host's flag |
+
+How `secread.sh` runs:
+
+- **Collection.** `collector::Scope::script` replaces `#@SECREAD@` in `script.sh` with
+  `security::collect_block()`: the script as the shell variable `TPSEC`, then `tp_sec live`
+  every round and `tp_sec slow` with the slow tier. `tp_sec` pipes the mode into the helper
+  through `sudo -n` when it is set up, else into `sh -c "$TPSEC"` as the login user.
+- **Jobs.** `collector::run_security_job(settings, host, mode, data)` sends
+  `security::job_script(mode, data)` (the script and the data as two quoted here-documents)
+  with its own time limit. The app starts them as `ScEffect::Job`; the runtime runs at most
+  four at once.
+
+Rules for the script: it only reads; every command is guarded and `timeout`-limited; output
+is capped; data lines are compared with `grep -F` / `find -name` / `test`, never evaluated;
+`N|<what>` says what could not be read (shown as **Needs read access**, never as OK); no
+`/etc/shadow`, private keys or process environments; lines that may hold secrets go through
+`security::mask` in the parser.
+
+### Adding a check
+
+1. Print the facts from `secread.sh` in an existing or new section of the right mode
+   (`live` every round, `slow` every 6 hours, a job for anything slow).
+2. Parse them in `security/parse.rs` into a field of `LiveSec` / `SlowSec` / a job result, with
+   a fixture line in `tests/fixtures/security/*.txt` and a parser test.
+3. Add the check to `CHECKS` in `security/mod.rs` (id, title, needs root, what to do).
+4. Write the rule in `security/eval.rs`: push `Finding::new(check, severity, key, detail)`.
+   The key must be stable across reads (a path, a port, a fingerprint — not a pid), because
+   accept marks are keyed by host + check + key. A finding about something the user may
+   *approve* sets `approve: Some(Item)` and adds the item kind to `baseline::items` /
+   `eval::kind_group`.
+5. Add an `eval.rs` test and, when it needs app state, a behaviour test in
+   `tests_security.rs`. Document the check in the manual's Checks table.
+
+### The helper's hash
+
+The helper of #236 is `secread.sh` itself; Telepad compares the SHA-256 the installed helper
+reports with `helper::expected_sha()`. **Whenever `secread.sh` changes, add the previous
+release's hash to `helper::KNOWN_OLD`** (and bump `TPV` / `SCRIPT_VERSION` when its output
+changes), so an older helper shows as *outdated* (Warn: set it up again) instead of *changed*
+(Fail). The setup script travels `gzip | base64` on the terminal's command line
+(`collector::security_helper_args`); keep it under Windows' 32 767 characters (test
+`gzip_matches_known_output_and_shrinks_the_setup`).
+
 ## Persistence
 
 | File | Module | Notes |

@@ -19,6 +19,20 @@ Only the latest release is supported.
   password) in a terminal, and **Authorized keys**
   (reads `~/.ssh/authorized_keys` to list the keys — read-only; adds or removes one line in the login user's `~/.ssh/authorized_keys` after the user
   types `add` / `revoke`; it refuses to revoke the key Telepad itself logs in with).
+- **Security page** (#235-#240): the security read runs `secread.sh` read-only, inline as the
+  login user, or as root through the **security read helper** (#236). The helper,
+  `/usr/local/libexec/telepad-secread` (root:root 0755), is installed and removed only from a
+  terminal the user opened, after the helper's SHA-256 and the exact commands were shown and
+  Enter was pressed; sudo asks for the password. Its sudoers rule (`/etc/sudoers.d/telepad-secread`,
+  0440, checked with `visudo -cf`) allows it with **no arguments** only
+  (`NOPASSWD: /usr/local/libexec/telepad-secread ""`) and turns off its logging; Telepad never
+  asks for broad rules (`cat`, `find`, editors…), which would hand out root. The helper reads
+  its mode from its first stdin line (one of a fixed list) and, for application rules, Hunt and
+  logs, data lines that are compared with `grep -F` / `find -name` / `test` and never run. It
+  never prints `/etc/shadow`, private keys or process environments; sudo rules are read as
+  `NOPASSWD` lines only; passwords in crontab, audit and log lines are masked before they are
+  shown or stored. Telepad reports a helper or sudoers file that was changed (Fail). Accept
+  marks, approvals and Hunts are written to `history.db` (kind `security`).
 - **Log info** reads SSH logins with plain `journalctl` (no sudo) only when its page opens or on
   Refresh. The `systemd-journal` group it can add lets the login user read every system log
   (not only SSH), which may hold sensitive text; it gives no write access and no root.

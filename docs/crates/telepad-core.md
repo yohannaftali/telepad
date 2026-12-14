@@ -66,6 +66,15 @@ outside libraries: [DEPENDENCIES.md](../DEPENDENCIES.md)
 | `local/sensors.rs` | My Computer sensors on Windows (#193; drives #196: `drive_name` / `drive_temperatures` parse the storage descriptors from `platform::storage_property`, chip `Disk <n>`, LibreHardwareMonitor drive rows dropped when present): `nvidia-smi`, LibreHardwareMonitor's WMI namespace only if it happens to run (never suggested), the ACPI thermal zone as fallback; `merge` (no duplicates) and the note that says why readings are missing (`HostReport::sensors_note`) |
 | `gpu.rs` | Graphics adapters (#216): `Gpu` (name, PCI address, vendor, driver, VRAM size, shared, VRAM used, load, power / limit), `parse_gpuinfo` (`===GPUINFO===`: sysfs `slot|vendor|device|driver|vram|lspci name` lines, macOS `system_profiler`), `parse_gpuload` (`===GPULOAD===`, amdgpu), `parse_nvidia_gpus` (`NVIDIA_EXTRA` fields), `windows_gpus` (WMI adapters + display class registry `qwMemorySize`), `graphics` (join by PCI address, else name), `not_a_gpu` (BMC / VM display devices dropped), text helpers |
 | `login_log.rs` | Log info: read SSH logins from the systemd journal, parse `Accepted` lines |
+| `secread.sh` | The read-only security script (#235-#240), one text for every mode: the first stdin line picks `live` / `slow` / `integrity` / `appscan` / `hunt` / `logs`, later lines are data (never run). Embedded in the collection script as `TPSEC` (`#@SECREAD@`) and installed as the helper of #236 |
+| `security/mod.rs` | Security model: `Severity`, `Finding`, the check catalogue `CHECKS`, `Settings`, facts (`LiveSec`, `SlowSec`, `Integrity`, `AppScan`), `Accept`, `HostOpts`, `Stored`, `collect_block` / `job_script`, `mask` (secrets in lines) |
+| `security/parse.rs` | `runs` (one per `===SECMETA===` … `===SECEND===`), `live`, `slow`, `integrity`, `appscan`, date helpers; fixtures in `tests/fixtures/security/` |
+| `security/eval.rs` | The rules: `evaluate(Input) → Vec<Finding>` (exposed services, mail queue, audits, processes, connections, hardening, sudo rules, baseline diff, IOC matches, application outcomes, application end of support), `approve_all_items`, `cpu_keys`, `public_ip` |
+| `security/baseline.rs` | The approved state (#237): `Entry` (startup file / line), `Item` (`file|`, `line|`, `key|`, `dest|`, `web|`, `page|`), `Baseline` with `diff` / `approve`, `items` of a host's facts |
+| `security/helper.rs` | The security read helper (#236): `setup_script` / `remove_script` (user-opened terminal), `sudoers_lines`, `expected_sha`, `KNOWN_OLD`, `problems` (changed helper, owner / mode, extra sudo lines), `gzip` |
+| `security/ioc.rs` | IOC list (#238): `Ioc`, `IocKind`, `validate`, `detect`, matching, import (CSV / text / STIX 2.1), export, `hunt_data`, `parse_hunt` |
+| `security/profiles.rs` + `advisories.toml` | Application rules (#240): `Rule`, `parse` / `merged` (shipped + `security_rules.toml`), `applies` (profile, version, switch), `data_lines` (unit-separated), `outcomes` (active / running copy / template) |
+| `seclog.rs` | Security events of Log info (#239): `read` (SSH, mail, suite audit log, web access, fail2ban lines → `Event`s), `line_time`, rules (spray, success after failures, burst, injection, unknown pages), `summary`, `page_items` |
 
 ### Actions on hosts (user-started only)
 
@@ -74,6 +83,7 @@ outside libraries: [DEPENDENCIES.md](../DEPENDENCIES.md)
 | `docker_actions.rs` | Docker / compose command lines and the terminal script that shows, confirms and runs them; read-only "How it runs" |
 | `authorized_keys.rs` | List, validate, add and revoke public keys in `~/.ssh/authorized_keys`; lockout guard |
 | `bmc_setup.sh` | Interactive BMC (`ipmitool`) setup in a user-opened terminal |
+| `security/helper.rs` | Set up / remove the read-only security helper in a user-opened terminal (#236); `collector::security_helper_args` sends it gzip + base64 |
 | `rdp.rs` | Remote Desktop settings, `.rdp` render / parse, `xfreerdp` arguments |
 
 ### Files, databases, Portainer

@@ -24,6 +24,14 @@ minimized, maximized, tabbed and arranged, kept in named workspaces like MikroTi
   antivirus definitions, Windows Security (virus & threat protection, firewall, app & browser
   control) and the installed applications; **Open Terminal**, **Open files…** with this
   computer on both sides, and its local MariaDB / MySQL / PostgreSQL
+- **Security**: findings of every host from the same read-only read — sensitive services on
+  all interfaces, the mail queue, host audit results (your cron scripts, Lynis), new startup
+  entries and SSH keys of every account against an approved state, processes that hide what
+  they are, reverse-shell-like connections, risky sudo rules, firewall drift, changed package
+  files, web shells and known-unsafe application settings, password spraying and injection
+  attempts in the logs; accept or approve with a note; a central IOC list (CSV / STIX import)
+  matched every round, and **Hunt** to search every host for it. Root-only reads use an
+  optional, argument-less, read-only helper you install from a terminal
 - **Config**: every file Telepad keeps its settings in, the settings as a form or one JSON
   document, and **Export all…** / **Import…** of every setting as one zip to move Telepad to
   another computer (never a password, token or key)
@@ -318,6 +326,11 @@ spaces, re-indent 2 ↔ 4).
 and converts the key pairs on this computer.
 
 ![Authorized keys, by public key](docs/images/authorized-by-key.png)
+
+**Security** lists what needs a look on every host — a cron line that pipes a download into a
+shell, a process running from `/tmp`, a new SSH key, a web shell, an IOC — with what to do,
+the evidence, and **Accept** (with a note) or **Approve**. **Hunt** searches every host for
+your list of indicators of compromise.
 
 **Host Management** compares Telepad's hosts with an OpenSSH config and copies, edits or
 deletes per host or all at once, with a preview and a backup before the file is written.
