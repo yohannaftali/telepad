@@ -20,6 +20,28 @@ pub struct LoginSession {
     /// Last read (`None` before the first one finished).
     pub log: Option<Result<LoginLog, String>>,
     pub read_at: Option<Instant>,
+    /// Security events of the logs (#239): read with the logins.
+    pub events: Option<Result<telepad_core::seclog::LogRead, String>>,
+    pub events_loading: bool,
+    pub events_at: Option<Instant>,
+}
+
+/// Tabs of a Log info page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LogTab {
+    #[default]
+    Logins,
+    /// Security events (#239).
+    Events,
+}
+
+/// How the Security events tab shows them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EventsView {
+    #[default]
+    Events,
+    ByAccount,
+    ByAddress,
 }
 
 /// Columns of the table.
@@ -87,6 +109,10 @@ pub struct LoginDraft {
     /// Show the logins of this PC with Telepad's key (hidden by default:
     /// Telepad logs in on every refresh).
     pub show_own: bool,
+    pub tab: LogTab,
+    /// Days of logs the Security events tab reads: 1, 7 or 30.
+    pub days: u32,
+    pub events_view: EventsView,
 }
 
 impl Default for LoginDraft {
@@ -96,6 +122,9 @@ impl Default for LoginDraft {
             filters: Default::default(),
             pager: crate::pager::Pager::new(PAGE_SIZE),
             show_own: false,
+            tab: LogTab::Logins,
+            days: 7,
+            events_view: EventsView::Events,
         }
     }
 }
@@ -311,6 +340,15 @@ pub enum LgMsg {
         id: LogId,
         register: bool,
     },
+    /// Read the security events again (#239), e.g. after choosing the days.
+    ReadEvents(LogId),
+    /// Output of `secread.sh logs`, or why it failed.
+    EventsLoaded {
+        id: LogId,
+        result: Box<Result<String, String>>,
+    },
+    /// Approve every script page of the last read as a known page (#239).
+    ApprovePages(LogId),
 }
 
 /// Work for the runtime.
@@ -320,4 +358,11 @@ pub enum LgEffect {
     Read { id: LogId, host: HostEntry },
     /// Terminal with the exact `sudo` command, run after Enter → a notice.
     Terminal { host: HostEntry, register: bool },
+    /// Read the security events of the last `days` days (#239, background)
+    /// → [`LgMsg::EventsLoaded`].
+    ReadEvents {
+        id: LogId,
+        host: HostEntry,
+        days: u32,
+    },
 }

@@ -1433,9 +1433,16 @@ fn logins(
                 loading: true,
                 log: None,
                 read_at: None,
+                events: None,
+                events_loading: true,
+                events_at: None,
             });
             d.logins.insert(id, Default::default());
-            fx.push(Effect::Logins(LgEffect::Read { id, host }));
+            fx.push(Effect::Logins(LgEffect::Read {
+                id,
+                host: host.clone(),
+            }));
+            fx.push(Effect::Logins(LgEffect::ReadEvents { id, host, days: 7 }));
         }
         LgMsg::Refresh(id) => {
             let Some(alias) = m
@@ -1450,14 +1457,130 @@ fn logins(
             let Some(s) = m.logins.iter_mut().find(|s| s.id == id) else {
                 return fx;
             };
+            let days = d.logins.get(&id).map_or(7, |x| x.days);
             match host {
                 Some(host) if !s.loading => {
                     s.loading = true;
-                    fx.push(Effect::Logins(LgEffect::Read { id, host }));
+                    fx.push(Effect::Logins(LgEffect::Read {
+                        id,
+                        host: host.clone(),
+                    }));
+                    if !s.events_loading {
+                        s.events_loading = true;
+                        fx.push(Effect::Logins(LgEffect::ReadEvents { id, host, days }));
+                    }
                 }
                 Some(_) => {}
                 None => s.log = Some(Err(format!("{alias} is no longer in the host list"))),
             }
+        }
+        LgMsg::ReadEvents(id) => {
+            let days = d.logins.get(&id).map_or(7, |x| x.days);
+            let host = m
+                .logins
+                .iter()
+                .find(|s| s.id == id)
+                .and_then(|s| entry(m, &s.alias));
+            if let (Some(host), Some(s)) = (host, m.logins.iter_mut().find(|s| s.id == id))
+                && !s.events_loading
+            {
+                s.events_loading = true;
+                fx.push(Effect::Logins(LgEffect::ReadEvents { id, host, days }));
+            }
+        }
+        LgMsg::EventsLoaded { id, result } => {
+            let Some(alias) = m
+                .logins
+                .iter()
+                .find(|s| s.id == id)
+                .map(|s| s.alias.clone())
+            else {
+                return fx;
+            };
+            let read = match *result {
+                Ok(out) => match telepad_core::security::parse::runs(&out).into_iter().next() {
+                    Some(run) => {
+                        let empty = Default::default();
+                        Ok(telepad_core::seclog::read(
+                            &run,
+                            &m.security.settings,
+                            m.security.baselines.get(&alias).unwrap_or(&empty),
+                        ))
+                    }
+                    None => Err("the host did not answer the log read".to_string()),
+                },
+                Err(e) => Err(e),
+            };
+            if let Ok(r) = &read {
+                m.security
+                    .hosts
+                    .entry(alias.clone())
+                    .or_default()
+                    .log_findings
+                    .clone_from(&r.findings);
+                crate::security::refresh(m, &alias, now);
+            }
+            if let Some(s) = m.logins.iter_mut().find(|s| s.id == id) {
+                s.events_loading = false;
+                s.events_at = Some(now);
+                s.events = Some(read);
+            }
+        }
+        LgMsg::ApprovePages(id) => {
+            let Some(s) = m.logins.iter().find(|s| s.id == id) else {
+                return fx;
+            };
+            let alias = s.alias.clone();
+            let Some(Ok(read)) = &s.events else {
+                return fx;
+            };
+            let items = telepad_core::seclog::page_items(read);
+            let at = m.security.clock;
+            let b = m.security.baselines.entry(alias.clone()).or_default();
+            for it in &items {
+                b.approve(it, at);
+            }
+            let fresh = telepad_core::seclog::LogRead {
+                findings: Vec::new(),
+                ..read.clone()
+            };
+            fx.push(Effect::Security(crate::security::ScEffect::Approve {
+                alias: alias.clone(),
+                items: items.clone(),
+            }));
+            fx.push(Effect::Security(crate::security::ScEffect::Log(
+                telepad_core::history::Entry {
+                    kind: telepad_core::history::Kind::Security,
+                    host: alias.clone(),
+                    title: format!("Approved {} web pages", items.len().saturating_sub(1)),
+                    detail: items
+                        .iter()
+                        .map(|i| i.key.clone())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    ..Default::default()
+                },
+            )));
+            // The findings again, against the new known pages.
+            let b = m
+                .security
+                .baselines
+                .get(&alias)
+                .cloned()
+                .unwrap_or_default();
+            let findings = telepad_core::seclog::refind(&fresh, &m.security.settings, &b);
+            m.security
+                .hosts
+                .entry(alias.clone())
+                .or_default()
+                .log_findings
+                .clone_from(&findings);
+            if let Some(s) = m.logins.iter_mut().find(|s| s.id == id)
+                && let Some(Ok(r)) = s.events.as_mut()
+            {
+                r.findings = findings;
+            }
+            crate::security::refresh(m, &alias, now);
         }
         LgMsg::Loaded { id, result } => {
             let Some(s) = m.logins.iter_mut().find(|s| s.id == id) else {

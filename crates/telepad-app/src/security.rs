@@ -486,7 +486,18 @@ pub fn refresh(m: &mut Model, alias: &str, now: Instant) {
         cpu_streak: &hs.cpu_streak,
         now: s.clock,
     });
-    f.extend(hs.log_findings.iter().cloned());
+    // Log findings of the last Log info read (#239), without pages approved since.
+    let base = s.baselines.get(alias);
+    f.extend(
+        hs.log_findings
+            .iter()
+            .filter(|x| {
+                x.approve.as_ref().is_none_or(|it| {
+                    base.is_none_or(|b| b.diff(it) != telepad_core::security::baseline::Diff::Same)
+                })
+            })
+            .cloned(),
+    );
     for h in &hs.hunt_hits {
         f.push(
             Finding::new(

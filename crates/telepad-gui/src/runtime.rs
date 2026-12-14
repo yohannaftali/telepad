@@ -1926,6 +1926,21 @@ impl Runtime {
                 });
                 None
             }
+            LgEffect::ReadEvents { id, host, days } => {
+                let s = self.ssh.clone()?;
+                self.background(move || {
+                    Msg::Logins(LgMsg::EventsLoaded {
+                        id,
+                        result: Box::new(collector::run_security_job(
+                            &s,
+                            &host,
+                            "logs",
+                            &[format!("days|{days}")],
+                        )),
+                    })
+                });
+                None
+            }
             LgEffect::Terminal { host, register } => {
                 let s = self.ssh.as_ref()?;
                 let args = telepad_core::login_log::terminal_args(s, &host, register);

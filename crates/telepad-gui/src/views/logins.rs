@@ -4,9 +4,13 @@
 
 use eframe::egui::{self, RichText};
 use egui_extras::Column;
-use telepad_app::logins::{Col, Dir, LgMsg, LogId, LoginDraft, Who, page_range, rows};
+use telepad_app::logins::{
+    Col, Dir, EventsView, LgMsg, LogId, LogTab, LoginDraft, LoginSession, Who, page_range, rows,
+};
 use telepad_app::{Drafts, Model, Msg};
 use telepad_core::login_log::{DAYS, JournalAccess, LIMIT, LoginLog};
+use telepad_core::seclog::{EventKind, summary as event_summary};
+use telepad_core::security::Severity;
 
 use crate::icons::{self, label as il};
 use crate::widgets::*;
@@ -37,6 +41,42 @@ pub fn logins_page(ui: &mut egui::Ui, m: &Model, d: &mut Drafts, id: LogId, out:
             access_buttons(ui, id, log, out);
         }
     });
+    // Logins (#126) and security events (#239).
+    tab_bar(ui, |ui| {
+        if tab(
+            ui,
+            draft.tab == LogTab::Logins,
+            il(icons::KEY, "SSH logins"),
+        )
+        .clicked()
+        {
+            draft.tab = LogTab::Logins;
+        }
+        let n = match &s.events {
+            Some(Ok(r)) => format!(
+                " ({})",
+                r.findings
+                    .iter()
+                    .filter(|f| f.severity >= Severity::Warn)
+                    .count()
+            ),
+            _ => String::new(),
+        };
+        if tab(
+            ui,
+            draft.tab == LogTab::Events,
+            il(icons::SHIELD_WARNING, &format!("Security events{n}")),
+        )
+        .clicked()
+        {
+            draft.tab = LogTab::Events;
+        }
+    });
+    if draft.tab == LogTab::Events {
+        events_tab(ui, s, id, d, out);
+        return;
+    }
+    let draft = d.logins.entry(id).or_default();
     let log = match &s.log {
         None => return,
         Some(Err(e)) => {
@@ -317,4 +357,152 @@ fn table(
         msgs.push(table::export_rows(title, &cols, cells, fmt));
     }
     msgs
+}
+
+/// Security events of the host's logs (#239): findings, then the events or
+/// their summary by account / by address.
+fn events_tab(ui: &mut egui::Ui, s: &LoginSession, id: LogId, d: &mut Drafts, out: &mut Vec<Msg>) {
+    let draft = d.logins.entry(id).or_default();
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Days");
+        let before = draft.days;
+        for n in [1, 7, 30] {
+            ui.selectable_value(&mut draft.days, n, n.to_string());
+        }
+        if draft.days != before {
+            out.push(Msg::Logins(LgMsg::ReadEvents(id)));
+        }
+        ui.separator();
+        ui.selectable_value(&mut draft.events_view, EventsView::Events, "Events");
+        ui.selectable_value(&mut draft.events_view, EventsView::ByAccount, "By account");
+        ui.selectable_value(&mut draft.events_view, EventsView::ByAddress, "By address");
+        if s.events_loading {
+            ui.spinner();
+            ui.label(RichText::new("reading the logs…").weak());
+        } else if s.events_at.is_some() {
+            ui.label(RichText::new(format!("read {}", ago(s.events_at))).weak());
+        }
+    });
+    let read = match &s.events {
+        None => return,
+        Some(Err(e)) => {
+            ui.colored_label(usage_color(95.0), il(icons::WARNING, e));
+            return;
+        }
+        Some(Ok(r)) => r,
+    };
+    ui.label(
+        RichText::new(
+            "SSH, mail and web server logs, fail2ban: read on open and Refresh only, as the login user \
+             or through the security read helper. Findings also show on the Security page.",
+        )
+        .weak(),
+    );
+    if !read.noaccess.is_empty() {
+        ui.colored_label(
+            usage_color(80.0),
+            il(
+                icons::LOCK,
+                &format!("Not readable: {}", read.noaccess.join(", ")),
+            ),
+        );
+    }
+    for f in read
+        .findings
+        .iter()
+        .filter(|f| f.severity >= Severity::Info)
+        .take(12)
+    {
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(super::security::color(f.severity), f.severity.title());
+            ui.label(RichText::new(f.title()).strong());
+            ui.label(&f.detail);
+            for e in f.evidence.iter().filter(|e| e.starts_with("IOC candidate")) {
+                ui.label(RichText::new(e).monospace().small());
+            }
+        });
+    }
+    if read.findings.iter().any(|f| f.check == "log_webshell")
+        && act_button(ui, true, Act::Add, &il(icons::CHECK, "Approve all pages"))
+            .on_hover_text("Every script page that answered in this read becomes a known page")
+            .clicked()
+    {
+        out.push(Msg::Logins(LgMsg::ApprovePages(id)));
+    }
+    ui.add_space(4.0);
+    let view = draft.events_view;
+    match view {
+        EventsView::Events => {
+            let cols = [
+                crate::table::Col::new("Time"),
+                crate::table::Col::new("Source"),
+                crate::table::Col::new("Event"),
+                crate::table::Col::new("Account"),
+                crate::table::Col::new("Address"),
+                crate::table::Col::new("Line").mono().remainder(),
+            ];
+            let cells: Vec<Vec<String>> = read
+                .events
+                .iter()
+                .rev()
+                .map(|e| {
+                    let what = if e.kind == EventKind::WebScript {
+                        format!("{} {} {}", e.method, e.path, e.status)
+                    } else {
+                        e.kind.title().to_string()
+                    };
+                    vec![
+                        e.at.map(telepad_core::history::format_utc)
+                            .unwrap_or_default(),
+                        e.source.clone(),
+                        what,
+                        e.account.clone(),
+                        e.address.clone(),
+                        e.line.clone(),
+                    ]
+                })
+                .collect();
+            let title = format!("Security events {}", s.alias);
+            let spec = crate::table::Spec::new(("sec-events", id), &title, &cols)
+                .kind(crate::table::Kind::Paged);
+            let st = crate::table::state(d, format!("sec-events:{id}"));
+            let o = crate::table::show(ui, &spec, st, &cells, |ui, ev| {
+                if let crate::table::Ev::Cell { row, col } = ev {
+                    crate::table::text(ui, &cells[row][col]);
+                }
+            });
+            out.extend(o.msgs);
+        }
+        EventsView::ByAccount | EventsView::ByAddress => {
+            let by_account = view == EventsView::ByAccount;
+            let cols = [
+                crate::table::Col::new(if by_account { "Account" } else { "Address" }),
+                crate::table::Col::new("Failed"),
+                crate::table::Col::new("Succeeded"),
+                crate::table::Col::new(if by_account { "Addresses" } else { "Accounts" }),
+            ];
+            let cells: Vec<Vec<String>> = event_summary(&read.events, by_account)
+                .into_iter()
+                .map(|(k, f, ok, n)| vec![k, f.to_string(), ok.to_string(), n.to_string()])
+                .collect();
+            let title = format!(
+                "Logins by {} {}",
+                if by_account { "account" } else { "address" },
+                s.alias
+            );
+            let key = format!(
+                "sec-events-{}:{id}",
+                if by_account { "acct" } else { "addr" }
+            );
+            let spec = crate::table::Spec::new((key.clone(), id), &title, &cols)
+                .kind(crate::table::Kind::Paged);
+            let st = crate::table::state(d, key);
+            let o = crate::table::show(ui, &spec, st, &cells, |ui, ev| {
+                if let crate::table::Ev::Cell { row, col } = ev {
+                    crate::table::text(ui, &cells[row][col]);
+                }
+            });
+            out.extend(o.msgs);
+        }
+    }
 }

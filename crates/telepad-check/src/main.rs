@@ -5,6 +5,8 @@
 //!        telepad-check --local [--json]  (this computer, #129)
 //!        telepad-check --portainer name [--json]  (a registered Portainer, #171)
 //!        telepad-check --export-config file.zip [--with-history]  (all settings, #226)
+//!        telepad-check --security [--json] [alias ...]  (security findings, #235-#240)
+//!        telepad-check --hunt [--json] all|alias ...  (search the IOC list on hosts, #238)
 
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -23,6 +25,8 @@ fn main() -> ExitCode {
     let mut stack: Option<String> = None;
     let mut export: Option<String> = None;
     let mut with_history = false;
+    let mut security = false;
+    let mut hunt = false;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--config" => cfg = args.next(),
@@ -35,10 +39,12 @@ fn main() -> ExitCode {
             "--stack" => stack = args.next(),
             "--export-config" => export = args.next(),
             "--with-history" => with_history = true,
+            "--security" => security = true,
+            "--hunt" => hunt = true,
             "-h" | "--help" => {
                 println!(
                     "telepad-check [--db <telepad.db>] [--config <ssh config>] [--json] [alias ...]
-\n                     telepad-check [--db <telepad.db>] --check-update\n                     telepad-check --local [--json]\n                     telepad-check [--db <telepad.db>] --portainer <name> [--json]\n                     telepad-check [--db <telepad.db>] --export-config <file.zip> [--with-history]"
+\n                     telepad-check [--db <telepad.db>] --check-update\n                     telepad-check --local [--json]\n                     telepad-check [--db <telepad.db>] --portainer <name> [--json]\n                     telepad-check [--db <telepad.db>] --export-config <file.zip> [--with-history]\n                     telepad-check [--db <telepad.db>] --security [--json] [alias ...]\n                     telepad-check [--db <telepad.db>] --hunt [--json] all|alias ..."
                 );
                 return ExitCode::SUCCESS;
             }
@@ -109,6 +115,9 @@ fn main() -> ExitCode {
     if let Some(name) = portainer {
         return run_portainer(&ws, &name, stack.as_deref(), json);
     }
+    if hunt && aliases.iter().any(|a| a == "all") {
+        aliases.clear();
+    }
     let hosts: Vec<_> = match ws.store.hosts() {
         Ok(h) => h
             .into_iter()
@@ -139,6 +148,17 @@ fn main() -> ExitCode {
     let settings = Arc::new(ws.settings());
     if logins {
         return run_logins(&settings, &selected);
+    }
+    if security || hunt {
+        let ssh: Vec<_> = selected
+            .into_iter()
+            .filter(|h| h.access == telepad_core::config::Access::Ssh)
+            .collect();
+        return if hunt {
+            run_hunt(&ws, &settings, ssh, json)
+        } else {
+            run_security(&ws, &settings, ssh, json)
+        };
     }
     let handles: Vec<_> = selected
         .into_iter()
@@ -585,6 +605,222 @@ fn run_logins(s: &collector::SshSettings, hosts: &[telepad_core::config::HostEnt
     }
     if failed {
         ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// Security findings of each host (#235-#240): a full read, the integrity
+/// and application jobs, the rules with this Telepad's settings, accept
+/// marks, IOCs and approved baseline. Read-only. Exit 3 when an unaccepted
+/// Fail was found, 1 when a host could not be read.
+fn run_security(
+    ws: &telepad_core::Workspace,
+    s: &Arc<collector::SshSettings>,
+    hosts: Vec<telepad_core::config::HostEntry>,
+    json: bool,
+) -> ExitCode {
+    use telepad_core::security::{self as sec, Severity};
+    let stored = match ws.store.security() {
+        Ok(x) => x,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    let up = telepad_core::strategy::strategy_path(ws.store.path(), None);
+    let baselines = telepad_core::strategy::UpdateDb::open(&up)
+        .and_then(|u| u.load_security())
+        .map(|l| l.baselines)
+        .unwrap_or_default();
+    let local = std::fs::read_to_string(ws.ssh_config.with_file_name("security_rules.toml")).ok();
+    let (rules, rules_err) = sec::profiles::merged(local.as_deref());
+    if let Some(e) = rules_err {
+        eprintln!("application rules: {e}");
+    }
+    let handles: Vec<_> = hosts
+        .into_iter()
+        .map(|h| {
+            let s = s.clone();
+            let rules = rules.clone();
+            let opts = stored.hosts.get(&h.alias).cloned().unwrap_or_default();
+            thread::spawn(move || {
+                let r = collector::collect_one(&s, &h);
+                let integrity = collector::run_security_job(&s, &h, "integrity", &[])
+                    .ok()
+                    .and_then(|o| sec::parse::runs(&o).into_iter().next())
+                    .map(|r| sec::parse::integrity(&r));
+                let apps = r
+                    .as_ref()
+                    .ok()
+                    .and_then(|r| r.sec_slow.as_ref())
+                    .map(|s| s.apps.clone())
+                    .unwrap_or_default();
+                let data = sec::profiles::data_lines(&rules, &apps, &opts.profiles_off);
+                let scan = collector::run_security_job(&s, &h, "appscan", &data)
+                    .ok()
+                    .and_then(|o| sec::parse::runs(&o).into_iter().next())
+                    .map(|r| sec::parse::appscan(&r));
+                (h, r, integrity, scan)
+            })
+        })
+        .collect();
+    let mut failed = false;
+    let mut fail_found = false;
+    let mut out = Vec::new();
+    for t in handles {
+        let Ok((h, r, integrity, scan)) = t.join() else {
+            continue;
+        };
+        let report = match r {
+            Ok(r) => r,
+            Err(e) => {
+                failed = true;
+                out.push(serde_json::json!({"alias": h.alias, "ok": false, "error": e}));
+                if !json {
+                    println!("== {}\n   ERROR: {e}", h.alias);
+                }
+                continue;
+            }
+        };
+        let empty = Default::default();
+        let opts = stored.hosts.get(&h.alias).cloned().unwrap_or_default();
+        let streak = Default::default();
+        let findings = sec::evaluate(&sec::Input {
+            report: Some(&report),
+            integrity: integrity.as_ref(),
+            appscan: scan.as_ref(),
+            baseline: baselines.get(&h.alias).unwrap_or(&empty),
+            settings: &stored.settings,
+            iocs: &stored.iocs,
+            rules: &rules,
+            mail_sender: opts.mail_sender,
+            profiles_off: &opts.profiles_off,
+            mailq_history: &[],
+            cpu_streak: &streak,
+            now: unix_now(),
+        });
+        let accepted = |f: &sec::Finding| {
+            stored
+                .accepts
+                .iter()
+                .any(|a| a.alias == h.alias && a.check == f.check && a.key == f.key)
+        };
+        fail_found |= findings
+            .iter()
+            .any(|f| f.severity == Severity::Fail && !accepted(f));
+        if json {
+            out.push(serde_json::json!({
+                "alias": h.alias,
+                "ok": true,
+                "findings": findings.iter().map(|f| serde_json::json!({
+                    "check": f.check,
+                    "title": f.title(),
+                    "severity": f.severity.title(),
+                    "detail": f.detail,
+                    "key": f.key,
+                    "evidence": f.evidence,
+                    "accepted": accepted(f),
+                })).collect::<Vec<_>>(),
+            }));
+        } else {
+            println!("== {} ({})", h.alias, h.target());
+            for f in findings.iter().filter(|f| f.severity > Severity::Ok) {
+                println!(
+                    "   {:<17} {}: {}{}",
+                    f.severity.title(),
+                    f.title(),
+                    f.detail,
+                    if accepted(f) { " [accepted]" } else { "" }
+                );
+            }
+        }
+    }
+    if json {
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    }
+    if failed {
+        ExitCode::from(1)
+    } else if fail_found {
+        ExitCode::from(3)
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+/// Search the IOC list on the hosts (#238), read-only.
+fn run_hunt(
+    ws: &telepad_core::Workspace,
+    s: &Arc<collector::SshSettings>,
+    hosts: Vec<telepad_core::config::HostEntry>,
+    json: bool,
+) -> ExitCode {
+    use telepad_core::security::{self as sec, ioc};
+    let iocs = match ws.store.security() {
+        Ok(x) => x.iocs,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    let data = ioc::hunt_data(&iocs, unix_now());
+    if data.is_empty() {
+        eprintln!("the IOC list has nothing a hunt can search for");
+        return ExitCode::from(2);
+    }
+    let handles: Vec<_> = hosts
+        .into_iter()
+        .map(|h| {
+            let (s, data) = (s.clone(), data.clone());
+            thread::spawn(move || {
+                let r = collector::run_security_job(&s, &h, "hunt", &data).map(|o| {
+                    sec::parse::runs(&o)
+                        .first()
+                        .map(ioc::parse_hunt)
+                        .unwrap_or_default()
+                });
+                (h, r)
+            })
+        })
+        .collect();
+    let mut failed = false;
+    let mut out = Vec::new();
+    let mut hits = 0;
+    for t in handles {
+        let Ok((h, r)) = t.join() else { continue };
+        match r {
+            Ok(v) => {
+                hits += v.len();
+                if !json {
+                    println!("== {}: {} hit(s)", h.alias, v.len());
+                    for x in &v {
+                        println!("   {} {} — {}: {}", x.kind, x.value, x.place, x.evidence);
+                    }
+                }
+                out.push(serde_json::json!({"alias": h.alias, "ok": true, "hits": v}));
+            }
+            Err(e) => {
+                failed = true;
+                if !json {
+                    println!("== {}: ERROR {e}", h.alias);
+                }
+                out.push(serde_json::json!({"alias": h.alias, "ok": false, "error": e}));
+            }
+        }
+    }
+    if json {
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    }
+    if failed {
+        ExitCode::from(1)
+    } else if hits > 0 {
+        ExitCode::from(3)
     } else {
         ExitCode::SUCCESS
     }

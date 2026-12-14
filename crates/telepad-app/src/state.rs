@@ -331,6 +331,8 @@ pub enum KeysTab {
     AddRevoke,
     /// The key pairs on this computer: generate, convert (#101).
     MyKeys,
+    /// Keys of every account on every host (#237), read-only.
+    AllAccounts,
 }
 
 /// One host's `authorized_keys` as last read.

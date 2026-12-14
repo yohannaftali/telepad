@@ -545,3 +545,57 @@ fn mail_senders_and_profile_switches_are_saved() {
     );
     assert!(effects(&fx).iter().any(|x| matches!(x, ScEffect::SaveHostOpts { opts, .. } if opts.profiles_off == vec!["php".to_string()])));
 }
+
+#[test]
+fn log_info_reads_security_events_and_approves_pages() {
+    use crate::logins::{LgEffect, LgMsg};
+    let now = Instant::now();
+    let mut s = state(vec![host(1, "mx-01")], now);
+    let fx = update(&mut s, Msg::Logins(LgMsg::Open("mx-01".into())), now);
+    let read_events = fx
+        .iter()
+        .any(|e| matches!(e, Effect::Logins(LgEffect::ReadEvents { days: 7, .. })));
+    assert!(read_events, "events are read on open with the logins");
+    let id = s.model.logins[0].id;
+    let out = std::fs::read_to_string(format!(
+        "{}/../telepad-core/tests/fixtures/security/logs.txt",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    update(
+        &mut s,
+        Msg::Logins(LgMsg::EventsLoaded {
+            id,
+            result: Box::new(Ok(out)),
+        }),
+        now,
+    );
+    assert!(!s.model.logins[0].events_loading);
+    let f = findings(&s, "mx-01");
+    assert!(
+        f.contains(&("log_success_after_fail".into(), Severity::Fail)),
+        "{f:?}"
+    );
+    assert!(f.contains(&("log_injection".into(), Severity::Fail)));
+    assert!(f.contains(&("log_webshell".into(), Severity::Info)));
+
+    let fx = update(&mut s, Msg::Logins(LgMsg::ApprovePages(id)), now);
+    assert!(effects(&fx).iter().any(|x| matches!(x, ScEffect::Approve { items, .. } if items.iter().any(|i| i.key == "page|/uploads/zz.jsp"))));
+    assert!(!findings(&s, "mx-01").iter().any(|f| f.0 == "log_webshell"));
+
+    // A failed read says why and keeps the findings out.
+    let fx = update(&mut s, Msg::Logins(LgMsg::ReadEvents(id)), now);
+    assert!(
+        fx.iter()
+            .any(|e| matches!(e, Effect::Logins(LgEffect::ReadEvents { .. })))
+    );
+    update(
+        &mut s,
+        Msg::Logins(LgMsg::EventsLoaded {
+            id,
+            result: Box::new(Err("timed out after 180s".into())),
+        }),
+        now,
+    );
+    assert!(matches!(&s.model.logins[0].events, Some(Err(e)) if e.contains("timed out")));
+}
