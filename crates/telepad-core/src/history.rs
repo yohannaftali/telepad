@@ -30,6 +30,8 @@ pub enum Kind {
     Sql,
     /// A stack / container action or stack update through Portainer (#173).
     Portainer,
+    /// A security approval, accept mark or hunt (#235-#240).
+    Security,
 }
 
 impl Kind {
@@ -39,6 +41,7 @@ impl Kind {
             Kind::FileOp => "fileop",
             Kind::Sql => "sql",
             Kind::Portainer => "portainer",
+            Kind::Security => "security",
         }
     }
     fn parse(s: &str) -> Kind {
@@ -46,6 +49,7 @@ impl Kind {
             "fileop" => Kind::FileOp,
             "sql" => Kind::Sql,
             "portainer" => Kind::Portainer,
+            "security" => Kind::Security,
             _ => Kind::Transfer,
         }
     }

@@ -1,0 +1,121 @@
+# Known-unsafe settings Telepad checks on hosts where the application is found
+# (#240). Each rule is matched in the config file(s) of `file`; optionally also
+# in `template` (a file the application rebuilds its config from, e.g. on
+# upgrade) and in `running` (a rendered copy the running service uses).
+#
+#   id          unique, letters, digits, - and _
+#   profile     detected application: postfix, mailsuite, dovecot, exim, nginx,
+#               apache, php, php-fpm, java-web, node, haproxy, caddy, traefik
+#   title       one line shown on the Security page
+#   severity    "fail" or "warn"
+#   file        absolute path; * and ? allowed
+#   template    optional, same form
+#   running     optional, same form
+#   unsafe      text (or regular expression with regex = true) that makes it unsafe
+#   safe        optional text that marks the fixed form
+#   regex       optional, default false: unsafe / safe are extended regular expressions
+#   min_version optional: applies from this application version
+#   max_version optional: applies below this application version
+#   reference   public documentation of the setting
+#
+# Local rules: the same format in security_rules.toml next to telepad.db.
+
+[[rule]]
+id = "php-allow-url-include"
+profile = "php"
+title = "PHP allow_url_include is on (remote code inclusion)"
+severity = "fail"
+file = "/etc/php/*/*/php.ini"
+unsafe = "^[[:space:]]*allow_url_include[[:space:]]*=[[:space:]]*(On|on|1|true|yes)"
+regex = true
+reference = "https://www.php.net/manual/en/filesystem.configuration.php#ini.allow-url-include"
+
+[[rule]]
+id = "php-allow-url-include-rh"
+profile = "php"
+title = "PHP allow_url_include is on (remote code inclusion)"
+severity = "fail"
+file = "/etc/php.ini"
+unsafe = "^[[:space:]]*allow_url_include[[:space:]]*=[[:space:]]*(On|on|1|true|yes)"
+regex = true
+reference = "https://www.php.net/manual/en/filesystem.configuration.php#ini.allow-url-include"
+
+[[rule]]
+id = "php-display-errors"
+profile = "php"
+title = "PHP shows errors to visitors (display_errors on in the FPM / Apache configuration)"
+severity = "warn"
+file = "/etc/php/*/fpm/php.ini"
+unsafe = "^[[:space:]]*display_errors[[:space:]]*=[[:space:]]*(On|on|1|true|yes)"
+regex = true
+reference = "https://www.php.net/manual/en/errorfunc.configuration.php#ini.display-errors"
+
+[[rule]]
+id = "postfix-open-relay"
+profile = "postfix"
+title = "Postfix trusts every address (mynetworks includes 0.0.0.0/0): open relay"
+severity = "fail"
+file = "/etc/postfix/main.cf"
+unsafe = "^[[:space:]]*mynetworks[[:space:]]*=.*0\\.0\\.0\\.0/0"
+regex = true
+reference = "https://www.postfix.org/postconf.5.html#mynetworks"
+
+[[rule]]
+id = "suite-postfix-open-relay"
+profile = "mailsuite"
+title = "Mail suite Postfix trusts every address (mynetworks includes 0.0.0.0/0): open relay"
+severity = "fail"
+file = "/opt/*/common/conf/main.cf"
+unsafe = "^[[:space:]]*mynetworks[[:space:]]*=.*0\\.0\\.0\\.0/0"
+regex = true
+reference = "https://www.postfix.org/postconf.5.html#mynetworks"
+
+[[rule]]
+id = "nginx-autoindex"
+profile = "nginx"
+title = "nginx lists folder contents (autoindex on)"
+severity = "warn"
+file = "/etc/nginx/sites-enabled/*"
+unsafe = "^[[:space:]]*autoindex[[:space:]]+on"
+regex = true
+reference = "https://nginx.org/en/docs/http/ngx_http_autoindex_module.html"
+
+[[rule]]
+id = "nginx-autoindex-conf"
+profile = "nginx"
+title = "nginx lists folder contents (autoindex on)"
+severity = "warn"
+file = "/etc/nginx/conf.d/*.conf"
+unsafe = "^[[:space:]]*autoindex[[:space:]]+on"
+regex = true
+reference = "https://nginx.org/en/docs/http/ngx_http_autoindex_module.html"
+
+[[rule]]
+id = "tomcat-sample-users"
+profile = "java-web"
+title = "Tomcat users file has a sample password (tomcat / s3cret)"
+severity = "fail"
+file = "/opt/tomcat*/conf/tomcat-users.xml"
+unsafe = "password=\"(tomcat|s3cret|admin|password)\""
+regex = true
+reference = "https://tomcat.apache.org/tomcat-9.0-doc/manager-howto.html"
+
+[[rule]]
+id = "tomcat-sample-users-etc"
+profile = "java-web"
+title = "Tomcat users file has a sample password (tomcat / s3cret)"
+severity = "fail"
+file = "/etc/tomcat*/tomcat-users.xml"
+unsafe = "password=\"(tomcat|s3cret|admin|password)\""
+regex = true
+reference = "https://tomcat.apache.org/tomcat-9.0-doc/manager-howto.html"
+
+[[rule]]
+id = "apache-server-status-open"
+profile = "apache"
+title = "Apache server-status is allowed from everywhere"
+severity = "warn"
+file = "/etc/apache2/mods-enabled/status.conf"
+unsafe = "^[[:space:]]*Require all granted"
+regex = true
+reference = "https://httpd.apache.org/docs/2.4/mod/mod_status.html"

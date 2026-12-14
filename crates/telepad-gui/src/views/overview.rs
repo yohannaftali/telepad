@@ -6,8 +6,8 @@
 use eframe::egui::{self, RichText};
 use egui_extras::Column;
 use telepad_app::{
-    HostState, Model, Msg, Sort, SortKey, can_reorder, fullest_disk, host_flags, hottest,
-    overview_rows,
+    HostState, Model, Msg, Sort, SortKey, can_reorder, fullest_disk, hottest, overview_rows,
+    state_flags,
 };
 use telepad_core::config::SetKind;
 use telepad_core::model::{HostReport, PortainerRole, human_kb};
@@ -229,7 +229,7 @@ fn wanted(
             4,
             (20.0 + gap + text_w(ui, r.os_pretty.as_str())).min(220.0),
         );
-        let flags = host_flags(r);
+        let flags = state_flags(h);
         let chips: f32 = flags.iter().map(|f| text_w(ui, chip_text(f)) + gap).sum();
         take(5, chips);
         take(6, 70.0);
@@ -273,7 +273,7 @@ pub fn host_cells(m: &Model, i: usize, extra: &[SetKind]) -> Vec<String> {
     ];
     match &h.report {
         Some(r) => {
-            let flags = host_flags(r);
+            let flags = state_flags(h);
             v.push(r.os_pretty.clone());
             v.push(
                 flags
@@ -630,7 +630,7 @@ fn report_cell(ui: &mut egui::Ui, h: &HostState, r: &HostReport, col: usize) {
             clipped(ui, RichText::new(&r.os_pretty));
         }
         5 => {
-            let flags = host_flags(r);
+            let flags = state_flags(h);
             let gap = ui.spacing().item_spacing.x;
             let full: f32 = flags.iter().map(|f| text_w(ui, chip_text(f)) + gap).sum();
             if full <= ui.available_width() + 1.0 {

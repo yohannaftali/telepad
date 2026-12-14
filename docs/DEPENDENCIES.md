@@ -35,8 +35,9 @@ library at all in `telepad-app`), and add an entry here in the same PR.
 | [arboard](#arboard) | gui | system clipboard |
 | [rusqlite](#rusqlite) | core | `telepad.db`, `preference.db`, `history.db`, `update.db` |
 | [serde / serde_json](#serde-and-serde_json) | core, check | JSON import / export, `--json`, Portainer API, saved facts |
+| [toml](#toml) | core | application rules of the Security page (#240) |
 | [thiserror](#thiserror) | core | typed error enums |
-| [regex](#regex) | core | editor find / replace |
+| [regex](#regex) | core | editor find / replace; security masking, STIX patterns, log lines |
 | [encoding_rs](#encoding_rs) | core | editor Reopen / Save with Encoding |
 | [ureq](#ureq) | core | self-update HTTPS requests |
 | [semver](#semver) | core | version comparison (updates, Portainer minimum) |
@@ -47,7 +48,7 @@ library at all in `telepad-app`), and add an entry here in the same PR.
 | [keyring](#keyring) | core | database passwords and Portainer tokens in the OS password store |
 | [mysql](#mysql) / [postgres](#postgres) | core | database browser drivers |
 | [csv](#csv) / [calamine](#calamine) / [rust_xlsxwriter](#rust_xlsxwriter) | core | table data export / import (CSV, Excel) |
-| [pdf-writer / ttf-parser / miniz_oxide](#pdf-writer-ttf-parser-and-miniz_oxide) | core | PDF table export |
+| [pdf-writer / ttf-parser / miniz_oxide](#pdf-writer-ttf-parser-and-miniz_oxide) | core | PDF table export; gzip of the security helper's setup script |
 | [ssh-key](#ssh-key) | core | OpenSSH keys in My keys |
 | [RustCrypto key crates](#rustcrypto-key-and-cipher-crates) (rsa, ed25519-dalek, p256, p384, pkcs8, sec1, aes, cbc, argon2, hmac, sha1, base64, rand_core, zeroize) | core | reading and converting private key formats |
 | [p12-keystore](#p12-keystore) | core | PKCS#12 (`.p12` / `.pfx`) keys |
@@ -164,6 +165,20 @@ and `known_hosts` work exactly as in their terminal.
   only the fields we need, so unknown fields are ignored and secrets such as stack `Env`
   values are never even parsed.
 
+### toml
+
+- **What:** a TOML parser (and writer) with serde support.
+- **Who:** `telepad-core`.
+- **Where:** `security/profiles.rs`.
+- **When:** when the Security page loads (#240): the shipped application rules
+  (`security/advisories.toml`, compiled in) and the user's `security_rules.toml` next to
+  `telepad.db`; also `telepad-check --security`.
+- **Why:** rule files are written by hand; TOML is easier to read and comment than JSON, and the
+  crate was already in the dependency tree.
+- **How:** `toml::from_str` into serde structs; every rule is then checked (id, absolute
+  paths, one-line texts, a valid regular expression) before it is used, and a broken local file
+  is reported on the Security page while the shipped rules stay in use.
+
 ### thiserror
 
 - **What:** derive macro that implements `std::error::Error` and `Display` for an error enum.
@@ -181,7 +196,8 @@ and `known_hosts` work exactly as in their terminal.
 - **What:** the standard Rust regular expression engine (linear time, no catastrophic
   backtracking).
 - **Who:** `telepad-core`.
-- **Where:** `files/text.rs` (`matcher`, find / replace).
+- **Where:** `files/text.rs` (`matcher`, find / replace); `security/` and `seclog.rs`
+  (secret masking, IOC STIX patterns, log lines of #239).
 - **When:** the editor's find bar with "Regular expression" on, Replace / Replace all, and
   also plain search with whole word / match case (the query is escaped and built as a regex).
 - **Why:** users type their own patterns; a linear-time engine cannot hang the app on a large
@@ -372,8 +388,10 @@ and `known_hosts` work exactly as in their terminal.
 - **What:** `pdf-writer` writes PDF objects at a low level; `ttf-parser` reads TrueType /
   OpenType font tables; `miniz_oxide` is a pure-Rust zlib compressor.
 - **Who:** `telepad-core`.
-- **Where:** `table_export.rs` (`pdf::to_pdf`).
-- **When:** Export ▸ PDF from any table.
+- **Where:** `table_export.rs` (`pdf::to_pdf`); `miniz_oxide` also in `security/helper.rs`
+  (`gzip`).
+- **When:** Export ▸ PDF from any table; Set up security read access… (#236: the setup script
+  with the helper travels gzip + base64 so it fits a Windows command line).
 - **Why:** a small PDF with exactly the UI's fonts (so every character, arrow and icon prints
   the same as on screen) without a PDF engine, a browser or a system font lookup.
 - **How:** the GUI passes the fonts it already uses (`runtime::pdf_fonts`: Ubuntu-Light, Hack,

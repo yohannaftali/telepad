@@ -9,7 +9,7 @@ use serde::Serialize;
 use crate::config::{self, Access, HostEntry, HostSet, Inventory, SetKind};
 use crate::update::UpdateConfig;
 
-pub const SCHEMA_VERSION: i32 = 6;
+pub const SCHEMA_VERSION: i32 = 7;
 /// Oldest schema version that can safely open a database created/upgraded by
 /// this build (#180). Schema 6 (`portainers`) is additive, so v5 builds
 /// compatible with this mechanism can open v6 files without losing data.
@@ -205,6 +205,33 @@ const PORTAINERS: &str = "CREATE TABLE IF NOT EXISTS portainers (
     https       INTEGER NOT NULL DEFAULT 1,
     fingerprint TEXT    NOT NULL DEFAULT '',
     position    INTEGER NOT NULL DEFAULT 0
+);";
+
+/// Security page (#235, #237, #238, #240): accepted findings, the IOC list
+/// and per-host options. Accept marks and options follow the host's alias.
+const SECURITY: &str = "CREATE TABLE IF NOT EXISTS sec_accepts (
+    alias    TEXT    NOT NULL REFERENCES hosts(alias) ON UPDATE CASCADE ON DELETE CASCADE,
+    check_id TEXT    NOT NULL,
+    key      TEXT    NOT NULL,
+    note     TEXT    NOT NULL DEFAULT '',
+    who      TEXT    NOT NULL DEFAULT '',
+    at       INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (alias, check_id, key)
+);
+CREATE TABLE IF NOT EXISTS iocs (
+    id      INTEGER PRIMARY KEY,
+    kind    TEXT    NOT NULL,
+    value   TEXT    NOT NULL,
+    note    TEXT    NOT NULL DEFAULT '',
+    source  TEXT    NOT NULL DEFAULT '',
+    added   INTEGER NOT NULL DEFAULT 0,
+    expires INTEGER,
+    UNIQUE (kind, value)
+);
+CREATE TABLE IF NOT EXISTS sec_hosts (
+    alias        TEXT PRIMARY KEY REFERENCES hosts(alias) ON UPDATE CASCADE ON DELETE CASCADE,
+    mail_sender  INTEGER NOT NULL DEFAULT 0,
+    profiles_off TEXT    NOT NULL DEFAULT ''
 );";
 
 /// The `hosts` column holding a host's name of `kind`.
@@ -405,12 +432,23 @@ COMMIT;"
 PRAGMA user_version = 6;
 COMMIT;"
             ))?;
+            v = 6;
+        }
+        if v == 6 {
+            // v7: Security page (#235-#240): accept marks, IOCs, host options.
+            conn.execute_batch(&format!(
+                "BEGIN;
+{SECURITY}
+PRAGMA user_version = 7;
+COMMIT;"
+            ))?;
         } else if v == 0 {
             conn.execute_batch(&format!(
                 "{DB_CONNECTIONS}
 {RDP_SETTINGS}
 {HOST_SETS}
 {PORTAINERS}
+{SECURITY}
 PRAGMA user_version = {SCHEMA_VERSION};"
             ))?;
         } else if v > SCHEMA_VERSION {
@@ -610,6 +648,138 @@ PRAGMA user_version = {SCHEMA_VERSION};"
             "INSERT INTO settings(key, value) VALUES('global_ssh', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![text],
+        )?;
+        Ok(())
+    }
+
+    /// Everything of the Security page (#235-#240).
+    pub fn security(&self) -> Result<crate::security::Stored, StoreError> {
+        use crate::security::{
+            Accept, HostOpts, Settings,
+            ioc::{Ioc, IocKind},
+        };
+        let settings = self
+            .setting("security_settings")?
+            .map(|j| Settings::from_json(&j))
+            .unwrap_or_default();
+        let mut st = self.conn.prepare(
+            "SELECT alias, check_id, key, note, who, at FROM sec_accepts ORDER BY alias, check_id, key",
+        )?;
+        let accepts = st
+            .query_map([], |r| {
+                Ok(Accept {
+                    alias: r.get(0)?,
+                    check: r.get(1)?,
+                    key: r.get(2)?,
+                    note: r.get(3)?,
+                    who: r.get(4)?,
+                    at: r.get(5)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        let mut st = self.conn.prepare(
+            "SELECT id, kind, value, note, source, added, expires FROM iocs ORDER BY kind, value",
+        )?;
+        let iocs = st
+            .query_map([], |r| {
+                Ok(Ioc {
+                    id: r.get(0)?,
+                    kind: IocKind::parse(&r.get::<_, String>(1)?).unwrap_or_default(),
+                    value: r.get(2)?,
+                    note: r.get(3)?,
+                    source: r.get(4)?,
+                    added: r.get(5)?,
+                    expires: r.get(6)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        let mut st = self
+            .conn
+            .prepare("SELECT alias, mail_sender, profiles_off FROM sec_hosts ORDER BY alias")?;
+        let hosts = st
+            .query_map([], |r| {
+                let off: String = r.get(2)?;
+                Ok((
+                    r.get::<_, String>(0)?,
+                    HostOpts {
+                        mail_sender: r.get::<_, i64>(1)? != 0,
+                        profiles_off: off
+                            .split(',')
+                            .filter(|p| !p.is_empty())
+                            .map(str::to_string)
+                            .collect(),
+                    },
+                ))
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(crate::security::Stored {
+            settings,
+            accepts,
+            iocs,
+            hosts,
+        })
+    }
+
+    pub fn save_security_settings(&self, s: &crate::security::Settings) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT INTO settings(key, value) VALUES('security_settings', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![s.to_json()],
+        )?;
+        Ok(())
+    }
+
+    pub fn save_accept(&self, a: &crate::security::Accept) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO sec_accepts(alias, check_id, key, note, who, at)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+            params![a.alias, a.check, a.key, a.note, a.who, a.at],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_accept(&self, alias: &str, check: &str, key: &str) -> Result<(), StoreError> {
+        self.conn.execute(
+            "DELETE FROM sec_accepts WHERE alias = ?1 AND check_id = ?2 AND key = ?3",
+            params![alias, check, key],
+        )?;
+        Ok(())
+    }
+
+    /// Add or update IOCs (by kind and value) in one transaction.
+    pub fn save_iocs(&self, iocs: &[crate::security::ioc::Ioc]) -> Result<(), StoreError> {
+        let tx = self.conn.unchecked_transaction()?;
+        for i in iocs {
+            tx.execute(
+                "INSERT INTO iocs(kind, value, note, source, added, expires) VALUES(?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(kind, value) DO UPDATE SET note = excluded.note, source = excluded.source,
+                     expires = excluded.expires",
+                params![i.kind.as_str(), i.value, i.note, i.source, i.added, i.expires],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn delete_iocs(&self, ids: &[i64]) -> Result<(), StoreError> {
+        let tx = self.conn.unchecked_transaction()?;
+        for id in ids {
+            tx.execute("DELETE FROM iocs WHERE id = ?1", [id])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn save_sec_host(
+        &self,
+        alias: &str,
+        o: &crate::security::HostOpts,
+    ) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT INTO sec_hosts(alias, mail_sender, profiles_off) VALUES(?1, ?2, ?3)
+             ON CONFLICT(alias) DO UPDATE SET mail_sender = excluded.mail_sender,
+                 profiles_off = excluded.profiles_off",
+            params![alias, i64::from(o.mail_sender), o.profiles_off.join(",")],
         )?;
         Ok(())
     }
@@ -1824,6 +1994,68 @@ mod tests {
     }
 
     #[test]
+    fn security_tables_keep_accepts_iocs_and_options_with_the_host() {
+        use crate::security::{
+            Accept, HostOpts,
+            ioc::{Ioc, IocKind},
+        };
+        let s = mem();
+        s.save_host(&crate::config::HostEntry {
+            alias: "web-01".into(),
+            hostname: "192.0.2.10".into(),
+            port: 22,
+            ..Default::default()
+        })
+        .unwrap();
+        s.save_accept(&Accept {
+            alias: "web-01".into(),
+            check: "mount_noexec".into(),
+            key: "/tmp".into(),
+            note: "by design".into(),
+            who: "admin".into(),
+            at: 5,
+        })
+        .unwrap();
+        let mut ioc = Ioc::new(IocKind::Ip, "198.51.100.7").unwrap();
+        ioc.note = "C2".into();
+        s.save_iocs(&[ioc.clone(), ioc.clone()]).unwrap();
+        s.save_sec_host(
+            "web-01",
+            &HostOpts {
+                mail_sender: true,
+                profiles_off: vec!["php".into(), "webroot".into()],
+            },
+        )
+        .unwrap();
+        let set = crate::security::Settings {
+            mailq_warn: 50,
+            ..Default::default()
+        };
+        s.save_security_settings(&set).unwrap();
+        let got = s.security().unwrap();
+        assert_eq!(got.settings.mailq_warn, 50);
+        assert_eq!(got.accepts.len(), 1);
+        assert_eq!(got.iocs.len(), 1, "same kind and value is one IOC");
+        assert_eq!(got.iocs[0].note, "C2");
+        assert_eq!(
+            got.hosts["web-01"].profiles_off,
+            vec!["php".to_string(), "webroot".to_string()]
+        );
+        // Renaming the host keeps them; deleting it removes them.
+        let mut h = s.hosts().unwrap().remove(0);
+        h.alias = "web-02".into();
+        s.save_host(&h).unwrap();
+        let got = s.security().unwrap();
+        assert_eq!(got.accepts[0].alias, "web-02");
+        assert!(got.hosts.contains_key("web-02"));
+        s.delete_host(h.id.unwrap()).unwrap();
+        let got = s.security().unwrap();
+        assert!(got.accepts.is_empty() && got.hosts.is_empty());
+        s.delete_iocs(&[got.iocs[0].id]).unwrap();
+        assert!(s.security().unwrap().iocs.is_empty());
+    }
+
+    #[test]
     fn migrates_v1_database_and_keeps_rows() {
         let dir = std::env::temp_dir().join(format!("telepad-mig-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1857,7 +2089,7 @@ mod tests {
             .conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(v, SCHEMA_VERSION, "v1 -> v2 -> v3 -> v4 -> v5 -> v6");
+        assert_eq!(v, SCHEMA_VERSION, "v1 -> v2 -> v3 -> v4 -> v5 -> v6 -> v7");
         assert_eq!(s.hosts().unwrap()[0].group, "", "old hosts are ungrouped");
         assert!(s.rdp_all().unwrap().is_empty(), "rdp_settings exists");
         assert!(
@@ -2289,7 +2521,7 @@ mod tests {
             }
         }
 
-        // Compatible newer schema (e.g. schema 7 with min_compatible = 6) + extra table.
+        // Compatible newer schema (one above ours, min_compatible = ours) + extra table.
         {
             let mut s = Store::open(&compat).unwrap();
             s.import(&sample(), ImportMode::Merge).unwrap();
@@ -2305,22 +2537,27 @@ mod tests {
             )
             .unwrap();
             s.conn
-                .execute_batch(
+                .execute_batch(&format!(
                     "PRAGMA journal_mode = DELETE;
                      CREATE TABLE future_extras (id INTEGER PRIMARY KEY, note TEXT);
                      INSERT INTO future_extras(note) VALUES('keep me');
-                     PRAGMA user_version = 7;",
-                )
+                     PRAGMA user_version = {};",
+                    SCHEMA_VERSION + 1
+                ))
                 .unwrap();
             write_min_schema(&s.conn, SCHEMA_VERSION).unwrap();
         }
         let mut s = Store::open(&compat).unwrap();
-        assert_eq!(s.newer_schema(), Some(7));
+        assert_eq!(s.newer_schema(), Some(SCHEMA_VERSION + 1));
         let v: i32 = s
             .conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(v, 7, "schema version untouched on compatible open");
+        assert_eq!(
+            v,
+            SCHEMA_VERSION + 1,
+            "schema version untouched on compatible open"
+        );
         assert_eq!(
             read_min_schema(&s.conn),
             Some(SCHEMA_VERSION),

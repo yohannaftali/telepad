@@ -47,6 +47,12 @@ pub struct HostReport {
     pub gpus: Vec<crate::gpu::Gpu>,
     /// Graphics readings of this round (#216): `nvidia-smi`, `amdgpu`.
     pub gpu_live: Vec<crate::gpu::Gpu>,
+    /// Security facts of this round (#235, #237): processes, outbound
+    /// connections, mail queue.
+    pub sec_live: Option<crate::security::LiveSec>,
+    /// Security facts of the slow tier (#235-#237, #240): startup entries,
+    /// SSH keys of every account, hardening, audit results, applications.
+    pub sec_slow: Option<crate::security::SlowSec>,
 }
 
 impl HostReport {

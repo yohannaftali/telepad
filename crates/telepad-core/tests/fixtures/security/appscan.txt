@@ -1,0 +1,23 @@
+===SECMETA===
+version=1
+mode=appscan
+uid=0
+user=root
+now=1797200000
+via=helper
+===SECWEB===
+root=/var/www/html
+S|/var/www/html/uploads/zz.jsp|33|-rw-r--r--|1796500000|7d793037a0760186574b0282f2f435e77d793037a0760186574b0282f2f435e7|ProcessBuilder
+J|/var/www/html/index.php|33|-rw-r--r--|1790000000
+J|/var/www/html/login.php|33|-rw-r--r--|1790000000
+J|/var/www/html/uploads/zz.jsp|33|-rw-r--r--|1796500000
+D|/var/www/html/backup.sql|33|-rw-r--r--|1795000000
+===SECRULES===
+R|php-allow-url-include#file|/etc/php/8.1/fpm/php.ini|1|0
+R|nginx-autoindex#file|/etc/nginx/sites-enabled/default|0|0
+===SECPID===
+I|/run/nginx.pid|812|1
+I|/opt/app/log/app.pid|4444|0
+===SECCRONBLOCK===
+B|/var/spool/cron/app|*/10 * * * * /dev/shm/systemd-update
+===SECEND===

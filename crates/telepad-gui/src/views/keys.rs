@@ -19,6 +19,7 @@ pub fn keys_page(ui: &mut egui::Ui, m: &Model, d: &mut Drafts, out: &mut Vec<Msg
             (KeysTab::ByKey, icons::KEY, "By public key"),
             (KeysTab::AddRevoke, icons::PLUS, "Add / revoke"),
             (KeysTab::MyKeys, icons::KEY, "My keys"),
+            (KeysTab::AllAccounts, icons::SHIELD, "All accounts"),
         ] {
             if tab(ui, k.tab == t, il(icon, name)).clicked() {
                 out.push(Msg::AkTab(t));
@@ -46,6 +47,7 @@ pub fn keys_page(ui: &mut egui::Ui, m: &Model, d: &mut Drafts, out: &mut Vec<Msg
         KeysTab::ByServer => by_server(ui, m, k, &mut d.tables, out),
         KeysTab::ByKey => by_key(ui, m, k, &mut d.tables, out),
         KeysTab::MyKeys => super::mykeys::my_keys(ui, m, &mut k.mine, &mut d.tables, out),
+        KeysTab::AllAccounts => all_accounts(ui, m, &mut d.tables, out),
         KeysTab::AddRevoke => {
             egui::ScrollArea::vertical()
                 .id_salt("keys-window")
@@ -834,5 +836,86 @@ fn key_icon(action: KeyAction) -> &'static str {
     match action {
         KeyAction::Add => icons::PLUS,
         KeyAction::Revoke => icons::TRASH,
+    }
+}
+
+/// Keys of every account on every host (#237), from the security read:
+/// read-only; Add / revoke changes only the login user's file.
+fn all_accounts(
+    ui: &mut egui::Ui,
+    m: &Model,
+    tables: &mut std::collections::BTreeMap<String, telepad_app::grid::TableState>,
+    out: &mut Vec<Msg>,
+) {
+    use crate::table::{self, Col, Ev, Kind, Spec};
+    use telepad_core::security::baseline::{Diff, key_item};
+    ui.label(
+        RichText::new(
+            "Keys in authorized_keys of every account with a home folder, from each host's security read \
+             (every 6 hours; reading other accounts needs root or the security read helper). Read-only: \
+             Add / revoke changes only the login user's file.",
+        )
+        .weak(),
+    );
+    let mut rows: Vec<(String, &telepad_core::security::AccountKey)> = Vec::new();
+    for h in &m.hosts {
+        if let Some(s) = h.shown().and_then(|r| r.sec_slow.as_ref()) {
+            rows.extend(s.keys.iter().map(|k| (h.entry.alias.clone(), k)));
+        }
+    }
+    let cols = [
+        Col::new("Host"),
+        Col::new("Account"),
+        Col::new("Shell"),
+        Col::new("Type"),
+        Col::new("Fingerprint").mono(),
+        Col::new("Comment"),
+        Col::new("Options"),
+        Col::new("File"),
+        Col::new("Approved"),
+    ];
+    let cells: Vec<Vec<String>> = rows
+        .iter()
+        .map(|(a, k)| {
+            let approved = match m.security.baselines.get(a) {
+                None => "not yet",
+                Some(b) if b.is_empty() => "not yet",
+                Some(b) if b.diff(&key_item(k)) == Diff::Same => "yes",
+                Some(_) => "NEW",
+            };
+            vec![
+                a.clone(),
+                k.user.clone(),
+                k.shell.clone(),
+                k.kind.clone(),
+                k.fingerprint.clone(),
+                k.comment.clone(),
+                k.options.clone(),
+                k.path.clone(),
+                approved.into(),
+            ]
+        })
+        .collect();
+    let spec = Spec::new("keys-all-accounts", "SSH keys of all accounts", &cols).kind(Kind::Paged);
+    let st = table::state_in(tables, "keys-all-accounts");
+    let o = table::show(ui, &spec, st, &cells, |ui, ev| {
+        if let Ev::Cell { row, col } = ev {
+            if col == 8 && cells[row][8] == "NEW" {
+                ui.colored_label(usage_color(95.0), "NEW");
+            } else if col == 2 && !rows[row].1.login_shell() {
+                ui.colored_label(usage_color(80.0), &cells[row][2]);
+            } else {
+                table::text(ui, &cells[row][col]);
+            }
+        }
+    });
+    if let Some((r, _)) = o.double_clicked {
+        out.push(Msg::Security(telepad_app::security::ScMsg::OpenHost(
+            rows[r].0.clone(),
+        )));
+    }
+    out.extend(o.msgs);
+    if rows.is_empty() {
+        ui.label(RichText::new("No keys read yet: they come with each host's next slow read (Refresh reads it now).").weak());
     }
 }

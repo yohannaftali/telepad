@@ -816,8 +816,16 @@ fn open_terminal_impl(program: &std::path::Path, args: &[String]) -> std::io::Re
         .map(|a| format!("\"{a}\""))
         .collect();
     let title = args.last().cloned().unwrap_or_else(|| "ssh".into());
+    let line = format!("/d /c start \"{title}\" {}", quoted.join(" "));
+    // cmd.exe stops at 8 191 characters (#236: the helper setup is longer).
+    if line.len() > 8000 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "this command is too long for cmd.exe: install Windows Terminal (wt.exe) and try again",
+        ));
+    }
     Command::new("cmd.exe")
-        .raw_arg(format!("/d /c start \"{title}\" {}", quoted.join(" ")))
+        .raw_arg(line)
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
         .map(|_| ())

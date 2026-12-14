@@ -46,6 +46,7 @@ ttf-parser = "0.25.1"
 ureq.workspace = true
 zeroize = "1"
 zip.workspace = true
+toml = "1.2.3"
 
 [target."cfg(windows)".dependencies]
 sysinfo = { version = "0.40.4", default-features = false, features = ["component", "disk", "network", "system"] }

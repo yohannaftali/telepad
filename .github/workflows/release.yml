@@ -84,7 +84,9 @@ jobs:
             fi
           done
           rm -rf /tmp/telepad-check-pkg && mkdir -p /tmp/telepad-check-pkg
-          unzip -q "$zip" -d /tmp/telepad-check-pkg
+          # Windows runners no longer ship unzip; 7-Zip is there.
+          if command -v unzip >/dev/null 2>&1; then unzip -q "$zip" -d /tmp/telepad-check-pkg
+          else (abs="$PWD/$zip"; cd /tmp/telepad-check-pkg && 7z x -y "$abs" >/dev/null); fi
           dir=$(ls -d /tmp/telepad-check-pkg/telepad-*)
           ls -l "$dir"
           test -f "$dir/portable"   # zips are portable: data next to the program

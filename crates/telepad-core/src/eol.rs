@@ -77,6 +77,41 @@ pub fn end_of_support(id: &str, version_id: &str, pretty: &str) -> Option<&'stat
         .map(|(_, _, d)| *d)
 }
 
+/// End of support of applications the profiles of #240 detect: (profile,
+/// version major or major.minor, end `YYYY-MM-DD`). PHP: end of security
+/// support; Node.js: end of the LTS line. Update when vendors publish dates.
+const APP_TABLE: &[(&str, &str, &str)] = &[
+    ("php", "5.6", "2018-12-31"),
+    ("php", "7.0", "2019-01-10"),
+    ("php", "7.1", "2019-12-01"),
+    ("php", "7.2", "2020-11-30"),
+    ("php", "7.3", "2021-12-06"),
+    ("php", "7.4", "2022-11-28"),
+    ("php", "8.0", "2023-11-26"),
+    ("php", "8.1", "2025-12-31"),
+    ("php", "8.2", "2026-12-31"),
+    ("php", "8.3", "2027-12-31"),
+    ("php", "8.4", "2028-12-31"),
+    ("node", "12", "2022-04-30"),
+    ("node", "14", "2023-04-30"),
+    ("node", "16", "2023-09-11"),
+    ("node", "18", "2025-04-30"),
+    ("node", "20", "2026-04-30"),
+    ("node", "22", "2027-04-30"),
+    ("node", "24", "2028-04-30"),
+];
+
+/// End-of-support date of an application version (#240), if known.
+pub fn app_end_of_support(profile: &str, version: &str) -> Option<&'static str> {
+    let v = version.trim().trim_start_matches('v');
+    let major = v.split('.').next().unwrap_or(v);
+    let major_minor: String = v.split('.').take(2).collect::<Vec<_>>().join(".");
+    APP_TABLE
+        .iter()
+        .find(|(p, ver, _)| *p == profile && (*ver == major_minor || *ver == major))
+        .map(|(_, _, d)| *d)
+}
+
 /// Days since 1970-01-01 for a `YYYY-MM-DD` date (proleptic Gregorian).
 pub fn days_from_iso(date: &str) -> Option<i64> {
     let mut it = date.trim().splitn(3, '-');
@@ -147,6 +182,15 @@ pub fn support(end: &str, today: &str) -> Option<Support> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn application_versions_have_end_dates() {
+        assert_eq!(app_end_of_support("php", "8.1.27"), Some("2025-12-31"));
+        assert_eq!(app_end_of_support("node", "v20.11.0"), Some("2026-04-30"));
+        assert_eq!(app_end_of_support("node", "20.11.0"), Some("2026-04-30"));
+        assert_eq!(app_end_of_support("nginx", "1.24.0"), None);
+        assert_eq!(app_end_of_support("php", ""), None);
+    }
 
     #[test]
     fn finds_releases_by_id_and_version() {

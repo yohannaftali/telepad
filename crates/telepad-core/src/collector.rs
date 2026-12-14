@@ -46,9 +46,10 @@ impl Scope {
     pub fn script(self) -> String {
         let on = |b: bool| if b { "1" } else { "" };
         format!(
-            "TP_STATIC={}\nTP_SLOW={}\n{SCRIPT}",
+            "TP_STATIC={}\nTP_SLOW={}\n{}",
             on(self.static_info),
-            on(self.slow)
+            on(self.slow),
+            SCRIPT.replace("#@SECREAD@", &crate::security::collect_block())
         )
     }
 
@@ -168,6 +169,62 @@ pub fn docker_action_args(
     plan: &crate::docker_actions::Plan,
 ) -> Vec<String> {
     terminal_script_args(settings, host, &plan.script())
+}
+
+/// Interactive ssh that installs (`install`) or removes the read-only
+/// security helper of #236: the terminal shows the commands and the helper's
+/// SHA-256 and runs them after Enter. The script travels gzip + base64.
+pub fn security_helper_args(
+    settings: &SshSettings,
+    host: &HostEntry,
+    install: bool,
+) -> Vec<String> {
+    use crate::security::helper::{gzip, remove_script, setup_script};
+    let script = if install {
+        setup_script()
+    } else {
+        remove_script()
+    };
+    let mut a = settings.args(host, false);
+    a.insert(0, "-t".into());
+    a.extend(
+        [
+            "echo",
+            &base64(&gzip(script.replace('\r', "").as_bytes())),
+            "|",
+            "base64",
+            "-d",
+            "|",
+            "gzip",
+            "-dc",
+            "|",
+            "sh",
+        ]
+        .map(String::from),
+    );
+    a
+}
+
+/// Run a security job (#237 integrity, #240 appscan, #238 hunt, #239
+/// logs) with its own time limit; the raw output of `secread.sh`.
+pub fn run_security_job(
+    settings: &SshSettings,
+    host: &HostEntry,
+    mode: &str,
+    data: &[String],
+) -> Result<String, String> {
+    let mut s = settings.clone();
+    s.total_timeout = Duration::from_secs(match mode {
+        "integrity" => 360,
+        "appscan" | "hunt" => 300,
+        "logs" => 180,
+        _ => 60,
+    });
+    match run_script(&s, host, &crate::security::job_script(mode, data)) {
+        Ok((out, _, _)) if out.contains("===SECMETA===") => Ok(out),
+        Ok((_, err, code)) => Err(explain_ssh_error(&err, code)),
+        Err(e) => Err(e),
+    }
 }
 
 pub(crate) fn terminal_script_args(
@@ -760,6 +817,61 @@ mod tests {
         assert_eq!(new.maintenance.updates, None);
         assert_eq!(new.os_id, "ubuntu");
         assert!(new.maintenance.end_of_support.is_some());
+    }
+
+    /// Manual end-to-end check of the security read (#235-#240):
+    /// `TELEPAD_DUMP_SCRIPT=<file>` writes the full collection script;
+    /// `TELEPAD_PARSE_OUTPUT=<file>` parses a host's output and prints the
+    /// findings. Run with `--ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn security_round_trip_by_hand() {
+        if let Ok(p) = std::env::var("TELEPAD_DUMP_SCRIPT") {
+            std::fs::write(p, Scope::FULL.script()).unwrap();
+        }
+        if let Ok(p) = std::env::var("TELEPAD_PARSE_OUTPUT") {
+            let r = parse::parse_report(&std::fs::read_to_string(p).unwrap());
+            let (b, s) = (Default::default(), Default::default());
+            let streak = Default::default();
+            let f = crate::security::evaluate(&crate::security::Input {
+                report: Some(&r),
+                integrity: None,
+                appscan: None,
+                baseline: &b,
+                settings: &s,
+                iocs: &[],
+                rules: &[],
+                mail_sender: false,
+                profiles_off: &[],
+                mailq_history: &[],
+                cpu_streak: &streak,
+                now: 0,
+            });
+            println!(
+                "live: {:?}",
+                r.sec_live
+                    .as_ref()
+                    .map(|l| (&l.meta, l.procs.len(), l.conns.len()))
+            );
+            println!(
+                "slow: {:?}",
+                r.sec_slow.as_ref().map(|l| (
+                    &l.meta.helper,
+                    l.startup.len(),
+                    l.keys.len(),
+                    &l.noaccess
+                ))
+            );
+            for x in f {
+                println!(
+                    "{:?} {} {} | {}",
+                    x.severity,
+                    x.check,
+                    x.detail,
+                    x.evidence.join(" / ")
+                );
+            }
+        }
     }
 
     #[test]

@@ -221,6 +221,8 @@ pub struct TelepadConfig {
     pub strategy: StrategyConf,
     /// `SSH_IDENTITY_FILE` from `.env` (a path, never the key); empty = none.
     pub identity_file: String,
+    /// The Security page's IOC list (#238).
+    pub iocs: Vec<crate::security::ioc::Ioc>,
 }
 
 impl Default for TelepadConfig {
@@ -234,6 +236,7 @@ impl Default for TelepadConfig {
             workspaces: Workspaces::default(),
             strategy: StrategyConf::default(),
             identity_file: String::new(),
+            iocs: Vec::new(),
         }
     }
 }
@@ -263,6 +266,16 @@ pub fn collect(
         workspaces: workspaces.into(),
         strategy: StrategyConf::of(strategy, &paused),
         identity_file: env_value(&paths.env()).unwrap_or_default(),
+        iocs: store
+            .security()
+            .map_err(s)?
+            .iocs
+            .into_iter()
+            .map(|mut i| {
+                i.id = 0;
+                i
+            })
+            .collect(),
         ..Default::default()
     })
 }
@@ -317,6 +330,11 @@ pub fn validate(c: &TelepadConfig) -> Vec<String> {
             "version {} is from a newer Telepad (this one reads up to {VERSION})",
             c.version
         ));
+    }
+    for i in &c.iocs {
+        if let Err(e) = crate::security::ioc::validate(i.kind, &i.value) {
+            p.push(format!("IOC {}: {e}", i.value));
+        }
     }
     let mut aliases = BTreeSet::new();
     for h in &c.inventory.hosts {
@@ -611,7 +629,21 @@ pub fn preview(cur: &TelepadConfig, new: &TelepadConfig, mode: ImportMode) -> Ve
         ),
         keyed("Paused hosts", &paused(cur), &paused(new), mode),
         one("Fallback key (.env)", identity_differs),
+        keyed("IOCs", &iocs(cur), &iocs(new), mode),
     ]
+}
+
+/// IOCs keyed by kind and value (#238).
+fn iocs(c: &TelepadConfig) -> BTreeMap<String, String> {
+    c.iocs
+        .iter()
+        .map(|i| {
+            (
+                format!("{}|{}", i.kind.as_str(), i.value),
+                format!("{}|{:?}", i.note, i.expires),
+            )
+        })
+        .collect()
 }
 
 /// Write `telepad.db`'s part (one transaction for the inventory, one for
@@ -635,6 +667,17 @@ pub fn apply_store(
     store
         .apply_config_tables(&c.settings, &conns, mode == ImportMode::Replace)
         .map_err(|e| e.to_string())?;
+    if mode == ImportMode::Replace {
+        let ids: Vec<i64> = store
+            .security()
+            .map_err(|e| e.to_string())?
+            .iocs
+            .iter()
+            .map(|i| i.id)
+            .collect();
+        store.delete_iocs(&ids).map_err(|e| e.to_string())?;
+    }
+    store.save_iocs(&c.iocs).map_err(|e| e.to_string())?;
     let set = match mode {
         ImportMode::Merge => (!c.identity_file.is_empty()).then_some(c.identity_file.as_str()),
         ImportMode::Replace => Some(c.identity_file.as_str()),
@@ -1078,7 +1121,17 @@ mod tests {
     }
 
     fn sample() -> TelepadConfig {
-        let mut c = TelepadConfig::default();
+        let mut c = TelepadConfig {
+            iocs: vec![crate::security::ioc::Ioc {
+                kind: crate::security::ioc::IocKind::Ip,
+                value: "198.51.100.7".into(),
+                note: "C2 of the lab".into(),
+                source: "added by hand".into(),
+                added: 1_700_000_000,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
         c.inventory.hosts = vec![host("web-01", "192.0.2.10"), host("db-01", "192.0.2.20")];
         c.inventory.sets.insert(
             SetKind::Group,

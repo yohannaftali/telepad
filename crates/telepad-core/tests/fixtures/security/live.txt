@@ -1,0 +1,28 @@
+===TELEPAD===
+===SECHELPER===
+state=root
+===SECMETA===
+version=1
+mode=live
+uid=0
+user=root
+now=1797200000
+via=inline
+===SECPROC===
+P|812|www-data|0.0|deleted|/tmp/gone (deleted)|/tmp/gone 301
+P|813|nobody|0.2|title|/usr/bin/perl|/usr/sbin/httpd -DFOREGROUND
+P|900|www-data|0.1|temp|/var/tmp/.x/upd|/var/tmp/.x/upd --quiet
+P|950|dev|1.5|hidden|/home/dev/.vscode-server/cli/servers/Stable-1/server/node|/home/dev/.vscode-server/cli/servers/Stable-1/server/node --start-server
+===SECCONN===
+C|out|10.0.0.5:51234|198.51.100.7:443|users:(("bash",pid=4321,fd=3))
+C|out|10.0.0.5:41000|192.0.2.25:25|users:(("java",pid=2200,fd=88))
+C|out|[2001:db8::5]:40100|[2001:db8::25]:443|users:(("curl",pid=5000,fd=5))
+C|in|10.0.0.5:22|192.0.2.50:61000|users:(("sshd",pid=700,fd=4))
+C|out|10.0.0.5:39000|10.0.0.9:5432|users:(("php-fpm",pid=600,fd=9))
+===MAILQ===
+tool=postfix
+count=312
+sender=300|user1@example.com
+sender=12|<>
+===SECEND===
+===END===
