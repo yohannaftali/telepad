@@ -2,6 +2,36 @@
 
 Newest first.
 
+## [2026-12-14] — feat(security): application check profiles — web shells, secrets in public folders, advisory rules on file and running copy, app end of support
+- Issue #240 created on GitHub
+- Scope: telepad-core (profiles/, eol.rs), telepad-app, telepad-gui; depends on #235, #236
+- Labels: enhancement
+
+## [2026-12-14] — feat(logs): security events — SSH / mail / web log rules for password spraying, success after failures, web shell requests and injection payloads
+- Issue #239 created on GitHub
+- Scope: telepad-core (seclog.rs), telepad-app (logins.rs Events tab), telepad-gui (views/logins.rs); depends on #235, #236
+- Labels: enhancement
+
+## [2026-12-14] — feat(security): central IOC list, continuous matching and a read-only Hunt across all hosts
+- Issue #238 created on GitHub
+- Scope: telepad-core (ioc.rs, store.rs), telepad-app, telepad-gui (views/ioc.rs), telepad-check `--hunt`; depends on #235-#237
+- Labels: enhancement
+
+## [2026-12-14] — feat(security): startup entries, all accounts' SSH keys, suspicious processes, outbound connections and hardening against an approved baseline
+- Issue #237 created on GitHub
+- Scope: telepad-core (helper sections, security.rs rules, baseline in update.db), telepad-app, telepad-gui; depends on #235, #236
+- Labels: enhancement
+
+## [2026-12-14] — feat(security): read-only security helper with one argument-less sudoers rule, installed from a user-opened terminal
+- Issue #236 created on GitHub
+- Scope: telepad-core (secread helper + setup script), collector; needs an owner decision (user-opened terminal exception); depends on #235
+- Labels: enhancement
+
+## [2026-12-14] — feat(security): Security page — exposed sensitive services, mail queue, host audit results and stale audits
+- Issue #235 created on GitHub
+- Scope: telepad-core (script.sh `===MAILQ===` / `===AUDIT===`, security.rs), telepad-app (`Win::Security`), telepad-gui (views/security.rs), telepad-check `--security`
+- Labels: enhancement
+
 ## [2026-12-14] — feat(certs): certificate files on disk (Zimbra, acme.sh, certbot, Nginx Proxy Manager) and a renewed-but-not-deployed flag
 - Issue #234 created on GitHub
 - Scope: telepad-core (script.sh `===TLSFILES===`, tls.rs), telepad-app, telepad-gui; depends on #233
