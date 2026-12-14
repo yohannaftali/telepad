@@ -128,7 +128,7 @@ pub fn validate(kind: IocKind, value: &str) -> Result<String, String> {
     if v.len() > 512 {
         return Err("Longer than 512 characters".into());
     }
-    if v.contains(FORBIDDEN) || v.contains("TPINEOF") || v.contains("TPSECEOF") {
+    if v.contains(FORBIDDEN) {
         return Err("Contains |, a backslash, a tab or a line break".into());
     }
     match kind {

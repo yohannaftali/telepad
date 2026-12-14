@@ -669,12 +669,19 @@ pub fn mask(line: &str) -> String {
     out
 }
 
+/// `s` as one single-quoted shell word. The scripts are passed this way, not
+/// as `$(cat <<EOF …)`: bash 3.2 (macOS `sh`) cannot parse `case … )`
+/// patterns inside a command substitution.
+pub fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
 /// The collection script's security part: `secread.sh` as `TPSEC`, run
 /// through the helper when it is set up (#236), else inline.
 pub fn collect_block() -> String {
     format!(
-        "TPSEC=$(cat <<'TPSECEOF'\n{}TPSECEOF\n)\n{}",
-        SCRIPT.replace('\r', ""),
+        "TPSEC={}\n{}",
+        shell_quote(&SCRIPT.replace('\r', "")),
         COLLECT_CALL
     )
 }
@@ -706,11 +713,11 @@ pub fn job_script(mode: &str, data: &[String]) -> String {
         input.push('\n');
     }
     format!(
-        "TPSEC=$(cat <<'TPSECEOF'\n{}TPSECEOF\n)\nTPIN=$(cat <<'TPINEOF'\n{}TPINEOF\n)\nTPSH=/usr/local/libexec/telepad-secread\n\
+        "TPSEC={}\nTPIN={}\nTPSH=/usr/local/libexec/telepad-secread\n\
          if [ \"$(id -u 2>/dev/null)\" != 0 ] && [ -f \"$TPSH\" ] && sudo -n -l \"$TPSH\" >/dev/null 2>&1; then\n  \
-         printf '%s\\n' \"$TPIN\" | sudo -n \"$TPSH\" 2>/dev/null\nelse\n  printf '%s\\n' \"$TPIN\" | sh -c \"$TPSEC\" telepad-secread 2>/dev/null\nfi\n",
-        SCRIPT.replace('\r', ""),
-        input
+         printf '%s' \"$TPIN\" | sudo -n \"$TPSH\" 2>/dev/null\nelse\n  printf '%s' \"$TPIN\" | sh -c \"$TPSEC\" telepad-secread 2>/dev/null\nfi\n",
+        shell_quote(&SCRIPT.replace('\r', "")),
+        shell_quote(&input)
     )
 }
 
@@ -769,12 +776,13 @@ mod tests {
     }
 
     #[test]
-    fn scripts_embed_secread_and_never_its_delimiters() {
-        assert!(!SCRIPT.contains("TPSECEOF") && !SCRIPT.contains("TPINEOF"));
+    fn scripts_embed_secread_as_quoted_words() {
         assert!(SCRIPT.contains(&format!("TPV={SCRIPT_VERSION}")));
+        assert_eq!(shell_quote("it's"), "'it'\\''s'");
         let b = collect_block();
+        assert!(b.starts_with("TPSEC='") && !b.contains("$(cat <<"));
         assert!(b.contains("tp_sec live") && b.contains("===SECHELPER==="));
-        let j = job_script("hunt", &["ip|192.0.2.7".into()]);
-        assert!(j.contains("hunt\nip|192.0.2.7\nTPINEOF"));
+        let j = job_script("hunt", &["text|it's $(reboot)".into()]);
+        assert!(j.contains("TPIN='hunt\ntext|it'\\''s $(reboot)\n'"), "{j}");
     }
 }
