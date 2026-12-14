@@ -131,6 +131,8 @@ pub struct Model {
     pub pt_editors_next: crate::portainer::EditorId,
     /// A host page's Open stack waiting for the Portainers' reads (#176).
     pub pt_pending_open: Option<(String, String)>,
+    /// Security page (#235-#240): settings, accepts, baselines, IOCs, findings.
+    pub security: crate::security::SecModel,
 }
 
 /// A key added to / revoked from several hosts.
@@ -211,6 +213,8 @@ pub struct Drafts {
     pub config: crate::config::ConfigDraft,
     /// Sort, filter boxes and page of every table (#153), by table key.
     pub tables: std::collections::BTreeMap<String, crate::grid::TableState>,
+    /// Security page form fields (#235-#240).
+    pub security: crate::security::SecDraft,
 }
 
 /// The Update Strategy page's form (#122). `paused` is not part of it (the
@@ -463,6 +467,7 @@ impl Default for Drafts {
             pt: Default::default(),
             config: Default::default(),
             tables: Default::default(),
+            security: Default::default(),
         }
     }
 }
@@ -508,6 +513,9 @@ pub struct HostState {
     pub ssh_fails: u8,
     /// Last time ssh was actually tried (not skipped by a failed ping).
     pub ssh_at: Option<Instant>,
+    /// The overview flag of its security findings (#235), kept by
+    /// `security::refresh`.
+    pub security_flag: Option<crate::table::Flag>,
 }
 
 impl HostState {

@@ -23,6 +23,7 @@ mod picker;
 mod portainer;
 mod ports;
 mod run_info;
+mod security;
 mod sensors;
 mod sets;
 mod strategy;
@@ -138,11 +139,7 @@ fn page(
         Win::Host => {
             let Some(i) = m.selected else { return };
             let Some(h) = m.hosts.get(i) else { return };
-            let shown_by = telepad_app::cluster_shown_by(m, i)
-                .and_then(|j| m.hosts.get(j))
-                .map(|o| o.entry.alias.clone());
-            let paused = m.host_paused(h);
-            detail::detail(ui, h, i, shown_by.as_deref(), paused, d, out);
+            detail::detail(ui, m, h, i, d, out);
         }
         Win::Kube => cluster::cluster_page(ui, m, telepad_app::ClusterKind::Kube, d, out),
         Win::Swarm => cluster::cluster_page(ui, m, telepad_app::ClusterKind::Swarm, d, out),
@@ -154,6 +151,7 @@ fn page(
         Win::Editor(id) => text_editor::editor_page(ui, m, d, id, focused, out),
         Win::Logins(id) => logins::logins_page(ui, m, d, id, out),
         Win::Config => config::config_page(ui, m, d, focused, out),
+        Win::Security => security::security_page(ui, m, d, out),
     }
 }
 

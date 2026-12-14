@@ -54,6 +54,8 @@ pub enum Win {
     PtVars(crate::portainer::EditorId),
     /// Config page (#226): every configuration file, form / JSON, zip.
     Config,
+    /// Security page (#235-#240).
+    Security,
 }
 
 impl Win {
@@ -74,6 +76,7 @@ impl Win {
             Win::Sets(SetKind::Cluster) => Some("clusters"),
             Win::Portainers => Some("portainers"),
             Win::Config => Some("config"),
+            Win::Security => Some("security"),
             Win::Host
             | Win::Files(_)
             | Win::Db(_)
@@ -100,6 +103,7 @@ impl Win {
             "clusters" => Win::Sets(SetKind::Cluster),
             "portainers" => Win::Portainers,
             "config" => Win::Config,
+            "security" => Win::Security,
             _ => return None,
         })
     }

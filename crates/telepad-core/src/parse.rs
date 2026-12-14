@@ -104,6 +104,23 @@ pub fn parse_report(output: &str) -> HostReport {
     if r.sensors.is_empty() && r.os_type == "Darwin" {
         r.sensors_note = Some(MACOS_SENSORS.into());
     }
+    // Security runs of `secread.sh` (#235-#240), live and slow.
+    let helper = crate::security::parse::helper_state(get("SECHELPER"));
+    for run in crate::security::parse::runs(output) {
+        match run.meta.mode.as_str() {
+            "live" => {
+                let mut l = crate::security::parse::live(&run);
+                l.meta.helper.clone_from(&helper);
+                r.sec_live = Some(l);
+            }
+            "slow" => {
+                let mut sl = crate::security::parse::slow(&run);
+                sl.meta.helper.clone_from(&helper);
+                r.sec_slow = Some(sl);
+            }
+            _ => {}
+        }
+    }
     r
 }
 

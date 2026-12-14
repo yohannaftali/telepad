@@ -20,6 +20,7 @@ mod msg;
 pub mod mykeys;
 pub mod pager;
 pub mod portainer;
+pub mod security;
 pub mod sets;
 mod state;
 mod table;
@@ -27,6 +28,7 @@ mod update;
 pub mod workspace;
 
 pub use msg::{Effect, Msg, PingJob};
+pub use security::state_flags;
 pub use state::{
     AkHost, Drafts, Editor, HostState, ImportDialog, KeyHolders, KeyRun, KeysDraft, KeysTab,
     LeaveAsk, MESSAGE_TTL, Model, OverviewPage, PasteImport, PickerDraft, RunInfoView, Seen, State,
@@ -71,6 +73,8 @@ mod tests_mykeys;
 mod tests_portainer;
 #[cfg(test)]
 mod tests_rdp;
+#[cfg(test)]
+mod tests_security;
 #[cfg(test)]
 mod tests_sets;
 #[cfg(test)]

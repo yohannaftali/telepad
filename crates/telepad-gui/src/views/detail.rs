@@ -15,13 +15,17 @@ use super::sensors::*;
 
 pub fn detail(
     ui: &mut egui::Ui,
+    m: &telepad_app::Model,
     h: &HostState,
     i: usize,
-    cluster_shown_by: Option<&str>,
-    paused: bool,
     d: &mut telepad_app::Drafts,
     out: &mut Vec<Msg>,
 ) {
+    let shown_by = telepad_app::cluster_shown_by(m, i)
+        .and_then(|j| m.hosts.get(j))
+        .map(|o| o.entry.alias.clone());
+    let cluster_shown_by = shown_by.as_deref();
+    let paused = m.host_paused(h);
     // Two wrapping rows: on a narrow window the buttons move to the next line
     // instead of running off the right edge.
     ui.horizontal_wrapped(|ui| {
@@ -118,6 +122,7 @@ pub fn detail(
         }
         if h.entry.access == Access::Ssh {
             ui.separator();
+            super::security::host_buttons(ui, m, &h.entry.alias, out);
             if ui
                 .button(il(icons::ROWS, "Log info"))
                 .on_hover_text(
@@ -240,7 +245,16 @@ pub fn detail(
         }
         return;
     };
-    report_body(ui, h, r, Some(i), cluster_shown_by, d, out);
+    report_body(
+        ui,
+        h,
+        r,
+        Some(i),
+        cluster_shown_by,
+        Some(&m.security),
+        d,
+        out,
+    );
 }
 
 /// My Computer (#129): the host page of this computer, read without SSH.
@@ -338,18 +352,20 @@ pub fn local_page(
         }
         return;
     };
-    report_body(ui, h, r, None, None, d, out);
+    report_body(ui, h, r, None, None, None, d, out);
 }
 
 /// Everything below the header: system, maintenance, usage, disks, network,
 /// sensors, Docker, cluster and ports. `host`: the inventory index, `None`
 /// for My Computer (no host actions).
+#[allow(clippy::too_many_arguments)]
 fn report_body(
     ui: &mut egui::Ui,
     h: &HostState,
     r: &telepad_core::model::HostReport,
     host: Option<usize>,
     cluster_shown_by: Option<&str>,
+    sec: Option<&telepad_app::security::SecModel>,
     d: &mut telepad_app::Drafts,
     out: &mut Vec<Msg>,
 ) {
@@ -386,6 +402,11 @@ fn report_body(
             });
 
             maintenance(ui, r);
+            // Security findings of this host (#235); not on My Computer.
+            if let Some(sec) = sec {
+                section(ui, &il(super::security::ICON, "Security"));
+                super::security::host_section(ui, sec, h, out);
+            }
 
             section(ui, &il(icons::GAUGE, "Usage"));
             egui::Grid::new("usage")

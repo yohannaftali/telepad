@@ -50,6 +50,7 @@ pub fn update(state: &mut State, msg: Msg, now: Instant) -> Vec<Effect> {
         } => {
             match strategy {
                 Ok(l) => {
+                    crate::security::restore(m, &l.security);
                     m.strategy = l.strategy;
                     m.strategy_ok = true;
                     m.restored = l.facts.into_iter().map(|f| (f.alias.clone(), f)).collect();
@@ -99,6 +100,7 @@ pub fn update(state: &mut State, msg: Msg, now: Instant) -> Vec<Effect> {
                 Err(e) => m.update.error = Some(format!("update settings: {e}")),
             }
             fx.push(Effect::LoadHosts);
+            fx.push(Effect::Security(crate::security::ScEffect::Load));
             if m.update.enabled() {
                 start_check(m, now, false, &mut fx);
             }
@@ -1176,6 +1178,13 @@ pub fn update(state: &mut State, msg: Msg, now: Instant) -> Vec<Effect> {
             );
         }
         Msg::Logins(lm) => fx.extend(logins(m, d, lm, now)),
+        Msg::Security(sm) => fx.extend(crate::security::update(
+            m,
+            &mut d.security,
+            sm,
+            now,
+            &mut |m, t| say(m, now, t),
+        )),
         Msg::Table(tm) => fx.extend(table_msg(m, now, tm)),
         Msg::Sets(sm) => {
             let loaded = matches!(sm, crate::sets::StMsg::Loaded(Ok(_)));
@@ -2380,6 +2389,12 @@ fn reconcile(m: &mut Model, entries: Vec<HostEntry>, now: Instant, fx: &mut Vec<
             .iter()
             .position(|h| h.entry.id == entry.id)
             .map(|i| old.swap_remove(i));
+        // Renamed: its security state follows the host (#237).
+        if let Some(p) = &prev
+            && p.entry.alias != entry.alias
+        {
+            crate::security::renamed(m, &p.entry.alias, &entry.alias, fx);
+        }
         // Renamed: the pause follows the host.
         if let Some(p) = &prev
             && p.entry.alias != entry.alias
@@ -2529,6 +2544,7 @@ fn collected(m: &mut Model, u: collector::Update, now: Instant, fx: &mut Vec<Eff
                         }
                         h.report = Some(*r);
                         h.error = None;
+                        crate::security::on_collected(m, &alias, scope.static_info, now, fx);
                     }
                     Err(e) => h.error = Some(e),
                 }

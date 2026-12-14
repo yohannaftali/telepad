@@ -13,7 +13,7 @@ use crate::model::{HostReport, Listener, Maintenance, NetAddr};
 use crate::store::StoreError;
 
 pub const STRATEGY_FILE: &str = "update.db";
-const STRATEGY_VERSION: i32 = 1;
+const STRATEGY_VERSION: i32 = 2;
 const MIN_COMPATIBLE_STRATEGY: i32 = 1;
 
 /// One automatic check: on / off and how often (seconds).
@@ -213,6 +213,8 @@ pub struct SlowFacts {
     pub addresses: Vec<NetAddr>,
     pub listeners: Vec<Listener>,
     pub maintenance: Maintenance,
+    /// Security facts of the slow tier (#235-#240).
+    pub security: Option<Box<crate::security::SlowSec>>,
 }
 
 impl SlowFacts {
@@ -221,6 +223,7 @@ impl SlowFacts {
             addresses: r.addresses.clone(),
             listeners: r.listeners.clone(),
             maintenance: r.maintenance.clone(),
+            security: r.sec_slow.clone().map(Box::new),
         }
     }
 
@@ -228,6 +231,7 @@ impl SlowFacts {
         r.addresses.clone_from(&self.addresses);
         r.listeners.clone_from(&self.listeners);
         r.maintenance.clone_from(&self.maintenance);
+        r.sec_slow = self.security.as_deref().cloned();
     }
 }
 
@@ -254,6 +258,16 @@ pub struct Loaded {
     pub facts: Vec<SavedFacts>,
     /// Hosts paused one by one (aliases).
     pub paused_hosts: Vec<String>,
+    /// Security baselines and daily job results (#237, #240).
+    pub security: SecurityLoaded,
+}
+
+/// The security part of `update.db`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SecurityLoaded {
+    pub baselines: std::collections::BTreeMap<String, crate::security::baseline::Baseline>,
+    /// (alias, kind, JSON, at).
+    pub jobs: Vec<(String, String, String, i64)>,
 }
 
 /// `--update-db` > `TELEPAD_UPDATE_DB` > `update.db` next to `telepad.db`.
@@ -314,6 +328,24 @@ impl UpdateDb {
              -- Hosts whose automatic checks are paused one by one.
              CREATE TABLE IF NOT EXISTS paused_hosts (
                  alias TEXT PRIMARY KEY
+             );
+             -- Approved security baseline per host (#237): item key and
+             -- fingerprint, approved at (Unix seconds).
+             CREATE TABLE IF NOT EXISTS sec_baseline (
+                 alias TEXT    NOT NULL,
+                 key   TEXT    NOT NULL,
+                 fp    TEXT    NOT NULL DEFAULT '',
+                 at    INTEGER NOT NULL DEFAULT 0,
+                 PRIMARY KEY (alias, key)
+             );
+             -- Last result of the daily security jobs (#237 integrity,
+             -- #240 appscan) as JSON.
+             CREATE TABLE IF NOT EXISTS sec_jobs (
+                 alias TEXT    NOT NULL,
+                 kind  TEXT    NOT NULL,
+                 json  TEXT    NOT NULL,
+                 at    INTEGER NOT NULL,
+                 PRIMARY KEY (alias, kind)
              );
              PRAGMA user_version = {STRATEGY_VERSION};"
         ))?;
@@ -441,14 +473,17 @@ impl UpdateDb {
 
     /// Forget the facts of hosts that are not in `keep` (deleted or renamed).
     pub fn prune(&self, keep: &[String]) -> Result<(), StoreError> {
-        let mut st = self
-            .conn
-            .prepare("SELECT alias FROM last_facts UNION SELECT alias FROM paused_hosts")?;
+        let mut st = self.conn.prepare(
+            "SELECT alias FROM last_facts UNION SELECT alias FROM paused_hosts
+             UNION SELECT alias FROM sec_baseline UNION SELECT alias FROM sec_jobs",
+        )?;
         let have: Vec<String> = st.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
         let tx = self.conn.unchecked_transaction()?;
         for a in have.iter().filter(|a| !keep.contains(a)) {
             tx.execute("DELETE FROM last_facts WHERE alias = ?1", [a])?;
             tx.execute("DELETE FROM paused_hosts WHERE alias = ?1", [a])?;
+            tx.execute("DELETE FROM sec_baseline WHERE alias = ?1", [a])?;
+            tx.execute("DELETE FROM sec_jobs WHERE alias = ?1", [a])?;
         }
         tx.commit()?;
         Ok(())
@@ -477,12 +512,82 @@ impl UpdateDb {
         Ok(v)
     }
 
+    /// Approve items in a host's security baseline (#237) at `at`.
+    pub fn approve(
+        &self,
+        alias: &str,
+        items: &[crate::security::baseline::Item],
+        at: i64,
+    ) -> Result<(), StoreError> {
+        let tx = self.conn.unchecked_transaction()?;
+        for it in items {
+            tx.execute(
+                "INSERT OR REPLACE INTO sec_baseline(alias, key, fp, at) VALUES(?1, ?2, ?3, ?4)",
+                params![alias, it.key, it.fp, at],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Keep the last result of a security job (`integrity` / `appscan`).
+    pub fn save_job(&self, alias: &str, kind: &str, json: &str, at: i64) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO sec_jobs(alias, kind, json, at) VALUES(?1, ?2, ?3, ?4)",
+            params![alias, kind, json, at],
+        )?;
+        Ok(())
+    }
+
+    /// A renamed host keeps its baseline and job results.
+    pub fn rename_security(&self, old: &str, new: &str) -> Result<(), StoreError> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM sec_baseline WHERE alias = ?1", [new])?;
+        tx.execute("DELETE FROM sec_jobs WHERE alias = ?1", [new])?;
+        tx.execute(
+            "UPDATE sec_baseline SET alias = ?2 WHERE alias = ?1",
+            [old, new],
+        )?;
+        tx.execute(
+            "UPDATE sec_jobs SET alias = ?2 WHERE alias = ?1",
+            [old, new],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Every host's baseline and job results.
+    pub fn load_security(&self) -> Result<SecurityLoaded, StoreError> {
+        let mut out = SecurityLoaded::default();
+        let mut st = self
+            .conn
+            .prepare("SELECT alias, key, fp, at FROM sec_baseline ORDER BY alias, key")?;
+        let rows: Vec<(String, String, String, i64)> = st
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<Result<_, _>>()?;
+        for (alias, key, fp, at) in rows {
+            out.baselines
+                .entry(alias)
+                .or_default()
+                .items
+                .insert(key, (fp, at));
+        }
+        let mut st = self
+            .conn
+            .prepare("SELECT alias, kind, json, at FROM sec_jobs ORDER BY alias, kind")?;
+        out.jobs = st
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<Result<_, _>>()?;
+        Ok(out)
+    }
+
     /// Everything Telepad reads from `update.db` on start.
     pub fn load(&self, now: i64) -> Result<Loaded, StoreError> {
         Ok(Loaded {
             strategy: self.load_strategy()?,
             facts: self.load_facts(now)?,
             paused_hosts: self.paused_hosts()?,
+            security: self.load_security()?,
         })
     }
 }
@@ -490,6 +595,42 @@ impl UpdateDb {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn security_baseline_and_jobs_follow_renames_and_prune() {
+        use crate::security::baseline::Item;
+        let p = temp("sec.db");
+        let _ = std::fs::remove_file(&p);
+        let db = UpdateDb::open(&p).unwrap();
+        db.approve(
+            "web-01",
+            &[
+                Item::new("file|/etc/rc.local", "0|-rwxr-xr-x|aa"),
+                Item::new("init|SSH keys", ""),
+            ],
+            7,
+        )
+        .unwrap();
+        db.save_job("web-01", "integrity", "{}", 8).unwrap();
+        db.rename_security("web-01", "web-02").unwrap();
+        let l = db.load_security().unwrap();
+        assert_eq!(l.baselines["web-02"].items.len(), 2);
+        assert_eq!(
+            l.baselines["web-02"].items["file|/etc/rc.local"],
+            ("0|-rwxr-xr-x|aa".to_string(), 7)
+        );
+        assert_eq!(
+            l.jobs,
+            vec![(
+                "web-02".to_string(),
+                "integrity".to_string(),
+                "{}".to_string(),
+                8
+            )]
+        );
+        db.prune(&["other".into()]).unwrap();
+        assert_eq!(db.load_security().unwrap(), SecurityLoaded::default());
+    }
 
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("telepad-strategy-{}", std::process::id()));

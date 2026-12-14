@@ -2,7 +2,7 @@
 //! rows and order as the table (search filter + sort).
 
 use eframe::egui::{self, RichText};
-use telepad_app::{Model, Msg, fullest_disk, host_flags, hottest};
+use telepad_app::{Model, Msg, fullest_disk, hottest, state_flags};
 use telepad_core::config::SetKind;
 
 use super::overview::docker_text;
@@ -111,7 +111,7 @@ fn card(ui: &mut egui::Ui, m: &Model, i: usize, height: f32, out: &mut Vec<Msg>)
                 match &h.report {
                     Some(r) => {
                         ui.add(egui::Label::new(RichText::new(&r.os_pretty).small()).truncate());
-                        let flags = host_flags(r);
+                        let flags = state_flags(h);
                         if !flags.is_empty() {
                             ui.horizontal_wrapped(|ui| flag_chips(ui, &flags));
                         }

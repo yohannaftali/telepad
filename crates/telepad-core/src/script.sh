@@ -262,4 +262,7 @@ for k in kubectl "k3s kubectl" "microk8s kubectl"; do
   break
 done
 
+# Security read (#235-#240): the collector puts secread.sh here (read-only;
+# as root through the helper of #236 when it is set up, else as this user).
+#@SECREAD@
 echo "===END==="

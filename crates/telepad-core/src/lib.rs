@@ -19,6 +19,7 @@ pub mod platform;
 pub mod portainer;
 pub mod prefs;
 pub mod rdp;
+pub mod security;
 pub mod store;
 pub mod strategy;
 pub mod table_export;

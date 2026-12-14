@@ -74,6 +74,7 @@ pub fn title(m: &Model, w: Win) -> (&'static str, String) {
         }
         Win::Portainers => (super::portainer::ICON, "Portainers".into()),
         Win::Config => (super::config::ICON, "Config".into()),
+        Win::Security => (super::security::ICON, "Security".into()),
         Win::Portainer(id) => (
             super::portainer::ICON,
             m.pt_pages
@@ -111,7 +112,8 @@ fn close_msg(w: Win) -> Msg {
         | Win::Strategy
         | Win::Sets(_)
         | Win::Portainers
-        | Win::Config => Msg::Ws(WsMsg::Close(w)),
+        | Win::Config
+        | Win::Security => Msg::Ws(WsMsg::Close(w)),
         Win::Portainer(id) => Msg::Portainer(telepad_app::portainer::PtMsg::ClosePage(id)),
         Win::PtStack(id) => Msg::Portainer(telepad_app::portainer::PtMsg::EditorClose(id)),
         Win::PtVars(id) => Msg::Portainer(telepad_app::portainer::PtMsg::CloseVars(id)),
@@ -147,6 +149,7 @@ fn default_size(w: Win) -> Vec2 {
         Win::SetHosts(_) => egui::vec2(1000.0, 600.0),
         Win::Portainers => egui::vec2(1000.0, 480.0),
         Win::Config => egui::vec2(1100.0, 680.0),
+        Win::Security => egui::vec2(1150.0, 680.0),
         Win::Portainer(_) => egui::vec2(1100.0, 700.0),
         Win::PtStack(_) => egui::vec2(1050.0, 720.0),
         Win::PtVars(_) => egui::vec2(760.0, 520.0),
@@ -219,6 +222,14 @@ pub fn sidebar(ui: &mut egui::Ui, m: &Model, out: &mut Vec<Msg>) {
                     "Hosts",
                     "All hosts as a table or cards; SSH and Files per host",
                     open(Win::Overview),
+                ),
+                (
+                    shown(Win::Security),
+                    super::security::ICON,
+                    "Security",
+                    "Security findings of every host: exposed services, startup entries, keys, \
+                     processes, connections, IOCs and Hunt",
+                    Msg::Security(telepad_app::security::ScMsg::Open),
                 ),
             ],
         ),

@@ -41,6 +41,7 @@ fn start(strategy: Result<(Strategy, Vec<SavedFacts>), String>, now: Instant) ->
                 strategy,
                 facts,
                 paused_hosts: Vec::new(),
+                security: Default::default(),
             }),
         },
         now,
@@ -496,6 +497,7 @@ fn hosts_are_paused_one_by_one() {
             prefs: Ok(Default::default()),
             strategy: Ok(Loaded {
                 paused_hosts: vec!["db01".into(), "gone01".into()],
+                security: Default::default(),
                 ..Default::default()
             }),
         },
