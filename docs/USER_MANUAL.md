@@ -1204,7 +1204,7 @@ ones that are fine): host, status, where (`:443 tls`, `:993 imap`, `:8443 (conta
 
 Self-signed and private-CA certificates stay quiet until they expire. Right-click a row:
 **Mark expected** (it never flags), **Watch** (a self-signed / private-CA certificate flags like
-any other), **Open host**. Marks are kept with the host. A file that a port serves is flagged on
+any other), **Open host**. Marks are kept with the host and shown next to the status (`OK · expected`, `Warn · watched`). A file that a port serves is flagged on
 the port's row only. The thresholds are above the table (Save applies them at once).
 
 **Flag.** The Hosts table and cards show **cert 5d** (red at Fail, amber at Warn; hover for the

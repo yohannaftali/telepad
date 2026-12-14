@@ -136,17 +136,23 @@ fn table_of(ui: &mut egui::Ui, m: &Model, d: &mut Drafts, only: Option<&str>, ou
             }
             vec![
                 a.to_string(),
-                r.severity.title().into(),
+                match r.mark {
+                    Mark::Expected => format!("{} · expected", r.severity.title()),
+                    Mark::Watch => format!("{} · watched", r.severity.title()),
+                    Mark::None => r.severity.title().into(),
+                },
                 c.place_text(),
                 if c.sni.is_empty() {
                     "(default)".into()
                 } else {
                     c.sni.clone()
                 },
-                if c.sans.is_empty() {
+                if !c.sans.is_empty() {
+                    c.sans.join(", ")
+                } else if !c.cn().is_empty() {
                     c.cn()
                 } else {
-                    c.sans.join(", ")
+                    c.subject.clone()
                 },
                 c.kind().title(),
                 c.issuer.clone(),
@@ -166,14 +172,23 @@ fn table_of(ui: &mut egui::Ui, m: &Model, d: &mut Drafts, only: Option<&str>, ou
     } else {
         Kind::Paged
     });
+    if list.is_empty() {
+        ui.label(
+            RichText::new(if only.map_or(m.security.certs.is_empty(), |a| !m.security.certs.contains_key(a)) {
+                "No certificate reads yet: they come with each host's slow read (every 6 hours), or Read now on a host."
+            } else if d.security.cert_all {
+                "No certificates found."
+            } else {
+                "Nothing needs a look. Show all lists every certificate."
+            })
+            .weak(),
+        );
+    }
     let st = table::state(d, key);
     let o = table::show(ui, &spec, st, &cells, |ui, ev| match ev {
         Ev::Cell { row, col } => match col {
             1 => {
-                ui.colored_label(
-                    super::security::color(list[row].2.severity),
-                    list[row].2.severity.title(),
-                );
+                ui.colored_label(super::security::color(list[row].2.severity), &cells[row][1]);
             }
             8 => {
                 let d = list[row].1.days_left(now).unwrap_or(i64::MAX);
@@ -200,18 +215,6 @@ fn table_of(ui: &mut egui::Ui, m: &Model, d: &mut Drafts, only: Option<&str>, ou
         out.push(Msg::SelectAlias(list[r].0.to_string()));
     }
     out.extend(o.msgs);
-    if list.is_empty() {
-        ui.label(
-            RichText::new(if m.security.certs.is_empty() {
-                "No certificate reads yet: they come with each host's slow read (every 6 hours), or Read now on a host."
-            } else if d.security.cert_all {
-                "No certificates found."
-            } else {
-                "Nothing needs a look. Show all lists every certificate."
-            })
-            .weak(),
-        );
-    }
 }
 
 pub fn certs_page(ui: &mut egui::Ui, m: &Model, d: &mut Drafts, out: &mut Vec<Msg>) {
