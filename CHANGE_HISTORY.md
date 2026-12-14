@@ -2,6 +2,10 @@
 
 Newest first.
 
+## [2026-12-14] — Telepad 0.9.20
+- Certificates page (#233, #234): TLS certificates served (ports with SNI / STARTTLS, container ports) and kept in files (Let's Encrypt, acme.sh, mail suites, Nginx Proxy Manager), kind, expiry, wrong names, broken chains, ports that disagree, renewed but not deployed; `cert` flag on the Hosts table; `telepad-check --certs`. Merged in #242.
+- `secread.sh` version 2: a helper installed by 0.9.19 shows as outdated until set up again.
+
 ## [2026-12-14] — Tested and merged: #233, #234 certificates
 - Tested on Windows 11 (release build) against one development host, on a copy of the database with that host only; read-only.
 - Headless: `telepad-check --certs --json` → 2 container ports (self-signed, expiry 2120-08-18), SHA-256 and expiry identical to a direct `openssl s_client` on the host; Nginx Proxy Manager found (its only proxy host is plain HTTP, so nothing served on 443); `/etc/letsencrypt/live` reported not readable for the login user.
