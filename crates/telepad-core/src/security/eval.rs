@@ -439,6 +439,8 @@ fn processes(f: &mut Vec<Finding>, l: &LiveSec, i: &Input) {
                 key,
                 format!("Looks like a kernel thread but runs {} — {who}", p.exe),
             )),
+            // `/bin/sh` → dash, `python3` → python3.12: links to the same program.
+            "title" if same_family(p.args.split_whitespace().next().unwrap_or(""), &p.exe) => {}
             "title" => {
                 let a0 = p.args.split_whitespace().next().unwrap_or("");
                 let system = ["/usr/sbin/", "/usr/bin/", "/sbin/", "/bin/", "/usr/lib/"]
@@ -472,6 +474,21 @@ fn processes(f: &mut Vec<Finding>, l: &LiveSec, i: &Input) {
             ));
         }
     }
+}
+
+/// A program name and the program it runs belong to one interpreter family
+/// (distributions link `/bin/sh` to dash or bash, `python3` to `python3.12`).
+fn same_family(a0: &str, exe: &str) -> bool {
+    fn family(p: &str) -> String {
+        let b = p.rsplit('/').next().unwrap_or(p);
+        let b = b.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+        match b {
+            "sh" | "dash" | "bash" | "ash" | "busybox" | "ksh" | "mksh" | "zsh" => "sh".into(),
+            "nodejs" => "node".into(),
+            other => other.to_string(),
+        }
+    }
+    !a0.is_empty() && family(a0) == family(exe)
 }
 
 const INTERPRETERS: &[&str] = &[
@@ -1275,6 +1292,24 @@ mod tests {
         for ip in ["198.51.100.7", "192.0.2.1", "2001:db8::1"] {
             assert!(public_ip(ip), "{ip}");
         }
+    }
+
+    #[test]
+    fn links_to_the_same_interpreter_are_not_disguised() {
+        assert!(same_family("/bin/sh", "/usr/bin/dash"));
+        assert!(same_family("/usr/bin/python3", "/usr/bin/python3.12"));
+        assert!(same_family("/usr/bin/nodejs", "/usr/bin/node"));
+        assert!(!same_family("/usr/sbin/httpd", "/usr/bin/perl"));
+        let r = report(
+            "===SECMETA===\nmode=live\nuid=0\n===SECPROC===\nP|2354|dev|0.0|title|/usr/bin/dash|/bin/sh -c vite\n===SECEND===\n",
+            "",
+        );
+        let (b, s) = (Baseline::default(), Settings::default());
+        assert!(
+            !evaluate(&input(&r, &b, &s))
+                .iter()
+                .any(|f| f.check == "proc_disguised")
+        );
     }
 
     #[test]
