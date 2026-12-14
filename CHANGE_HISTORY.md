@@ -2,6 +2,16 @@
 
 Newest first.
 
+## [2026-12-14] — Telepad 0.9.19
+- #235 **Security** page (sidebar → Monitor): findings of every host with Accept (with a note) and Approve; sensitive services on all interfaces, mail queue, host audit results (`/var/lib/telepad/audit/*.result`, Lynis) and stale audits; red `security` flag on the Hosts table and cards; host page Security section; `telepad-check --security`
+- #236 Optional read-only **security read helper** with one argument-less sudoers rule, set up / removed from a terminal that shows its SHA-256 and the exact commands
+- #237 Approved state per host: new startup entries (crontabs of all users, systemd, rc.local, profile.d, autostart, login scripts…), new SSH keys of every account (Authorized keys → **All accounts**), disguised / deleted / temp-folder processes, reverse-shell-like connections, unexpected outbound mail, new destinations, risky passwordless sudo rules, world-writable programs root runs, firewall drift, daily package integrity check
+- #238 Central **IOC** list (CSV / text / STIX 2.1 import and export, in the Config export) matched every round, and **Hunt** across hosts; `telepad-check --hunt`
+- #239 Log info → **Security events**: password spraying, success after failures, login bursts, injection payloads in mail, unknown script pages answering (web shells), fail2ban counts
+- #240 Application profiles: web shell patterns and new scripts in web roots, dumps in public folders, known-unsafe settings (shipped rules + your own `security_rules.toml`, also in templates and running copies), stale pid files, cron outside managed blocks, PHP / Node.js end of support
+- #223 Table filter boxes padded in their own blue row; pointing hand on links and buttons
+- Database `telepad.db` schema 7 and `update.db` version 2 (older Telepad versions still open them)
+
 ## [2026-12-14] — Tested and merged: #235, #236, #237, #238, #239, #240
 - PR #241 (branch `235-security`): fmt, clippy `-D warnings`, `cargo test --workspace` (core 323, app 248, gui 26), release build; CI on Windows, Ubuntu, macOS, db-live, files-live
 - Headless, read-only, on one development host chosen by the owner: `telepad-check --security` (exposed PostgreSQL ports match `ss -tln`; exit 3 on Fail) and `--hunt` (test process IOC: 3 hits, test file name: none); false positive found and fixed: `/bin/sh` running dash flagged as disguised
