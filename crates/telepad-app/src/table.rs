@@ -248,6 +248,8 @@ pub enum FlagKind {
     Cluster,
     /// Windows Security of My Computer: protection off or old definitions (#211).
     Security,
+    /// A TLS certificate expiring, wrong or not deployed (#233, #234).
+    Certificate,
 }
 
 /// One maintenance flag: what, how urgent, a short label and a hover text.

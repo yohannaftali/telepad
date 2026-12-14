@@ -2423,6 +2423,12 @@ impl Runtime {
                 ))
             }
             ScEffect::Log(entry) => self.history_send(HistCmd::Add(Box::new(entry))),
+            ScEffect::SaveCertSettings(st) => {
+                saved(self.ws.as_ref()?.store.save_cert_settings(&st))
+            }
+            ScEffect::SaveCertHost { alias, opts } => {
+                saved(self.ws.as_ref()?.store.save_cert_host(&alias, &opts))
+            }
         }
     }
 

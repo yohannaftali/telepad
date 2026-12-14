@@ -7,6 +7,7 @@
 //!        telepad-check --export-config file.zip [--with-history]  (all settings, #226)
 //!        telepad-check --security [--json] [alias ...]  (security findings, #235-#240)
 //!        telepad-check --hunt [--json] all|alias ...  (search the IOC list on hosts, #238)
+//!        telepad-check --certs [--json] [alias ...]  (TLS certificates served and kept, #233, #234)
 
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -27,6 +28,7 @@ fn main() -> ExitCode {
     let mut with_history = false;
     let mut security = false;
     let mut hunt = false;
+    let mut certs = false;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--config" => cfg = args.next(),
@@ -41,10 +43,11 @@ fn main() -> ExitCode {
             "--with-history" => with_history = true,
             "--security" => security = true,
             "--hunt" => hunt = true,
+            "--certs" => certs = true,
             "-h" | "--help" => {
                 println!(
                     "telepad-check [--db <telepad.db>] [--config <ssh config>] [--json] [alias ...]
-\n                     telepad-check [--db <telepad.db>] --check-update\n                     telepad-check --local [--json]\n                     telepad-check [--db <telepad.db>] --portainer <name> [--json]\n                     telepad-check [--db <telepad.db>] --export-config <file.zip> [--with-history]\n                     telepad-check [--db <telepad.db>] --security [--json] [alias ...]\n                     telepad-check [--db <telepad.db>] --hunt [--json] all|alias ..."
+\n                     telepad-check [--db <telepad.db>] --check-update\n                     telepad-check --local [--json]\n                     telepad-check [--db <telepad.db>] --portainer <name> [--json]\n                     telepad-check [--db <telepad.db>] --export-config <file.zip> [--with-history]\n                     telepad-check [--db <telepad.db>] --security [--json] [alias ...]\n                     telepad-check [--db <telepad.db>] --hunt [--json] all|alias ...\n                     telepad-check [--db <telepad.db>] --certs [--json] [alias ...]"
                 );
                 return ExitCode::SUCCESS;
             }
@@ -148,6 +151,13 @@ fn main() -> ExitCode {
     let settings = Arc::new(ws.settings());
     if logins {
         return run_logins(&settings, &selected);
+    }
+    if certs {
+        let ssh: Vec<_> = selected
+            .into_iter()
+            .filter(|h| h.access == telepad_core::config::Access::Ssh)
+            .collect();
+        return run_certs(&ws, &settings, ssh, json);
     }
     if security || hunt {
         let ssh: Vec<_> = selected
@@ -820,6 +830,137 @@ fn run_hunt(
     if failed {
         ExitCode::from(1)
     } else if hits > 0 {
+        ExitCode::from(3)
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+/// TLS certificates of each host (#233, #234), read-only. Exit 3 when a
+/// row is a Fail or Warn that is not marked expected, 1 when a host failed.
+fn run_certs(
+    ws: &telepad_core::Workspace,
+    s: &Arc<collector::SshSettings>,
+    hosts: Vec<telepad_core::config::HostEntry>,
+    json: bool,
+) -> ExitCode {
+    use telepad_core::certs::{self, Mark};
+    use telepad_core::security::{self as sec, Severity};
+    let stored = match ws.store.security() {
+        Ok(x) => x,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    let handles: Vec<_> = hosts
+        .into_iter()
+        .map(|h| {
+            let s = s.clone();
+            let data = stored
+                .cert_hosts
+                .get(&h.alias)
+                .map(|o| o.data_lines())
+                .unwrap_or_default();
+            thread::spawn(move || {
+                let r = collector::run_security_job(&s, &h, "certs", &data).map(|o| {
+                    sec::parse::runs(&o)
+                        .first()
+                        .map(certs::parse)
+                        .unwrap_or_default()
+                });
+                (h, r)
+            })
+        })
+        .collect();
+    let (mut failed, mut flagged, mut out) = (false, false, Vec::new());
+    for t in handles {
+        let Ok((h, r)) = t.join() else { continue };
+        let read = match r {
+            Ok(x) => x,
+            Err(e) => {
+                failed = true;
+                if !json {
+                    println!("== {}\n   ERROR: {e}", h.alias);
+                }
+                out.push(serde_json::json!({"alias": h.alias, "ok": false, "error": e}));
+                continue;
+            }
+        };
+        let now = read.meta.now.unwrap_or_else(unix_now);
+        let mark = |c: &certs::Cert| {
+            let has = |check: &str| {
+                stored
+                    .accepts
+                    .iter()
+                    .any(|a| a.alias == h.alias && a.check == check && a.key == c.key())
+            };
+            if has("cert_expected") {
+                Mark::Expected
+            } else if has("cert_watch") {
+                Mark::Watch
+            } else {
+                Mark::None
+            }
+        };
+        let rows = certs::evaluate(&read, &stored.cert_settings, &mark, now);
+        flagged |= rows.iter().any(|r| r.severity >= Severity::Warn);
+        if json {
+            out.push(serde_json::json!({
+                "alias": h.alias,
+                "ok": true,
+                "no_openssl": read.no_openssl,
+                "noaccess": read.noaccess,
+                "certificates": rows.iter().map(|r| {
+                    let c = &read.certs[r.index];
+                    serde_json::json!({
+                        "where": c.place_text(),
+                        "sni": c.sni,
+                        "subject": c.subject,
+                        "sans": c.sans,
+                        "kind": c.kind().title(),
+                        "issuer": c.issuer,
+                        "not_after": c.not_after,
+                        "days_left": c.days_left(now),
+                        "sha256": c.sha256,
+                        "severity": r.severity.title(),
+                        "checks": r.checks,
+                        "served": r.served,
+                    })
+                }).collect::<Vec<_>>(),
+            }));
+        } else {
+            println!("== {} ({})", h.alias, h.target());
+            if read.no_openssl {
+                println!("   openssl is not installed on this host");
+            }
+            for r in &rows {
+                let c = &read.certs[r.index];
+                println!(
+                    "   {:<5} {:<32} {:<26} {:<22} {:>5}d  {}",
+                    r.severity.title(),
+                    c.place_text(),
+                    if c.sni.is_empty() {
+                        c.cn()
+                    } else {
+                        c.sni.clone()
+                    },
+                    c.kind().title(),
+                    c.days_left(now).map_or("?".into(), |d| d.to_string()),
+                    r.checks.join("; ")
+                );
+            }
+            for n in &read.noaccess {
+                println!("   not readable: {n}");
+            }
+        }
+    }
+    if json {
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    }
+    if failed {
+        ExitCode::from(1)
+    } else if flagged {
         ExitCode::from(3)
     } else {
         ExitCode::SUCCESS

@@ -9,7 +9,7 @@ use serde::Serialize;
 use crate::config::{self, Access, HostEntry, HostSet, Inventory, SetKind};
 use crate::update::UpdateConfig;
 
-pub const SCHEMA_VERSION: i32 = 7;
+pub const SCHEMA_VERSION: i32 = 8;
 /// Oldest schema version that can safely open a database created/upgraded by
 /// this build (#180). Schema 6 (`portainers`) is additive, so v5 builds
 /// compatible with this mechanism can open v6 files without losing data.
@@ -234,6 +234,15 @@ CREATE TABLE IF NOT EXISTS sec_hosts (
     profiles_off TEXT    NOT NULL DEFAULT ''
 );";
 
+/// Certificates (#233, #234): extra ports, SNI names and certificate paths
+/// per host, one per line; they follow the host's alias.
+const CERT_HOSTS: &str = "CREATE TABLE IF NOT EXISTS cert_hosts (
+    alias TEXT PRIMARY KEY REFERENCES hosts(alias) ON UPDATE CASCADE ON DELETE CASCADE,
+    ports TEXT NOT NULL DEFAULT '',
+    names TEXT NOT NULL DEFAULT '',
+    paths TEXT NOT NULL DEFAULT ''
+);";
+
 /// The `hosts` column holding a host's name of `kind`.
 fn set_column(kind: SetKind) -> &'static str {
     match kind {
@@ -442,6 +451,16 @@ COMMIT;"
 PRAGMA user_version = 7;
 COMMIT;"
             ))?;
+            v = 7;
+        }
+        if v == 7 {
+            // v8: certificates (#233, #234): extra ports / names / paths per host.
+            conn.execute_batch(&format!(
+                "BEGIN;
+{CERT_HOSTS}
+PRAGMA user_version = 8;
+COMMIT;"
+            ))?;
         } else if v == 0 {
             conn.execute_batch(&format!(
                 "{DB_CONNECTIONS}
@@ -449,6 +468,7 @@ COMMIT;"
 {HOST_SETS}
 {PORTAINERS}
 {SECURITY}
+{CERT_HOSTS}
 PRAGMA user_version = {SCHEMA_VERSION};"
             ))?;
         } else if v > SCHEMA_VERSION {
@@ -712,12 +732,71 @@ PRAGMA user_version = {SCHEMA_VERSION};"
                 ))
             })?
             .collect::<Result<_, _>>()?;
+        let cert_settings = self
+            .setting("cert_settings")?
+            .map(|j| crate::certs::CertSettings::from_json(&j))
+            .unwrap_or_default();
+        let mut st = self
+            .conn
+            .prepare("SELECT alias, ports, names, paths FROM cert_hosts ORDER BY alias")?;
+        let cert_hosts = st
+            .query_map([], |r| {
+                let lines = |s: String| -> Vec<String> {
+                    s.lines()
+                        .filter(|l| !l.is_empty())
+                        .map(str::to_string)
+                        .collect()
+                };
+                Ok((
+                    r.get::<_, String>(0)?,
+                    crate::certs::HostCertOpts {
+                        ports: lines(r.get(1)?)
+                            .iter()
+                            .filter_map(|p| p.parse().ok())
+                            .collect(),
+                        names: lines(r.get(2)?),
+                        paths: lines(r.get(3)?),
+                    },
+                ))
+            })?
+            .collect::<Result<_, _>>()?;
         Ok(crate::security::Stored {
             settings,
             accepts,
             iocs,
             hosts,
+            cert_settings,
+            cert_hosts,
         })
+    }
+
+    pub fn save_cert_settings(&self, s: &crate::certs::CertSettings) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT INTO settings(key, value) VALUES('cert_settings', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![s.to_json()],
+        )?;
+        Ok(())
+    }
+
+    pub fn save_cert_host(
+        &self,
+        alias: &str,
+        o: &crate::certs::HostCertOpts,
+    ) -> Result<(), StoreError> {
+        let ports: Vec<String> = o.ports.iter().map(|p| p.to_string()).collect();
+        self.conn.execute(
+            "INSERT INTO cert_hosts(alias, ports, names, paths) VALUES(?1, ?2, ?3, ?4)
+             ON CONFLICT(alias) DO UPDATE SET ports = excluded.ports, names = excluded.names,
+                 paths = excluded.paths",
+            params![
+                alias,
+                ports.join("\n"),
+                o.names.join("\n"),
+                o.paths.join("\n")
+            ],
+        )?;
+        Ok(())
     }
 
     pub fn save_security_settings(&self, s: &crate::security::Settings) -> Result<(), StoreError> {
@@ -2056,6 +2135,29 @@ mod tests {
     }
 
     #[test]
+    fn certificate_options_and_settings_are_kept() {
+        let s = mem();
+        s.save_host(&crate::config::HostEntry {
+            alias: "mx-01".into(),
+            hostname: "192.0.2.25".into(),
+            port: 22,
+            ..Default::default()
+        })
+        .unwrap();
+        let o = crate::certs::HostCertOpts::parse("8443", "portal.example.com", "/srv/certs/a.pem")
+            .unwrap();
+        s.save_cert_host("mx-01", &o).unwrap();
+        let set = crate::certs::CertSettings {
+            le_warn_days: 14,
+            ..Default::default()
+        };
+        s.save_cert_settings(&set).unwrap();
+        let got = s.security().unwrap();
+        assert_eq!(got.cert_hosts["mx-01"], o);
+        assert_eq!(got.cert_settings.le_warn_days, 14);
+    }
+
+    #[test]
     fn migrates_v1_database_and_keeps_rows() {
         let dir = std::env::temp_dir().join(format!("telepad-mig-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -2089,7 +2191,7 @@ mod tests {
             .conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(v, SCHEMA_VERSION, "v1 -> v2 -> v3 -> v4 -> v5 -> v6 -> v7");
+        assert_eq!(v, SCHEMA_VERSION, "v1 -> … -> v8");
         assert_eq!(s.hosts().unwrap()[0].group, "", "old hosts are ungrouped");
         assert!(s.rdp_all().unwrap().is_empty(), "rdp_settings exists");
         assert!(

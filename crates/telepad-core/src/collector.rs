@@ -217,6 +217,7 @@ pub fn run_security_job(
     s.total_timeout = Duration::from_secs(match mode {
         "integrity" => 360,
         "appscan" | "hunt" => 300,
+        "certs" => 240,
         "logs" => 180,
         _ => 60,
     });

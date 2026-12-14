@@ -229,7 +229,8 @@ fn the_daily_tier_starts_integrity_and_application_jobs_once() {
             _ => None,
         })
         .collect();
-    assert_eq!(jobs, vec![Job::Integrity, Job::AppScan]);
+    // A full read has the slow tier too: the certificate read starts with it (#233).
+    assert_eq!(jobs, vec![Job::Certs, Job::Integrity, Job::AppScan]);
     // Live rounds start no jobs; a second daily read while they run neither.
     assert!(
         effects(&collect(
@@ -598,4 +599,186 @@ fn log_info_reads_security_events_and_approves_pages() {
         now,
     );
     assert!(matches!(&s.model.logins[0].events, Some(Err(e)) if e.contains("timed out")));
+}
+
+fn certs_output() -> String {
+    std::fs::read_to_string(format!(
+        "{}/../telepad-core/tests/fixtures/security/certs.txt",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap()
+}
+
+#[test]
+fn certificates_are_read_with_the_slow_tier_and_flag_the_host() {
+    let now = Instant::now();
+    let mut s = state(vec![host(1, "mx-01")], now);
+    // Live rounds start no certificate read; the slow tier does, once.
+    let jobs = |fx: &[Effect]| -> Vec<Job> {
+        effects(fx)
+            .into_iter()
+            .filter_map(|x| match x {
+                ScEffect::Job { job, .. } => Some(*job),
+                _ => None,
+            })
+            .collect()
+    };
+    assert!(
+        !jobs(&collect(
+            &mut s,
+            "mx-01",
+            report(3, false),
+            Scope::LIVE,
+            now
+        ))
+        .contains(&Job::Certs)
+    );
+    let slow = Scope {
+        static_info: false,
+        slow: true,
+        ping_first: false,
+    };
+    assert!(jobs(&collect(&mut s, "mx-01", report(3, true), slow, now)).contains(&Job::Certs));
+    assert!(
+        !jobs(&collect(&mut s, "mx-01", report(3, true), slow, now)).contains(&Job::Certs),
+        "already running"
+    );
+
+    let fx = sec(
+        &mut s,
+        ScMsg::JobDone {
+            alias: "mx-01".into(),
+            job: Job::Certs,
+            hunt: None,
+            result: Ok(certs_output()),
+            at: 1_797_200_000,
+        },
+        now,
+    );
+    assert!(
+        effects(&fx)
+            .iter()
+            .any(|x| matches!(x, ScEffect::SaveJob { kind, .. } if kind == "certs"))
+    );
+    let rows = &s.model.security.cert_rows["mx-01"];
+    assert_eq!(rows.len(), 10);
+    let flag = s.model.hosts[0].cert_flag.clone().unwrap();
+    assert_eq!(flag.kind, FlagKind::Certificate);
+    assert_eq!(
+        flag.severity,
+        crate::Severity::Danger,
+        "port 25 expires in 5 days"
+    );
+    assert!(
+        crate::state_flags(&s.model.hosts[0])
+            .iter()
+            .any(|f| f.kind == FlagKind::Certificate)
+    );
+
+    // Marking the failing row expected takes it out of the flag.
+    let read = &s.model.security.certs["mx-01"].0;
+    let key = read
+        .certs
+        .iter()
+        .find(|c| c.port == Some(25))
+        .unwrap()
+        .key();
+    sec(
+        &mut s,
+        ScMsg::Accept {
+            alias: "mx-01".into(),
+            check: crate::security::CERT_EXPECTED.into(),
+            key,
+            note: "old relay".into(),
+        },
+        now,
+    );
+    let flag = s.model.hosts[0].cert_flag.clone().unwrap();
+    assert_eq!(flag.severity, crate::Severity::Warn, "{flag:?}");
+}
+
+#[test]
+fn certificate_thresholds_and_host_options_are_checked_and_saved() {
+    let now = Instant::now();
+    let mut s = state(vec![host(1, "mx-01")], now);
+    sec(
+        &mut s,
+        ScMsg::JobDone {
+            alias: "mx-01".into(),
+            job: Job::Certs,
+            hunt: None,
+            result: Ok(certs_output()),
+            at: 1_797_200_000,
+        },
+        now,
+    );
+    s.drafts.security.cert_form = Some(["21".into(), "30".into(), "40".into()]);
+    assert!(effects(&sec(&mut s, ScMsg::CertSettingsSave, now)).is_empty());
+    assert!(s.drafts.security.cert_error.is_some());
+    s.drafts.security.cert_form = Some(["21".into(), "30".into(), "3".into()]);
+    let fx = sec(&mut s, ScMsg::CertSettingsSave, now);
+    assert!(
+        effects(&fx)
+            .iter()
+            .any(|x| matches!(x, ScEffect::SaveCertSettings(c) if c.fail_days == 3))
+    );
+    // Port 25 has 5 days left: with Fail at 3 it is a Warn now.
+    assert_eq!(
+        s.model.hosts[0].cert_flag.as_ref().unwrap().severity,
+        crate::Severity::Warn
+    );
+
+    s.drafts.security.cert_host.insert(
+        "mx-01".into(),
+        ["99999".into(), String::new(), String::new()],
+    );
+    assert!(effects(&sec(&mut s, ScMsg::CertHostSave("mx-01".into()), now)).is_empty());
+    assert!(s.drafts.security.cert_host_error.is_some());
+    s.drafts.security.cert_host.insert(
+        "mx-01".into(),
+        [
+            "8443".into(),
+            "portal.example.com".into(),
+            "/srv/certs/*.pem".into(),
+        ],
+    );
+    let fx = sec(&mut s, ScMsg::CertHostSave("mx-01".into()), now);
+    let e = effects(&fx);
+    assert!(
+        e.iter()
+            .any(|x| matches!(x, ScEffect::SaveCertHost { opts, .. } if opts.ports == vec![8443]))
+    );
+    assert!(e.iter().any(|x| matches!(x, ScEffect::Job { job: Job::Certs, data, .. } if data.contains(&"name|portal.example.com".to_string()))));
+}
+
+#[test]
+fn certificate_reads_come_back_from_update_db() {
+    let now = Instant::now();
+    let mut s = State::default();
+    let read =
+        telepad_core::certs::parse(&telepad_core::security::parse::runs(&certs_output()).remove(0));
+    let loaded = telepad_core::strategy::SecurityLoaded {
+        jobs: vec![(
+            "mx-01".into(),
+            "certs".into(),
+            telepad_core::security::to_json(&read).unwrap(),
+            1_797_200_000,
+        )],
+        ..Default::default()
+    };
+    crate::security::restore(&mut s.model, &loaded);
+    update(
+        &mut s,
+        Msg::HostsLoaded {
+            hosts: Ok(vec![host(1, "mx-01")]),
+            ssh_config_error: None,
+        },
+        now,
+    );
+    loaded_again(&mut s, now);
+    assert!(s.model.hosts[0].cert_flag.is_some());
+}
+
+fn loaded_again(s: &mut State, now: Instant) {
+    loaded(s, Stored::default(), now);
 }

@@ -518,6 +518,9 @@ pub struct HostState {
     /// The overview flag of its security findings (#235), kept by
     /// `security::refresh`.
     pub security_flag: Option<crate::table::Flag>,
+    /// The overview flag of its certificates (#233), kept by
+    /// `security::refresh_certs`.
+    pub cert_flag: Option<crate::table::Flag>,
 }
 
 impl HostState {

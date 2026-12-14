@@ -1,0 +1,22 @@
+===SECMETA===
+version=2
+mode=certs
+uid=0
+user=root
+now=1797200000
+via=helper
+===SECCERTS===
+T25smtp0CN=mail.example.comC=US,ST=Arizona,L=Scottsdale,O=GoDaddy.com\, Inc.,CN=Go Daddy Secure Certificate Authority - G20A1Dec 18 10:00:00 2025 GMTDec 18 10:00:00 2026 GMTAA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AA:AADNS:mail.example.com
+T443tls0CN=mail.example.comC=US,ST=Arizona,L=Scottsdale,O=GoDaddy.com\, Inc.,CN=Go Daddy Secure Certificate Authority - G20B2Jan 13 10:00:00 2026 GMTJan 13 23:00:00 2027 GMTBB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BBDNS:mail.example.com
+T443tlsmail.example.com0CN=mail.example.comC=US,ST=Arizona,L=Scottsdale,O=GoDaddy.com\, Inc.,CN=Go Daddy Secure Certificate Authority - G20B2Jan 13 10:00:00 2026 GMTJan 13 23:00:00 2027 GMTBB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BBDNS:mail.example.com
+T443tlsshop.example.net0CN=shop.example.netC=US,O=Let's Encrypt,CN=R110C3Oct  1 10:00:00 2026 GMTDec 30 10:00:00 2026 GMTCC:CC:CC:CC:CC:CC:CC:CC:CC:CC:CC:CC:CC:CC:CC:CC:CC:CC:CC:CC:CC:CC:CC:CC:CC:CC:CC:CC:CC:CC:CC:CCDNS:shop.example.net, DNS:www.example.net
+T443tlsother.example.org0CN=mail.example.comC=US,ST=Arizona,L=Scottsdale,O=GoDaddy.com\, Inc.,CN=Go Daddy Secure Certificate Authority - G20B2Jan 13 10:00:00 2026 GMTJan 13 23:00:00 2027 GMTBB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BBDNS:mail.example.com
+T9443tlsportainer18CN=portainerCN=portainer0E5Jan  1 00:00:00 2026 GMTJan  1 00:00:00 2028 GMTEE:EE:EE:EE:EE:EE:EE:EE:EE:EE:EE:EE:EE:EE:EE:EE:EE:EE:EE:EE:EE:EE:EE:EE:EE:EE:EE:EE:EE:EE:EE:EE
+F/etc/letsencrypt/live/shop.example.net/cert.pemfileCN=shop.example.netC=US,O=Let's Encrypt,CN=R110D4Dec  1 10:00:00 2026 GMTMar  1 10:00:00 2027 GMTDD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DDDNS:shop.example.net, DNS:www.example.net
+F/opt/mail/ssl/mail/commercial/commercial.crtfileCN=mail.example.comC=US,ST=Arizona,L=Scottsdale,O=GoDaddy.com\, Inc.,CN=Go Daddy Secure Certificate Authority - G20B2Jan 13 10:00:00 2026 GMTJan 13 23:00:00 2027 GMTBB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BB:BBDNS:mail.example.com
+F/srv/npm/letsencrypt/live/npm-1/cert.pemfileCN=shop.example.netC=US,O=Let's Encrypt,CN=R110D4Dec  1 10:00:00 2026 GMTMar  1 10:00:00 2027 GMTDD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DD:DDDNS:shop.example.net, DNS:www.example.net
+F/srv/npm/data/custom_ssl/npm-9/fullchain.pemfileCN=old.example.netCN=old.example.net0F6Jan  1 00:00:00 2026 GMTJan  1 00:00:00 2030 GMT11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11DNS:old.example.net
+Unpm-1shop.example.net www.example.net
+Unpm-2x.example.net
+N|/root/le_deploy (certificates)
+===SECEND===

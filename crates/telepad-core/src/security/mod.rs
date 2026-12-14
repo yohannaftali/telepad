@@ -20,7 +20,7 @@ pub use eval::{Input, evaluate};
 /// The read-only security script (all modes).
 pub const SCRIPT: &str = include_str!("../secread.sh");
 /// Its `TPV` version; the helper of #236 reports it back.
-pub const SCRIPT_VERSION: u32 = 1;
+pub const SCRIPT_VERSION: u32 = 2;
 
 /// How bad a finding is; ordered from harmless to worst.
 #[derive(
@@ -391,6 +391,9 @@ pub struct Stored {
     pub accepts: Vec<Accept>,
     pub iocs: Vec<ioc::Ioc>,
     pub hosts: std::collections::BTreeMap<String, HostOpts>,
+    /// Certificates (#233, #234): thresholds and per-host options.
+    pub cert_settings: crate::certs::CertSettings,
+    pub cert_hosts: std::collections::BTreeMap<String, crate::certs::HostCertOpts>,
 }
 
 /// The host's state for the summary row: worst severity and counts.

@@ -2667,7 +2667,14 @@ fn collected(m: &mut Model, u: collector::Update, now: Instant, fx: &mut Vec<Eff
                         }
                         h.report = Some(*r);
                         h.error = None;
-                        crate::security::on_collected(m, &alias, scope.static_info, now, fx);
+                        crate::security::on_collected(
+                            m,
+                            &alias,
+                            scope.static_info,
+                            scope.slow,
+                            now,
+                            fx,
+                        );
                     }
                     Err(e) => h.error = Some(e),
                 }

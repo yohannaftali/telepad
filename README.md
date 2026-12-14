@@ -32,6 +32,11 @@ minimized, maximized, tabbed and arranged, kept in named workspaces like MikroTi
   attempts in the logs; accept or approve with a note; a central IOC list (CSV / STIX import)
   matched every round, and **Hunt** to search every host for it. Root-only reads use an
   optional, argument-less, read-only helper you install from a terminal
+- **Certificates**: every TLS certificate the hosts serve (each port and name, STARTTLS, container
+  ports) and keep in files (Let's Encrypt, acme.sh, mail suites, Nginx Proxy Manager): kind
+  (Let's Encrypt, the vendor, self-signed, private CA), expiry with a flag on the Hosts table,
+  wrong names, broken chains, ports serving different certificates, and renewed certificates that
+  were never deployed
 - **Config**: every file Telepad keeps its settings in, the settings as a form or one JSON
   document, and **Export all…** / **Import…** of every setting as one zip to move Telepad to
   another computer (never a password, token or key)

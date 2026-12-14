@@ -558,6 +558,16 @@ is capped; data lines are compared with `grep -F` / `find -name` / `test`, never
 5. Add an `eval.rs` test and, when it needs app state, a behaviour test in
    `tests_security.rs`. Document the check in the manual's Checks table.
 
+### Certificates
+
+The certificate read (#233, #234) is the `certs` mode of the same script, started as
+`Job::Certs` with the slow tier. It prints one line per certificate with fields split by
+0x1f, because the probes run in parallel (8 at a time) and a single `echo` of less than 4 KiB
+is never mixed with another; `certs::parse` reads them and `certs::evaluate` applies the
+checks. Port probes only ever connect to `127.0.0.1` on the host. Marks ("expected" /
+"watch") are accept marks with the checks `cert_expected` / `cert_watch` and the key
+`Cert::key()`.
+
 ### The helper's hash
 
 The helper of #236 is `secread.sh` itself; Telepad compares the SHA-256 the installed helper

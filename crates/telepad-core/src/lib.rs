@@ -1,4 +1,5 @@
 pub mod authorized_keys;
+pub mod certs;
 pub mod cluster;
 pub mod collector;
 pub mod config;

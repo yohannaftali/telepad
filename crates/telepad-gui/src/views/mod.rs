@@ -3,6 +3,7 @@
 //! model directly.
 
 mod cards;
+mod certs;
 mod cluster;
 mod config;
 mod confirm;
@@ -152,6 +153,7 @@ fn page(
         Win::Logins(id) => logins::logins_page(ui, m, d, id, out),
         Win::Config => config::config_page(ui, m, d, focused, out),
         Win::Security => security::security_page(ui, m, d, out),
+        Win::Certificates => certs::certs_page(ui, m, d, out),
     }
 }
 

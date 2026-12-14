@@ -732,6 +732,7 @@ section show what needs doing on a host (hover for details):
 | yellow **EOL 75d** | support ends within 6 months | same |
 | yellow **reboot** | a reboot is pending (with the packages that asked for it) | `/var/run/reboot-required`, `needs-restarting -r`, or the running kernel older than the newest installed one |
 | **⬇ 12 (3 sec)** | 12 package updates waiting, 3 of them security updates (red when there are security updates) | `apt-check` / `apt-get -s`, `dnf` / `yum check-update --cacheonly`, `apk` |
+| red **cert 5d** | a TLS certificate expires in 5 days (or another certificate check, see [Certificates](#certificates)); amber at Warn | the certificate read (read-only) |
 | red **security 3** | 3 security findings that are a Fail and not accepted (yellow: an audit result that stopped arriving); hover for the first one, see [Security](#security-findings-read-access-iocs-hunt) | the security read (read-only) |
 
 Update counts come from the host's local package cache, so they are only as fresh as the
@@ -1153,6 +1154,69 @@ Sensitive ports, mail queue thresholds, audit result age, busy CPU, the risky su
 and the log rule thresholds; **Defaults** fills the form with the defaults, **Save** applies
 them to every host at once. Stored in `telepad.db` (`security_settings`) and in the Config
 export.
+
+## Certificates
+
+Sidebar → Monitor → **Certificates**: every TLS certificate your hosts serve and keep, with who
+issued it, when it expires and what is wrong with it. Read-only, with each host's slow read
+(every 6 hours; **Read now** on the host page), as the login user or as root through the
+[security read helper](#read-access-security-read-helper). `openssl` must be installed on the host.
+
+**What is read.**
+
+- **Ports.** Telepad connects to `127.0.0.1` on the host (never from your computer) on the TLS
+  ports that listen there: 443, 8443, 9443, 465, 993, 995, 636, 7071, and with STARTTLS 25 / 587
+  (SMTP), 143 (IMAP), 110 (POP3); on ports containers publish for their 443 / 8443 / 9443; and on
+  the extra ports of the host (below).
+- **Names (SNI).** A proxy or mail server picks the certificate by the requested name, so each
+  port is asked once without a name (its default certificate) and once per name: `hostname -f`,
+  `server_name` of the host's nginx configs and of Nginx Proxy Manager's proxy hosts, mail-suite
+  per-domain certificates (`/opt/*/conf/domaincerts`), and the extra names of the host. A
+  container's port is asked with its default and the extra names only (the proxy names belong to
+  the host's own ports and to Nginx Proxy Manager's container). At most 150 names per read.
+- **Files.** Certificates (never keys) in `/etc/letsencrypt/live/*/cert.pem`, acme.sh folders
+  (`~/.acme.sh`, `/root/.acme.sh`, `/root/le_deploy`), mail-suite certificates
+  (`/opt/*/ssl/*/commercial/commercial.crt`, `/opt/*/conf/domaincerts/*.crt`), Nginx Proxy
+  Manager's Let's Encrypt (`live/npm-*`) and uploaded (`custom_ssl/npm-*`) certificates, and the
+  extra paths of the host. Files root alone may read are listed as "not readable" without the
+  helper.
+
+**The table** (one row per port + name, and per file; worst first; **Show all** also lists the
+ones that are fine): host, status, where (`:443 tls`, `:993 imap`, `:8443 (container web)`,
+`file /etc/…`), name, subject / SANs, kind, issuer, expiry date, days left (amber / red), checks.
+
+| Kind | How it is recognised |
+|---|---|
+| **Let's Encrypt** | issuer organisation Let's Encrypt (R10, R11, E5, E6 …) |
+| a vendor (**GoDaddy**, Sectigo, DigiCert, GlobalSign …) | the issuer's name; any other certificate the host trusts shows its issuer |
+| **Self-signed** | subject = issuer |
+| **Private CA** | an issuer the host does not trust |
+
+| Check | Status |
+|---|---|
+| Expires within 21 days (Let's Encrypt, which renews at about 30: renewal failed) / 30 days (others) | Warn |
+| Expires within 7 days, or expired | Fail |
+| The name asked for is not in the certificate | Warn |
+| The chain does not verify (an intermediate certificate is missing) | Warn |
+| **Ports disagree**: the same name (or the same default certificate) served with different certificates on different ports — e.g. 443 renewed, 25 / 993 still old | Warn |
+| **Renewed but not deployed**: a certificate file for the name expires later than the one served (reload or redeploy) | Warn |
+| A file no checked port serves / an Nginx Proxy Manager certificate no proxy host uses | information |
+
+Self-signed and private-CA certificates stay quiet until they expire. Right-click a row:
+**Mark expected** (it never flags), **Watch** (a self-signed / private-CA certificate flags like
+any other), **Open host**. Marks are kept with the host and shown next to the status (`OK · expected`, `Warn · watched`). A file that a port serves is flagged on
+the port's row only. The thresholds are above the table (Save applies them at once).
+
+**Flag.** The Hosts table and cards show **cert 5d** (red at Fail, amber at Warn; hover for the
+row and the reason).
+
+**Host page → Certificates.** The host's rows, when they were read, what could not be read,
+**Read now**, and **Extra ports, names and certificate files**: ports (`8443 10443`), SNI names
+(`portal.example.com`), files (one absolute path or glob per line); **Save and read** checks them
+and reads the host again.
+
+`telepad-check --certs [--json] [alias ...]` prints the same rows (exit 3 when a row is a Warn or
+Fail that is not marked expected).
 
 ## Docker actions
 
@@ -2412,6 +2476,7 @@ telepad-check.exe --local [--json]       # this computer, as My Computer reads i
 telepad-check.exe --export-config C:ackup	elepad.zip [--with-history]  # all settings as a zip
 telepad-check.exe --security [--json] [web01 ...]  # security findings (exit 3: an unaccepted Fail)
 telepad-check.exe --hunt [--json] all             # search the IOC list on every SSH host (exit 3: hits)
+telepad-check.exe --certs [--json] [web01 ...]    # TLS certificates served and kept (exit 3: a Warn / Fail)
 ```
 
 `telepad-check` exits 0 when every host answered and non-zero otherwise, so it fits in
