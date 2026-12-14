@@ -17,7 +17,10 @@ pub const SUDOERS_PATH: &str = "/etc/sudoers.d/telepad-secread";
 /// SHA-256 of helpers earlier Telepad releases installed: such a helper is
 /// outdated (Warn), any other difference means it was changed (Fail). Add
 /// the old hash here whenever `secread.sh` changes.
-pub const KNOWN_OLD: &[&str] = &[];
+pub const KNOWN_OLD: &[&str] = &[
+    // 0.9.19
+    "57c2d552662aedb81bdc5c1358164c1f751d8daddd469a19d9557bc027e0fb72",
+];
 
 /// The helper as installed: `secread.sh` without carriage returns.
 pub fn helper_text() -> String {

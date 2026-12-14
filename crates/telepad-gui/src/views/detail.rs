@@ -245,16 +245,7 @@ pub fn detail(
         }
         return;
     };
-    report_body(
-        ui,
-        h,
-        r,
-        Some(i),
-        cluster_shown_by,
-        Some(&m.security),
-        d,
-        out,
-    );
+    report_body(ui, h, r, Some(i), cluster_shown_by, Some(m), d, out);
 }
 
 /// My Computer (#129): the host page of this computer, read without SSH.
@@ -365,7 +356,7 @@ fn report_body(
     r: &telepad_core::model::HostReport,
     host: Option<usize>,
     cluster_shown_by: Option<&str>,
-    sec: Option<&telepad_app::security::SecModel>,
+    model: Option<&telepad_app::Model>,
     d: &mut telepad_app::Drafts,
     out: &mut Vec<Msg>,
 ) {
@@ -403,9 +394,12 @@ fn report_body(
 
             maintenance(ui, r);
             // Security findings of this host (#235); not on My Computer.
-            if let Some(sec) = sec {
+            if let Some(m) = model {
                 section(ui, &il(super::security::ICON, "Security"));
-                super::security::host_section(ui, sec, h, out);
+                super::security::host_section(ui, &m.security, h, out);
+                // Certificates (#233, #234).
+                section(ui, &il(super::certs::ICON, "Certificates"));
+                super::certs::host_section(ui, m, d, h, out);
             }
 
             section(ui, &il(icons::GAUGE, "Usage"));

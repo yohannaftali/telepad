@@ -56,6 +56,8 @@ pub enum Win {
     Config,
     /// Security page (#235-#240).
     Security,
+    /// Certificates page (#233, #234).
+    Certificates,
 }
 
 impl Win {
@@ -77,6 +79,7 @@ impl Win {
             Win::Portainers => Some("portainers"),
             Win::Config => Some("config"),
             Win::Security => Some("security"),
+            Win::Certificates => Some("certs"),
             Win::Host
             | Win::Files(_)
             | Win::Db(_)
@@ -104,6 +107,7 @@ impl Win {
             "portainers" => Win::Portainers,
             "config" => Win::Config,
             "security" => Win::Security,
+            "certs" => Win::Certificates,
             _ => return None,
         })
     }

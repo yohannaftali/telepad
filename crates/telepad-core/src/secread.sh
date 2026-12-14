@@ -14,6 +14,8 @@
 #   appscan    web roots, public folders, application rules (daily)
 #   hunt       indicators of compromise (on request)
 #   logs       security events from logs (on request)
+#   certs      TLS certificates served on local ports and kept in files
+#              (#233, #234; with the slow tier)
 # Lines after it are data for appscan / hunt / logs: they are compared with
 # grep -F or test, never run and never evaluated.
 # Never printed: /etc/shadow, private keys, environments of processes, file
@@ -21,10 +23,10 @@
 export LC_ALL=C
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 umask 077
-TPV=1
+TPV=2
 MODE=live
 IFS= read -r MODE || true
-case "$MODE" in live | slow | integrity | appscan | hunt | logs) ;; *) MODE=live ;; esac
+case "$MODE" in live | slow | integrity | appscan | hunt | logs | certs) ;; *) MODE=live ;; esac
 HAS_TO=""
 command -v timeout >/dev/null 2>&1 && HAS_TO=1
 to() {
@@ -549,6 +551,134 @@ sec_logs() {
   fi
 }
 
+# ------------------------------------------------------------------ certs
+# Data lines: port|<n>, name|<dns name>, path|<absolute path or glob>.
+# One line per certificate (fields split by 0x1f, so parallel probes never mix):
+#   T  port proto sni where verify subject issuer serial start end sha256 sans
+#   F  path where -  -     -      subject issuer serial start end sha256 sans
+#   U  npm-id names (an NPM proxy host and the certificate it uses)
+sec_certs() {
+  echo "===SECCERTS==="
+  if ! command -v openssl >/dev/null 2>&1; then echo "nossl"; return; fi
+  US=$(printf '\037')
+  ports=""; names=""; paths=""
+  while IFS='|' read -r k v; do
+    case "$k" in
+      port) case "$v" in '' | *[!0-9]*) ;; *) ports="$ports $v" ;; esac ;;
+      name) case "$v" in *[!A-Za-z0-9.*-]* | '') ;; *) names="$names $v" ;; esac ;;
+      path) case "$v" in /*) paths="$paths $v" ;; esac ;;
+    esac
+  done
+  # fields of one PEM certificate on stdin
+  certline() {
+    openssl x509 -noout -nameopt RFC2253 -subject -issuer -serial -startdate -enddate -fingerprint -sha256 -text 2>/dev/null | awk -v us="$US" '
+      /^subject=/ { sub(/^subject= */, ""); su = $0 }
+      /^issuer=/ { sub(/^issuer= */, ""); is = $0 }
+      /^serial=/ { sub(/^serial=/, ""); se = $0 }
+      /^notBefore=/ { sub(/^notBefore=/, ""); nb = $0 }
+      /^notAfter=/ { sub(/^notAfter=/, ""); na = $0 }
+      /Fingerprint=/ { sub(/.*Fingerprint=/, ""); fp = $0 }
+      sanx { gsub(/^ +/, ""); sans = substr($0, 1, 3000); sanx = 0 }
+      /X509v3 Subject Alternative Name/ { sanx = 1 }
+      END { if (se != "") printf "%s%s%s%s%s%s%s%s%s%s%s%s%s", su, us, is, us, se, us, nb, us, na, us, fp, us, sans }'
+  }
+  listen=$(ss -tln 2>/dev/null | awk 'NR > 1 { n = split($4, a, ":"); print a[n] }' | sort -un | tr '\n' ' ')
+  cand=""
+  for p in 443 8443 9443 465 993 995 636 7071 25 587 143 110; do
+    case " $listen " in *" $p "*) cand="$cand $p" ;; esac
+  done
+  # Host ports containers publish for 443 / 8443 / 9443: port=container name.
+  pub=""
+  D=""
+  if command -v docker >/dev/null 2>&1; then
+    D=docker
+    docker ps -q >/dev/null 2>&1 || D="sudo -n docker"
+    pub=$(to 15 $D ps --format '{{.Names}} {{.Ports}}' 2>/dev/null | awk '{
+      n = $1; for (i = 2; i <= NF; i++) if ($i ~ /->(443|8443|9443)\/tcp/) {
+        split($i, a, "->"); m = split(a[1], b, ":"); print b[m] "=" n } }' | sort -u | tr '\n' ' ')
+  fi
+  for p in $ports; do cand="$cand $p"; done
+  # A port a container publishes is probed once, as that container's.
+  for kv in $pub; do cand=$(printf '%s\n' $cand | grep -v -x "${kv%%=*}"); done
+  cand=$(printf '%s\n' $cand | sort -un | tr '\n' ' ')
+  # SNI names: this host, nginx / NPM proxy hosts, per-domain certificates.
+  sni=$(hostname -f 2>/dev/null)
+  confs=""
+  for d in /etc/nginx/sites-enabled /etc/nginx/conf.d /etc/nginx/http.d; do [ -d "$d" ] && confs="$confs $d/*"; done
+  npmdata=""; npmle=""; c=""
+  if [ -n "$D" ]; then
+    c=$(to 15 $D ps --format '{{.Names}} {{.Image}}' 2>/dev/null | awk '$2 ~ /nginx-proxy-manager/ { print $1; exit }')
+    if [ -n "$c" ]; then
+      m=$(to 15 $D inspect -f '{{range .Mounts}}{{.Destination}}={{.Source}} {{end}}' "$c" 2>/dev/null)
+      for kv in $m; do
+        case "$kv" in /data=*) npmdata=${kv#/data=} ;; /etc/letsencrypt=*) npmle=${kv#/etc/letsencrypt=} ;; esac
+      done
+    fi
+  fi
+  [ -n "$npmdata" ] && confs="$confs $npmdata/nginx/proxy_host/*.conf"
+  servernames() { # the names after every server_name in an nginx file
+    awk '{ for (i = 1; i <= NF; i++) if ($i == "server_name") for (j = i + 1; j <= NF; j++) {
+      t = $j; e = (t ~ /;$/); gsub(/;/, "", t); if (t != "") print t; if (e) break } }' "$1" 2>/dev/null
+  }
+  for f in $confs; do
+    [ -f "$f" ] && [ -r "$f" ] || continue
+    sni="$sni $(servernames "$f" | tr '\n' ' ')"
+    case "$f" in */proxy_host/*)
+      id=$(grep -o 'live/npm-[0-9]*\|custom_ssl/npm-[0-9]*' "$f" 2>/dev/null | head -n 1 | sed 's|.*/||')
+      [ -n "$id" ] && echo "U${US}$id${US}$(servernames "$f" | tr '\n' ' ')" ;;
+    esac
+  done
+  for f in /opt/*/conf/domaincerts/*.crt; do [ -f "$f" ] && { b=${f##*/}; sni="$sni ${b%.crt}"; }; done
+  sni="$sni $names"
+  sni=$(printf '%s\n' $sni | grep -v -e '^_$' -e '^localhost$' -e '^\*' -e '^$' | grep '\.' | sort -u | head -n 60 | tr '\n' ' ')
+  probe() { # port proto sni where
+    st=""
+    case "$2" in smtp | imap | pop3) st="-starttls $2" ;; esac
+    sn=""
+    [ -n "$3" ] && sn="-servername $3"
+    out=$(echo | to 5 openssl s_client -connect "127.0.0.1:$1" $sn $st 2>/dev/null)
+    v=$(printf '%s\n' "$out" | sed -n 's/^ *Verify return code: \([0-9]*\).*/\1/p' | head -n 1)
+    l=$(printf '%s\n' "$out" | certline)
+    [ -n "$l" ] && echo "T${US}$1${US}$2${US}$3${US}$4${US}$v${US}$l"
+  }
+  n=0
+  for p in $cand ${pub}; do
+    w=""
+    case "$p" in *=*) w=${p#*=}; p=${p%%=*} ;; esac
+    proto=tls
+    case "$p" in 25 | 587) proto=smtp ;; 143) proto=imap ;; 110) proto=pop3 ;; esac
+    probe "$p" "$proto" "" "$w" &
+    # The host's proxy names belong to its own ports (and to the Nginx Proxy
+    # Manager container's); another container's port is probed with its
+    # default certificate and the names added by hand.
+    hs=$sni
+    [ -n "$w" ] && [ "$w" != "$c" ] && hs=$names
+    for h in $hs; do
+      n=$((n + 1))
+      [ $n -gt 150 ] && break
+      probe "$p" "$proto" "$h" "$w" &
+      [ $((n % 8)) -eq 0 ] && wait
+    done
+    wait
+  done
+  wait
+  # Certificate files (#234): read only certificates, never a key.
+  files="/opt/*/ssl/*/commercial/commercial.crt /opt/*/conf/domaincerts/*.crt /root/le_deploy/*/cert.pem
+    /root/.acme.sh/*/*.cer $HOME/.acme.sh/*/*.cer /etc/letsencrypt/live/*/cert.pem"
+  [ -n "$npmle" ] && files="$files $npmle/live/npm-*/cert.pem"
+  [ -n "$npmdata" ] && files="$files $npmdata/custom_ssl/npm-*/fullchain.pem"
+  for f in $files $paths; do
+    case "$f" in */ca.cer | */fullchain.cer) continue ;; esac
+    [ -e "$f" ] || continue
+    if [ ! -r "$f" ]; then na "$f"; continue; fi
+    l=$(head -c 200000 "$f" 2>/dev/null | certline)
+    [ -n "$l" ] && echo "F${US}$f${US}file${US}${US}${US}${US}$l"
+  done 2>/dev/null | head -n 400
+  for d in /root/le_deploy /root/.acme.sh /etc/letsencrypt/live; do
+    [ -d "$d" ] && [ ! -r "$d" ] && na "$d (certificates)"
+  done
+}
+
 case "$MODE" in
   live) sec_live ;;
   slow)
@@ -562,5 +692,6 @@ case "$MODE" in
   appscan) sec_appscan ;;
   hunt) sec_hunt ;;
   logs) sec_logs ;;
+  certs) sec_certs ;;
 esac
 echo "===SECEND==="

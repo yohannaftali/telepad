@@ -28,6 +28,8 @@ pub enum Job {
     AppScan,
     /// Search for the IOC list (#238), on request.
     Hunt,
+    /// TLS certificates on ports and in files (#233, #234), with the slow tier.
+    Certs,
 }
 
 impl Job {
@@ -36,6 +38,7 @@ impl Job {
             Job::Integrity => "integrity",
             Job::AppScan => "appscan",
             Job::Hunt => "hunt",
+            Job::Certs => "certs",
         }
     }
 
@@ -44,6 +47,7 @@ impl Job {
             Job::Integrity => "Package integrity",
             Job::AppScan => "Application scan",
             Job::Hunt => "Hunt",
+            Job::Certs => "Certificate read",
         }
     }
 }
@@ -110,6 +114,12 @@ pub struct SecModel {
     pub clock: i64,
     pub hunt: Option<Hunt>,
     pub hunt_next: u64,
+    /// Certificates (#233, #234): thresholds, per-host options, last read
+    /// (with when, Unix s) and its rows.
+    pub cert_settings: telepad_core::certs::CertSettings,
+    pub cert_opts: BTreeMap<String, telepad_core::certs::HostCertOpts>,
+    pub certs: BTreeMap<String, (telepad_core::certs::CertRead, i64)>,
+    pub cert_rows: BTreeMap<String, Vec<telepad_core::certs::Row>>,
 }
 
 impl SecModel {
@@ -170,17 +180,86 @@ pub fn flag(m: &Model, alias: &str) -> Option<Flag> {
     })
 }
 
-/// Host flags with the security flag in front (#235).
+/// Host flags with the security (#235) and certificate (#233) flags in front.
 pub fn state_flags(h: &crate::state::HostState) -> Vec<Flag> {
     let mut f = h
         .report
         .as_ref()
         .map(crate::table::host_flags)
         .unwrap_or_default();
+    if let Some(c) = &h.cert_flag {
+        f.insert(0, c.clone());
+    }
     if let Some(s) = &h.security_flag {
         f.insert(0, s.clone());
     }
     f
+}
+
+/// Check ids of the certificate marks (kept as accept marks, #233).
+pub const CERT_EXPECTED: &str = "cert_expected";
+pub const CERT_WATCH: &str = "cert_watch";
+
+/// Rows of the host's last certificate read and its overview flag.
+pub fn refresh_certs(m: &mut Model, alias: &str) {
+    use telepad_core::certs::{self, Mark};
+    let Some((read, _)) = m.security.certs.get(alias) else {
+        return;
+    };
+    let accepts = &m.security.accepts;
+    let mark = |c: &certs::Cert| {
+        let k = c.key();
+        let has = |check: &str| {
+            accepts
+                .iter()
+                .any(|a| a.alias == alias && a.check == check && a.key == k)
+        };
+        if has(CERT_EXPECTED) {
+            Mark::Expected
+        } else if has(CERT_WATCH) {
+            Mark::Watch
+        } else {
+            Mark::None
+        }
+    };
+    let rows = certs::evaluate(read, &m.security.cert_settings, &mark, m.security.clock);
+    let flag = certs::worst(read, &rows).map(|(r, c)| {
+        let n = rows.iter().filter(|x| x.severity >= Severity::Warn).count();
+        Flag {
+            kind: FlagKind::Certificate,
+            severity: if r.severity == Severity::Fail {
+                crate::table::Severity::Danger
+            } else {
+                crate::table::Severity::Warn
+            },
+            short: match c.days_left(m.security.clock) {
+                Some(d) if d < 0 => "cert expired".into(),
+                Some(d) if r.checks.first().is_some_and(|t| t.starts_with("expire")) => {
+                    format!("cert {d}d")
+                }
+                _ => format!("cert {n}"),
+            },
+            detail: format!(
+                "{} ({}): {}{}",
+                c.place_text(),
+                if c.sni.is_empty() {
+                    c.cn()
+                } else {
+                    c.sni.clone()
+                },
+                r.checks.join("; "),
+                if n > 1 {
+                    format!(" (+{} more)", n - 1)
+                } else {
+                    String::new()
+                }
+            ),
+        }
+    });
+    m.security.cert_rows.insert(alias.to_string(), rows);
+    if let Some(h) = m.hosts.iter_mut().find(|h| h.entry.alias == alias) {
+        h.cert_flag = flag;
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -226,6 +305,14 @@ pub struct SecDraft {
     pub import_note: Option<String>,
     pub hunt_scope: HuntScope,
     pub hunt_hosts: BTreeSet<String>,
+    /// Certificates page (#233): threshold form (LE warn, warn, fail days)
+    /// and per-host option forms (ports, names, paths).
+    pub cert_form: Option<[String; 3]>,
+    pub cert_error: Option<String>,
+    pub cert_host: BTreeMap<String, [String; 3]>,
+    pub cert_host_error: Option<(String, String)>,
+    /// Show rows that are fine too.
+    pub cert_all: bool,
 }
 
 /// The Settings tab's form.
@@ -386,6 +473,11 @@ pub enum ScMsg {
         on: bool,
     },
     Saved(Result<(), String>),
+    /// Certificates page (#233).
+    CertOpen,
+    CertSettingsSave,
+    /// Save the host's extra ports / names / paths form.
+    CertHostSave(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -444,6 +536,11 @@ pub enum ScEffect {
     },
     /// Write an entry to `history.db`.
     Log(history::Entry),
+    SaveCertSettings(telepad_core::certs::CertSettings),
+    SaveCertHost {
+        alias: String,
+        opts: telepad_core::certs::HostCertOpts,
+    },
 }
 
 /// Read results restored from `update.db` on start.
@@ -454,6 +551,11 @@ pub fn restore(m: &mut Model, loaded: &telepad_core::strategy::SecurityLoaded) {
         match kind.as_str() {
             "integrity" => h.integrity = sec::from_json(json).map(|x| (x, *at)),
             "appscan" => h.appscan = sec::from_json(json).map(|x| (x, *at)),
+            "certs" => {
+                if let Some(x) = sec::from_json(json) {
+                    m.security.certs.insert(alias.clone(), (x, *at));
+                }
+            }
             _ => {}
         }
         m.security.clock = m.security.clock.max(*at);
@@ -542,6 +644,7 @@ pub fn refresh(m: &mut Model, alias: &str, now: Instant) {
     if let Some(host) = m.hosts.iter_mut().find(|h| h.entry.alias == alias) {
         host.security_flag = shown;
     }
+    refresh_certs(m, alias);
 }
 
 fn refresh_all(m: &mut Model, now: Instant) {
@@ -558,6 +661,7 @@ pub fn on_collected(
     m: &mut Model,
     alias: &str,
     daily: bool,
+    slow: bool,
     now: Instant,
     fx: &mut Vec<crate::Effect>,
 ) {
@@ -588,6 +692,12 @@ pub fn on_collected(
         m.security.clock = m.security.clock.max(t);
     }
     refresh(m, alias, now);
+    if slow
+        && entry.access != telepad_core::config::Access::Rdp
+        && let Some(e) = start_job(m, &entry, Job::Certs, now)
+    {
+        fx.push(crate::Effect::Security(e));
+    }
     if daily && entry.access != telepad_core::config::Access::Rdp {
         for job in [Job::Integrity, Job::AppScan] {
             if let Some(e) = start_job(m, &entry, job, now) {
@@ -615,6 +725,12 @@ fn start_job(m: &mut Model, entry: &HostEntry, job: Job, now: Instant) -> Option
             sec::profiles::data_lines(&m.security.rules, &apps, &opts.profiles_off)
         }
         Job::Hunt => sec::ioc::hunt_data(&m.security.iocs, m.security.clock),
+        Job::Certs => m
+            .security
+            .cert_opts
+            .get(&alias)
+            .map(|o| o.data_lines())
+            .unwrap_or_default(),
     };
     let h = m.security.hosts.entry(alias).or_default();
     if !h.running.insert(job) {
@@ -646,6 +762,12 @@ pub fn renamed(m: &mut Model, old: &str, new: &str, fx: &mut Vec<crate::Effect>)
     }
     if let Some(o) = m.security.opts.remove(old) {
         m.security.opts.insert(new.to_string(), o);
+    }
+    if let Some(o) = m.security.cert_opts.remove(old) {
+        m.security.cert_opts.insert(new.to_string(), o);
+    }
+    if let Some(c) = m.security.certs.remove(old) {
+        m.security.certs.insert(new.to_string(), c);
     }
     for a in m.security.accepts.iter_mut().filter(|a| a.alias == old) {
         a.alias = new.to_string();
@@ -706,6 +828,8 @@ pub fn update(
                     m.security.accepts = s.accepts;
                     m.security.iocs = s.iocs;
                     m.security.opts = s.hosts;
+                    m.security.cert_settings = s.cert_settings;
+                    m.security.cert_opts = s.cert_hosts;
                     m.security.loaded = true;
                 }
                 Err(e) => say(m, format!("Security settings could not be read: {e}")),
@@ -776,6 +900,17 @@ pub fn update(
                                 });
                             }
                             h.appscan = Some((x, at));
+                        }
+                        Job::Certs => {
+                            let x = telepad_core::certs::parse(&run);
+                            if let Some(json) = sec::to_json(&x) {
+                                fx.push(ScEffect::SaveJob {
+                                    alias: alias.clone(),
+                                    kind: "certs".into(),
+                                    json,
+                                });
+                            }
+                            m.security.certs.insert(alias.clone(), (x, at));
                         }
                         Job::Hunt => {
                             let hits = sec::ioc::parse_hunt(&run);
@@ -1138,6 +1273,69 @@ pub fn update(
         ScMsg::Saved(r) => {
             if let Err(e) = r {
                 say(m, format!("Security: not saved: {e}"));
+            }
+        }
+        ScMsg::CertOpen => {
+            m.ws.open(crate::workspace::Win::Certificates);
+            if !m.security.loaded {
+                fx.push(ScEffect::Load);
+            }
+        }
+        ScMsg::CertSettingsSave => {
+            let cs = m.security.cert_settings;
+            let f = d.cert_form.get_or_insert_with(|| {
+                [
+                    cs.le_warn_days.to_string(),
+                    cs.warn_days.to_string(),
+                    cs.fail_days.to_string(),
+                ]
+            });
+            let n = |t: &str, what: &str| -> Result<i64, String> {
+                t.trim()
+                    .parse()
+                    .map_err(|_| format!("{what}: a whole number"))
+            };
+            let parsed = (|| {
+                let s = telepad_core::certs::CertSettings {
+                    le_warn_days: n(&f[0], "Let's Encrypt warn days")?,
+                    warn_days: n(&f[1], "Warn days")?,
+                    fail_days: n(&f[2], "Fail days")?,
+                };
+                s.validate().map(|()| s)
+            })();
+            match parsed {
+                Ok(s) => {
+                    d.cert_error = None;
+                    m.security.cert_settings = s;
+                    fx.push(ScEffect::SaveCertSettings(s));
+                    let aliases: Vec<String> = m.security.certs.keys().cloned().collect();
+                    for a in aliases {
+                        refresh_certs(m, &a);
+                    }
+                    say(m, "Certificate thresholds saved".into());
+                }
+                Err(e) => d.cert_error = Some(e),
+            }
+        }
+        ScMsg::CertHostSave(alias) => {
+            let f = d.cert_host.get(&alias).cloned().unwrap_or_default();
+            match telepad_core::certs::HostCertOpts::parse(&f[0], &f[1], &f[2]) {
+                Ok(o) => {
+                    d.cert_host_error = None;
+                    m.security.cert_opts.insert(alias.clone(), o.clone());
+                    fx.push(ScEffect::SaveCertHost {
+                        alias: alias.clone(),
+                        opts: o,
+                    });
+                    match entry_of(m, &alias).and_then(|e| start_job(m, &e, Job::Certs, now)) {
+                        Some(e) => {
+                            fx.push(e);
+                            say(m, format!("{alias}: saved, reading its certificates"));
+                        }
+                        None => say(m, format!("{alias}: saved")),
+                    }
+                }
+                Err(e) => d.cert_host_error = Some((alias, e)),
             }
         }
     }

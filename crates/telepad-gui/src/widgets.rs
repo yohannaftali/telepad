@@ -902,6 +902,7 @@ pub fn flag_icon(k: FlagKind) -> &'static str {
         FlagKind::Updates => icons::IMPORT,
         FlagKind::Cluster => icons::STACK,
         FlagKind::Security => icons::SHIELD_WARNING,
+        FlagKind::Certificate => icons::LOCK,
     }
 }
 
