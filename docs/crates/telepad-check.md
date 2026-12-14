@@ -42,6 +42,7 @@ It uses the same `telepad.db`, generated `telepad.ssh_config` and ssh settings a
 | `telepad-check --portainer <name> --stack <stack>` | One stack: variable *names*, compose file size, containers (#173); read-only, never values |
 | `telepad-check --security [--json] [alias ...]` | Security findings (#235-#240): a full read plus the integrity and application jobs, the rules with this Telepad's settings, accept marks, IOCs and approved baseline; read-only |
 | `telepad-check --hunt [--json] all\|alias ...` | Search the IOC list on the hosts (#238), read-only |
+| `telepad-check --certs [--json] [alias ...]` | TLS certificates served and kept (#233, #234), with the checks; read-only |
 | `telepad-check --export-config <file.zip> [--with-history]` | Every setting as the Config page's zip (#226): `manifest.json`, `config.json`, optional `history.json`; never a password, token or key |
 
 Common options: `--db <telepad.db>`, `--config <ssh config>`, `-h` / `--help`.
@@ -53,7 +54,7 @@ Common options: `--db <telepad.db>`, `--config <ssh config>`, `-h` / `--help`.
 | 0 | everything succeeded / up to date |
 | 1 | at least one host (or the Portainer read) failed |
 | 2 | setup error: database could not be opened (including a newer schema), unknown alias, bad settings, update check failed |
-| 3 | `--security`: an unaccepted Fail was found; `--hunt`: hits |
+| 3 | `--security`: an unaccepted Fail was found; `--hunt`: hits; `--certs`: a Warn / Fail not marked expected |
 | 10 | `--check-update`: a newer release is available |
 
 ## How it is built
