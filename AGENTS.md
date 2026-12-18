@@ -426,3 +426,4 @@ the updater sets the execute bit on `telepad-check` (`platform::make_executable`
 | #238 | feat(security): central IOC list, continuous matching and a read-only Hunt across all hosts | closed | 2026-12-14 |
 | #239 | feat(logs): security events — SSH / mail / web log rules for password spraying, success after failures, web shell requests and injection payloads | closed | 2026-12-14 |
 | #240 | feat(security): application check profiles — web shells, secrets in public folders, advisory rules on file and running copy, app end of support | closed | 2026-12-14 |
+| #243 | fix(db): Query tab fails on DELIMITER in MySQL / MariaDB routine dumps (ERROR 1064) | open | 2026-12-18 |

@@ -2,6 +2,11 @@
 
 Newest first.
 
+## [2026-12-18] — fix(db): Query tab fails on DELIMITER in MySQL / MariaDB routine dumps (ERROR 1064)
+- Issue #243 created on GitHub
+- Scope: db (database browser: `db/sql.rs` splitter, Query tab)
+- Labels: bug
+
 ## [2026-12-14] — Telepad 0.9.20
 - Certificates page (#233, #234): TLS certificates served (ports with SNI / STARTTLS, container ports) and kept in files (Let's Encrypt, acme.sh, mail suites, Nginx Proxy Manager), kind, expiry, wrong names, broken chains, ports that disagree, renewed but not deployed; `cert` flag on the Hosts table; `telepad-check --certs`. Merged in #242.
 - `secread.sh` version 2: a helper installed by 0.9.19 shows as outdated until set up again.
