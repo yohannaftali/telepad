@@ -828,8 +828,14 @@ pub enum DbMsg {
         id: DbId,
         shown: usize,
     },
-    /// Run this text (all, the selection or the current statement).
+    /// Run this text (all or the selection), split into statements.
     QueryRun {
+        id: DbId,
+        text: String,
+    },
+    /// Run the statement at the cursor as it is (not split again: its
+    /// `DELIMITER` context is gone, #243).
+    QueryRunOne {
         id: DbId,
         text: String,
     },
@@ -1996,44 +2002,18 @@ pub fn update(
             }
         }
         DbMsg::QueryRun { text, .. } => {
-            let tab = s.query_tab;
-            if s.queries.get(tab).is_none_or(|q| q.running) {
-                return fx;
-            }
-            let statements: Vec<String> = sql::split_statements(engine, &text)
+            let statements = sql::split_statements(engine, &text)
                 .into_iter()
                 .map(|r| text[r].to_string())
                 .collect();
-            if statements.is_empty() {
-                s.notice = Some("Nothing to run".into());
-                return fx;
-            }
-            if s.read_only
-                && let Some(w) = statements.iter().find(|st| !sql::is_read_only(engine, st))
-            {
-                s.queries[tab].results = vec![ResultSet {
-                    statement: w.clone(),
-                    error: Some(
-                        "Read-only is on: only SELECT, SHOW, DESCRIBE, EXPLAIN and WITH run. Switch Read-only off to change data."
-                            .into(),
-                    ),
-                    ..Default::default()
-                }];
-                return fx;
-            }
-            let reasons: Vec<String> = statements
-                .iter()
-                .filter_map(|st| sql::danger(engine, st))
-                .collect();
-            if reasons.is_empty() {
-                run_query(s, tab, statements, &mut fx);
-            } else {
-                s.confirm = Some(DbConfirm::Query {
-                    tab,
-                    statements,
-                    reasons,
-                });
-            }
+            query_run(s, engine, &mut fx, statements);
+        }
+        // The statement at the cursor (#243): already one statement (a
+        // routine body keeps its inner `;`), so it is not split again.
+        DbMsg::QueryRunOne { text, .. } => {
+            let text = text.trim().trim_end_matches(';').trim_end().to_string();
+            let statements = if text.is_empty() { vec![] } else { vec![text] };
+            query_run(s, engine, &mut fx, statements);
         }
         DbMsg::QueryDone { tab, results, .. } => {
             let (db, schema) = s.current.clone().unwrap_or_default();
@@ -2481,6 +2461,7 @@ fn msg_id(msg: &DbMsg) -> DbId {
         | QuerySelect { id, .. }
         | QueryResultTab { id, .. }
         | QueryRun { id, .. }
+        | QueryRunOne { id, .. }
         | QueryDone { id, .. }
         | NewTable { id, .. }
         | TruncateTable { id, .. }
@@ -2525,6 +2506,45 @@ fn msg_id(msg: &DbMsg) -> DbId {
         | LogClear(id)
         | LogExport(id)
         | RenameSave(id) => *id,
+    }
+}
+
+/// Run statements of the Query tab: Read-only refuses changes, dangerous
+/// statements ask first.
+fn query_run(s: &mut DbSession, engine: Engine, fx: &mut Vec<DbEffect>, statements: Vec<String>) {
+    let tab = s.query_tab;
+    if s.queries.get(tab).is_none_or(|q| q.running) {
+        return;
+    }
+    if statements.is_empty() {
+        s.notice = Some("Nothing to run".into());
+        return;
+    }
+    if s.read_only
+        && let Some(w) = statements.iter().find(|st| !sql::is_read_only(engine, st))
+    {
+        s.queries[tab].results = vec![ResultSet {
+            statement: w.clone(),
+            error: Some(
+                "Read-only is on: only SELECT, SHOW, DESCRIBE, EXPLAIN and WITH run. Switch Read-only off to change data."
+                    .into(),
+            ),
+            ..Default::default()
+        }];
+        return;
+    }
+    let reasons: Vec<String> = statements
+        .iter()
+        .filter_map(|st| sql::danger(engine, st))
+        .collect();
+    if reasons.is_empty() {
+        run_query(s, tab, statements, fx);
+    } else {
+        s.confirm = Some(DbConfirm::Query {
+            tab,
+            statements,
+            reasons,
+        });
     }
 }
 

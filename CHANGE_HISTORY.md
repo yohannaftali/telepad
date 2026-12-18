@@ -2,6 +2,10 @@
 
 Newest first.
 
+## [2026-12-18] — fix(db): Run current statement sends a routine block whole (#243)
+- Found by the owner's GUI check of #243: Run current statement inside `CREATE PROCEDURE … END` sent only the head (ERROR 1064): `statement_at` found the whole block, but the window then ran it through `QueryRun`, which split it again without its `DELIMITER` context.
+- New `DbMsg::QueryRunOne` (one statement, not split; same Read-only and danger checks, shared `query_run`); the Query tab's Run current statement uses it. Behaviour test in `tests_db.rs`.
+
 ## [2026-12-18] — feat(db): SQL dumps as .sql / .sql.gz / .sql.zip (#244)
 - Issue #244 addressed on GitHub (branch `244-sql-dumps`, built on #243's `DELIMITER` splitter).
 - Core: `db/compress.rs` (gzip / zip `Sink` through `.telepad-part`; `read` by content with 4 GiB / 1 GiB / 2 GiB caps and a 1000:1 zip-bomb ratio; zip entries in memory only), `io.rs` (CSV / SQL exports compressed, import of `.gz` / `.zip`, `ExportDone` with sizes), `dump.rs` (Export database: MySQL `SHOW CREATE …` with `DELIMITER ;;` routines, triggers' own database name dropped from their head, bodies naming the database reported; PostgreSQL DDL from the catalog incl. sequences, identity / generated columns, constraints, indexes, views, functions, triggers; full values, binary as hex; read-only), `restore.rs` (Run SQL file: plan with kinds / dangers / database switches / client commands and `COPY … FROM stdin` data never sent; run with stop or go on, PostgreSQL one transaction with savepoints, Cancel between statements), `client.rs` (`text_rows`, `stream_rows`, `exec`, `enter`), `sql.rs` (resumable `Splitter`, MySQL `/*!…*/` kept as statements). `flate2` became a direct dependency.

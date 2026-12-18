@@ -2259,7 +2259,7 @@ fn query_tab(
         {
             send(
                 out,
-                DbMsg::QueryRun {
+                DbMsg::QueryRunOne {
                     id,
                     text: c.clone(),
                 },

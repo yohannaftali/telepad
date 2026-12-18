@@ -702,6 +702,31 @@ fn delimiter_dumps_run_as_their_statements() {
         },
     );
 
+    // Run current statement (#243): the block the cursor is in, sent whole.
+    let at = dump.find("DECLARE").unwrap();
+    let r = telepad_core::db::sql::statement_at(Engine::MySql, dump, at).unwrap();
+    let fx = send(
+        &mut s,
+        DbMsg::QueryRunOne {
+            id,
+            text: dump[r].to_string(),
+        },
+    );
+    let [DbJob::Run { statements, .. }] = &jobs(&fx)[..] else {
+        panic!("{fx:?}")
+    };
+    assert_eq!(statements.len(), 1);
+    assert!(statements[0].starts_with("CREATE PROCEDURE") && statements[0].ends_with("END"));
+    assert!(statements[0].contains("DECLARE v_id INT(10);"));
+    send(
+        &mut s,
+        DbMsg::QueryDone {
+            id,
+            tab: 0,
+            results: vec![],
+        },
+    );
+
     // DROP inside a delimiter block still asks first.
     let fx = send(
         &mut s,
