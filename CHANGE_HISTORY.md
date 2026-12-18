@@ -2,6 +2,11 @@
 
 Newest first.
 
+## [2026-12-18] — fix(db): DELIMITER in MySQL / MariaDB routine dumps (#243)
+- Issue #243 addressed on GitHub. `db/sql.rs` `split_statements`: on MySQL / MariaDB a `DELIMITER <token>` line (first word of a statement, any case) changes the terminator until the next one; its line is never sent; the token is cut from the statement. Strings, identifiers, comments and text inside a statement are not commands; PostgreSQL unchanged. Run, Run current statement, Read-only / danger checks, SQL log and SQL import (#139) all use the splitter.
+- Files: `crates/telepad-core/src/db/sql.rs`, `db/io.rs` (test), `db/client.rs` (live test), `crates/telepad-app/src/tests_db.rs`, `docs/USER_MANUAL.md`, `docs/crates/telepad-core.md`, `AGENTS.md`.
+- Verified: fmt, clippy `-D warnings`, `cargo test --workspace` (core 333, app 252, gui 26); live test against a throwaway MariaDB 11 container (`TELEPAD_TEST_MYSQL`): the dump creates the procedure, two `CALL`s update the row. Not verified yet: GUI (tester).
+
 ## [2026-12-18] — fix(db): Query tab fails on DELIMITER in MySQL / MariaDB routine dumps (ERROR 1064)
 - Issue #243 created on GitHub
 - Scope: db (database browser: `db/sql.rs` splitter, Query tab)

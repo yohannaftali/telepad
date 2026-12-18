@@ -662,6 +662,83 @@ fn tables_without_a_key_and_read_only_sessions_cannot_be_edited() {
     assert!(session(&s).error.as_deref().unwrap().contains("Read-only"));
 }
 
+/// #243: a HeidiSQL / mysqldump routine dump runs as its statements, without
+/// the `DELIMITER` lines; Read-only still refuses it.
+#[test]
+fn delimiter_dumps_run_as_their_statements() {
+    let mut s = state();
+    let id = open_items(&mut s, true);
+    let dump = "-- Dumping structure for procedure shop.update_user_role\n\
+                DELIMITER //\n\
+                CREATE PROCEDURE `update_user_role`(IN `p_user_id` INT(10))\n    NO SQL\n\
+                BEGIN\n    DECLARE v_id INT(10);\n    SELECT id INTO v_id FROM user_role WHERE user_id = p_user_id;\nEND//\n\
+                DELIMITER ;\n\
+                SELECT 1;";
+    let fx = send(
+        &mut s,
+        DbMsg::QueryRun {
+            id,
+            text: dump.into(),
+        },
+    );
+    let [DbJob::Run { statements, .. }] = &jobs(&fx)[..] else {
+        panic!("{fx:?}")
+    };
+    assert_eq!(statements.len(), 2);
+    assert!(statements[0].starts_with("CREATE PROCEDURE `update_user_role`"));
+    assert!(statements[0].ends_with("WHERE user_id = p_user_id;\nEND"));
+    assert_eq!(statements[1], "SELECT 1");
+    assert!(
+        statements
+            .iter()
+            .all(|st| !st.to_ascii_uppercase().contains("DELIMITER"))
+    );
+    send(
+        &mut s,
+        DbMsg::QueryDone {
+            id,
+            tab: 0,
+            results: vec![],
+        },
+    );
+
+    // DROP inside a delimiter block still asks first.
+    let fx = send(
+        &mut s,
+        DbMsg::QueryRun {
+            id,
+            text: "DELIMITER $$\nDROP PROCEDURE IF EXISTS update_user_role$$\nDELIMITER ;".into(),
+        },
+    );
+    assert!(jobs(&fx).is_empty());
+    let Some(DbConfirm::Query { statements, .. }) = &session(&s).confirm else {
+        panic!()
+    };
+    assert_eq!(statements, &["DROP PROCEDURE IF EXISTS update_user_role"]);
+    send(&mut s, DbMsg::ConfirmCancel(id));
+
+    send(&mut s, DbMsg::SetReadOnly(id, true));
+    send(
+        &mut s,
+        DbMsg::ReadOnlySet {
+            id,
+            on: true,
+            result: Ok(()),
+        },
+    );
+    let fx = send(
+        &mut s,
+        DbMsg::QueryRun {
+            id,
+            text: dump.into(),
+        },
+    );
+    assert!(jobs(&fx).is_empty());
+    let r = &session(&s).queries[0].results[0];
+    assert!(r.statement.starts_with("CREATE PROCEDURE"));
+    assert!(r.error.as_deref().unwrap().contains("Read-only"));
+}
+
 #[test]
 fn dangerous_queries_ask_first_and_results_come_back_per_tab() {
     let mut s = state();

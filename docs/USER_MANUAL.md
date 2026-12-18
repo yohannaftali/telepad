@@ -2287,6 +2287,13 @@ cannot reach the database address, the dialog says so.
   **Run current statement** (Shift+F9 or Ctrl+Shift+Enter) runs the statement at the
   cursor. Statements run one after the other and stop at the first error, which shows the
   server's message and line. **Cancel** stops a running statement.
+- Statements end with `;`. On MySQL / MariaDB a line `DELIMITER <token>` (as in routine
+  dumps from HeidiSQL, `mysqldump --routines` or phpMyAdmin) changes the end mark until the
+  next `DELIMITER` line, so `CREATE PROCEDURE` / `FUNCTION` / `TRIGGER` / `EVENT` bodies with
+  `;` inside run as one statement; `DELIMITER ;` goes back to `;`. The `DELIMITER` lines are
+  read by Telepad and never sent to the server. It counts only as the first word of a
+  statement, never inside strings, comments or a statement. PostgreSQL has no `DELIMITER`
+  (use `$$` bodies).
 - `DROP`, `TRUNCATE`, `ALTER … DROP`, and `UPDATE` / `DELETE` without `WHERE` first show
   a confirmation with the statements.
 - Each statement's result is a tab: rows (up to 10 000 kept) or rows affected, with the

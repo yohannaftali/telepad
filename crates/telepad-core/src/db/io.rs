@@ -588,5 +588,13 @@ mod tests {
         assert_eq!(ok.len(), 2);
         assert_eq!(refused.len(), 3);
         assert!(refused.iter().any(|r| r.starts_with("DROP TABLE")));
+
+        // #243: DELIMITER lines vanish, routines are refused whole.
+        let text = "DELIMITER //\nCREATE PROCEDURE p() BEGIN INSERT INTO items VALUES (5); END//\n\
+                    DELIMITER ;\nINSERT INTO items VALUES (4);";
+        let (ok, refused) = sql_inserts(Engine::MySql, text, &t());
+        assert_eq!(ok, ["INSERT INTO items VALUES (4)"]);
+        assert_eq!(refused.len(), 1);
+        assert!(refused[0].starts_with("CREATE PROCEDURE p()"));
     }
 }

@@ -1290,6 +1290,46 @@ mod live {
         c.as_value().unwrap_or("NULL")
     }
 
+    /// #243: a routine dump with `DELIMITER` runs through the splitter.
+    #[test]
+    fn mysql_delimiter_dump_creates_a_procedure() {
+        let Some((port, login)) = server("TELEPAD_TEST_MYSQL") else {
+            eprintln!("TELEPAD_TEST_MYSQL not set: skipped");
+            return;
+        };
+        let (mut s, _) = Session::login(None, port, Engine::MySql, login, false).unwrap();
+        let dump = "DROP DATABASE IF EXISTS telepad_test_243;\nCREATE DATABASE telepad_test_243;\n\
+                    CREATE TABLE telepad_test_243.user_role (id INT AUTO_INCREMENT PRIMARY KEY, user_id INT, role_id INT);\n\
+                    -- Dumping structure for procedure telepad_test_243.update_user_role\n\
+                    DELIMITER //\n\
+                    CREATE PROCEDURE telepad_test_243.`update_user_role`(IN `p_user_id` INT(10), IN `p_role_id` INT(10))\n\
+                    BEGIN\n    DECLARE v_id INT(10);\n\
+                    \x20   SELECT id INTO v_id FROM telepad_test_243.user_role WHERE user_id = p_user_id LIMIT 1;\n\
+                    \x20   IF v_id IS NULL THEN\n\
+                    \x20       INSERT INTO telepad_test_243.user_role (user_id, role_id) VALUES (p_user_id, p_role_id);\n\
+                    \x20   ELSE\n        UPDATE telepad_test_243.user_role SET role_id = p_role_id WHERE id = v_id;\n\
+                    \x20   END IF;\nEND//\nDELIMITER ;\n\
+                    CALL telepad_test_243.update_user_role(7, 1);\n\
+                    CALL telepad_test_243.update_user_role(7, 2);\n";
+        let statements: Vec<String> = crate::db::sql::split_statements(Engine::MySql, dump)
+            .into_iter()
+            .map(|r| dump[r].to_string())
+            .collect();
+        assert_eq!(statements.len(), 6);
+        ok(&s.run("", "", &statements));
+        let r = s
+            .run(
+                "",
+                "",
+                &strings(&["SELECT role_id FROM telepad_test_243.user_role"]),
+            )
+            .remove(0);
+        let g = r.grid.as_ref().unwrap();
+        assert_eq!(g.rows.len(), 1);
+        assert_eq!(text(&g.rows[0][0]), "2");
+        ok(&s.run("", "", &strings(&["DROP DATABASE telepad_test_243"])));
+    }
+
     #[test]
     fn mysql_browse_edit_read_only_and_cancel() {
         let Some((port, login)) = server("TELEPAD_TEST_MYSQL") else {
