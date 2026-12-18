@@ -2,6 +2,13 @@
 
 Newest first.
 
+## [2026-12-18] — Tested and merged: #243 DELIMITER, #244 SQL dumps
+- Merged in #245 (72a0449); both issues closed by the PR.
+- Tested on Windows 11 with throwaway MariaDB 11.8 / PostgreSQL 16 containers and throwaway Telepad data files: live dump / restore round trips on both engines; GUI driven through UI Automation (Export database, Run SQL file, typed-name and Read-only gates, zip chooser, compressed table export / import); owner's manual check of the Query tab (#243).
+- Fixed while testing: Run current statement split a routine block again (9cc1ef7); the confirm box's placeholder looked typed.
+- CI green on Windows, macOS, Linux (checks, db-live, files-live, five release builds).
+- Not verified: PostgreSQL through the GUI; macOS / Linux GUI.
+
 ## [2026-12-18] — fix(db): Run current statement sends a routine block whole (#243)
 - Found by the owner's GUI check of #243: Run current statement inside `CREATE PROCEDURE … END` sent only the head (ERROR 1064): `statement_at` found the whole block, but the window then ran it through `QueryRun`, which split it again without its `DELIMITER` context.
 - New `DbMsg::QueryRunOne` (one statement, not split; same Read-only and danger checks, shared `query_run`); the Query tab's Run current statement uses it. Behaviour test in `tests_db.rs`.
