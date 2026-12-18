@@ -2,6 +2,12 @@
 
 Newest first.
 
+## [2026-12-18] — feat(db): SQL dumps as .sql / .sql.gz / .sql.zip — compressed table export / import, whole-database dump and Run SQL file restore
+- Issue #244 created on GitHub
+- Scope: db (database browser: `db/io.rs`, new `db/dump.rs`, database window)
+- Labels: enhancement
+- Owner decisions: both parts (compression for the #139 per-table export / import, and whole-database dump + restore); MySQL / MariaDB and PostgreSQL. Run SQL file widens the #52-#54 / #139 exception: any statement, only after a preview and the database name typed, never on Read-only.
+
 ## [2026-12-18] — fix(db): Query tab fails on DELIMITER in MySQL / MariaDB routine dumps (ERROR 1064)
 - Issue #243 created on GitHub
 - Scope: db (database browser: `db/sql.rs` splitter, Query tab)
