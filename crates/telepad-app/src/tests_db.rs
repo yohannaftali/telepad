@@ -1216,7 +1216,11 @@ fn export_takes_the_shown_columns_and_the_chosen_rows() {
         &mut s,
         Msg::Db(DbMsg::Exported {
             id,
-            result: Ok((2, 0, "items.csv".into())),
+            result: Ok(telepad_core::db::io::ExportDone {
+                rows: 2,
+                file: "items.csv".into(),
+                ..Default::default()
+            }),
         }),
         Instant::now(),
     );
@@ -1428,4 +1432,418 @@ fn continuous_mode_adds_the_next_rows_one_request_at_a_time() {
         }]
     ));
     assert!(!draft(&mut s).pager.continuous);
+}
+
+// #244: compressed exports, Export database, Run SQL file, zip entries.
+
+fn all_effects(s: &mut State, m: DbMsg) -> Vec<DbEffect> {
+    update(s, Msg::Db(m), Instant::now())
+        .into_iter()
+        .filter_map(|e| match e {
+            Effect::Db(d) => Some(d),
+            _ => None,
+        })
+        .collect()
+}
+
+fn logged(fx: &[DbEffect]) -> Vec<telepad_core::history::Entry> {
+    fx.iter()
+        .filter_map(|e| match e {
+            DbEffect::Log(e) => Some(e.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn shop_tables(s: &mut State, id: DbId) {
+    send(
+        s,
+        DbMsg::TablesLoaded {
+            id,
+            database: "shop".into(),
+            schema: String::new(),
+            result: Ok(vec![
+                TableSummary {
+                    name: "items".into(),
+                    kind: TableKind::Table,
+                    ..Default::default()
+                },
+                TableSummary {
+                    name: "parts".into(),
+                    kind: TableKind::Table,
+                    ..Default::default()
+                },
+                TableSummary {
+                    name: "v_items".into(),
+                    kind: TableKind::View,
+                    ..Default::default()
+                },
+            ]),
+        },
+    );
+}
+
+#[test]
+fn table_export_can_be_compressed() {
+    use telepad_core::db::compress::Compression;
+    use telepad_core::db::io::{ExportDone, Format};
+    let mut s = state();
+    let id = open_items(&mut s, true);
+    send(
+        &mut s,
+        DbMsg::PageLoaded {
+            id,
+            table: items(),
+            offset: 0,
+            result: Ok(grid()),
+            total: Some(2),
+        },
+    );
+    send(&mut s, DbMsg::ExportOpen(id));
+    let f = draft(&mut s).export.as_mut().unwrap();
+    f.format = Format::Sql;
+    f.compression = Compression::Gzip;
+    let fx = send(&mut s, DbMsg::ExportRun(id));
+    let [DbEffect::Export { name, job, .. }] = &fx[..] else {
+        panic!("{fx:?}")
+    };
+    assert_eq!(name, "items.sql.gz");
+    assert!(matches!(job, DbJob::Export { spec, .. } if spec.compression == Compression::Gzip));
+    send(
+        &mut s,
+        DbMsg::Exported {
+            id,
+            result: Ok(ExportDone {
+                rows: 2,
+                cut: 0,
+                file: "items.sql.gz".into(),
+                raw: 4096,
+                stored: 512,
+            }),
+        },
+    );
+    let n = session(&s).notice.clone().unwrap();
+    assert!(
+        n.contains("2 row(s) to items.sql.gz") && n.contains("on disk"),
+        "{n}"
+    );
+}
+
+#[test]
+fn export_database_picks_tables_and_runs_on_read_only_too() {
+    use telepad_core::db::dump::{DumpDone, DumpProgress};
+    let mut s = state();
+    let id = connected(&mut s, Engine::MySql, &["shop"]);
+    // Read-only does not stop a dump: it only reads.
+    send(
+        &mut s,
+        DbMsg::ReadOnlySet {
+            id,
+            on: true,
+            result: Ok(()),
+        },
+    );
+    let fx = send(
+        &mut s,
+        DbMsg::DumpOpen {
+            id,
+            database: "shop".into(),
+            schema: String::new(),
+        },
+    );
+    assert_eq!(
+        jobs(&fx),
+        vec![DbJob::Tables {
+            database: "shop".into(),
+            schema: String::new()
+        }],
+        "the table list is read first"
+    );
+    assert!(send(&mut s, DbMsg::DumpRun(id)).is_empty());
+    assert!(
+        session(&s)
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("still loading")
+    );
+    shop_tables(&mut s, id);
+    let form = draft(&mut s).dump.as_mut().unwrap();
+    form.unticked.insert("parts".into());
+    form.rows_per_insert = "0".into();
+    assert!(send(&mut s, DbMsg::DumpRun(id)).is_empty());
+    assert!(
+        session(&s)
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("Rows per INSERT")
+    );
+    draft(&mut s).dump.as_mut().unwrap().rows_per_insert = "250".into();
+    let fx = send(&mut s, DbMsg::DumpRun(id));
+    let [DbEffect::Export { name, job, .. }] = &fx[..] else {
+        panic!("{fx:?}")
+    };
+    assert_eq!(name, "shop.sql.gz");
+    let DbJob::Dump { spec, .. } = job else {
+        panic!()
+    };
+    assert_eq!(
+        spec.tables,
+        ["items"],
+        "views are not tables; parts unticked"
+    );
+    assert_eq!(spec.rows_per_insert, 250);
+    assert!(draft(&mut s).dump.is_none());
+    assert!(session(&s).dumping.is_some());
+    // One file job at a time.
+    send(
+        &mut s,
+        DbMsg::DumpOpen {
+            id,
+            database: "shop".into(),
+            schema: String::new(),
+        },
+    );
+    assert!(draft(&mut s).dump.is_none());
+    assert!(session(&s).error.as_deref().unwrap().contains("running"));
+    send(
+        &mut s,
+        DbMsg::DumpProgress {
+            id,
+            progress: DumpProgress {
+                what: "items".into(),
+                rows: 1200,
+                ..Default::default()
+            },
+        },
+    );
+    assert_eq!(session(&s).dumping.as_ref().unwrap().rows, 1200);
+    let fx = all_effects(
+        &mut s,
+        DbMsg::Dumped {
+            id,
+            database: "shop".into(),
+            result: Ok(DumpDone {
+                file: "shop.sql.gz".into(),
+                tables: 1,
+                rows: 1500,
+                views: 1,
+                raw: 1 << 20,
+                stored: 1 << 16,
+                notes: vec!["event tidy".into()],
+                ..Default::default()
+            }),
+        },
+    );
+    assert!(session(&s).dumping.is_none());
+    let n = session(&s).notice.clone().unwrap();
+    assert!(n.contains("1 table(s), 1500 row(s), 1 view(s)"), "{n}");
+    assert!(n.contains("event tidy"), "{n}");
+    let log = logged(&fx);
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0].title, "Export database shop to shop.sql.gz");
+    // Cancel: no file, logged as cancelled.
+    let fx = all_effects(
+        &mut s,
+        DbMsg::Dumped {
+            id,
+            database: "shop".into(),
+            result: Err("cancelled".into()),
+        },
+    );
+    assert_eq!(
+        logged(&fx)[0].outcome,
+        telepad_core::history::Outcome::Cancelled
+    );
+}
+
+fn sql_file(text: &str) -> crate::db_dump::SqlFile {
+    let plan = telepad_core::db::restore::plan(Engine::MySql, text);
+    crate::db_dump::SqlFile {
+        name: "shop.sql.gz".into(),
+        inner: "shop.sql".into(),
+        packing: "gzip".into(),
+        stored: 100,
+        text: crate::db_dump::SqlText(text.into()),
+        plan: std::sync::Arc::new(plan),
+    }
+}
+
+#[test]
+fn run_sql_file_needs_the_name_typed_and_never_runs_on_read_only() {
+    use telepad_core::db::restore::{Failure, RunDone};
+    let mut s = state();
+    let id = connected(&mut s, Engine::MySql, &["shop"]);
+    let fx = send(
+        &mut s,
+        DbMsg::RunFileOpen {
+            id,
+            database: "shop".into(),
+            schema: String::new(),
+        },
+    );
+    assert!(matches!(
+        &fx[..],
+        [DbEffect::PickRunFile { database, path: None, entry: None, .. }] if database == "shop"
+    ));
+    let text = "USE `other`;\nDROP TABLE IF EXISTS `items`;\nCREATE TABLE `items` (a INT);";
+    send(
+        &mut s,
+        DbMsg::RunFileLoaded {
+            id,
+            database: "shop".into(),
+            schema: String::new(),
+            result: Ok(sql_file(text)),
+        },
+    );
+    let v = session(&s).run_file.clone().unwrap();
+    assert_eq!(v.file.plan.dangers.len(), 1);
+    assert_eq!(v.file.plan.switches.len(), 1);
+    let lost = unsaved(&s.model.db[0], &s.drafts.db[&id]);
+    assert!(lost.contains(&"SQL file waiting for Run".to_string()));
+    // Not typed, or typed wrong: nothing runs.
+    assert!(jobs(&send(&mut s, DbMsg::RunFileRun(id))).is_empty());
+    assert!(
+        session(&s)
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("Type the database name shop")
+    );
+    draft(&mut s).run_typed = "Shop".into();
+    assert!(jobs(&send(&mut s, DbMsg::RunFileRun(id))).is_empty());
+    draft(&mut s).run_typed = " shop ".into();
+    let fx = send(&mut s, DbMsg::RunFileRun(id));
+    let [
+        DbJob::RunFile {
+            database,
+            opts,
+            plan,
+            ..
+        },
+    ] = &jobs(&fx)[..]
+    else {
+        panic!("{fx:?}")
+    };
+    assert_eq!(database, "shop");
+    assert!(opts.stop_on_error && opts.skip_switches);
+    assert_eq!(plan.to_run(opts.skip_switches), 2, "USE is left out");
+    assert!(session(&s).run_file.as_ref().unwrap().running);
+    assert!(
+        jobs(&send(&mut s, DbMsg::RunFileRun(id))).is_empty(),
+        "once"
+    );
+    send(&mut s, DbMsg::RunFileClose(id));
+    assert!(session(&s).run_file.is_some(), "not closed while running");
+    assert!(matches!(
+        &send(&mut s, DbMsg::Cancel(id))[..],
+        [DbEffect::Cancel(_)]
+    ));
+    let fx = all_effects(
+        &mut s,
+        DbMsg::RunFileDone {
+            id,
+            result: Ok(RunDone {
+                ran: 1,
+                total: 2,
+                failed: 1,
+                failures: vec![Failure {
+                    number: 2,
+                    line: 3,
+                    head: "CREATE TABLE `items` (a INT)".into(),
+                    error: "ERROR 1050 (42S01): Table 'items' already exists".into(),
+                }],
+                ..Default::default()
+            }),
+        },
+    );
+    let v = session(&s).run_file.clone().unwrap();
+    assert!(!v.running && v.done.is_some());
+    assert!(
+        session(&s)
+            .notice
+            .as_deref()
+            .unwrap()
+            .contains("1 of 2 statement(s) ran, 1 failed")
+    );
+    let log = logged(&fx);
+    assert_eq!(log[0].outcome, telepad_core::history::Outcome::Failed);
+    assert!(log[0].title.starts_with("Run SQL file shop.sql.gz:"));
+    assert!(log[0].detail.contains("line 3"));
+    assert!(
+        jobs(&fx).contains(&DbJob::Databases),
+        "the tree is read again"
+    );
+    send(&mut s, DbMsg::RunFileClose(id));
+    assert!(session(&s).run_file.is_none());
+
+    // Read-only: refused before any dialog, and at Run.
+    send(
+        &mut s,
+        DbMsg::ReadOnlySet {
+            id,
+            on: true,
+            result: Ok(()),
+        },
+    );
+    let fx = send(
+        &mut s,
+        DbMsg::RunFileOpen {
+            id,
+            database: "shop".into(),
+            schema: String::new(),
+        },
+    );
+    assert!(fx.is_empty());
+    assert!(session(&s).error.as_deref().unwrap().contains("Read-only"));
+    send(
+        &mut s,
+        DbMsg::RunFileLoaded {
+            id,
+            database: "shop".into(),
+            schema: String::new(),
+            result: Ok(sql_file(text)),
+        },
+    );
+    draft(&mut s).run_typed = "shop".into();
+    assert!(jobs(&send(&mut s, DbMsg::RunFileRun(id))).is_empty());
+}
+
+#[test]
+fn a_zip_with_several_files_asks_which() {
+    use crate::db_dump::ZipFor;
+    let mut s = state();
+    let id = connected(&mut s, Engine::MySql, &["shop"]);
+    let ask = |s: &mut State| {
+        send(
+            s,
+            DbMsg::ZipChoose {
+                id,
+                purpose: ZipFor::RunFile {
+                    database: "shop".into(),
+                    schema: String::new(),
+                },
+                path: "backup.zip".into(),
+                entries: vec!["shop.sql".into(), "crm.sql".into()],
+            },
+        )
+    };
+    ask(&mut s);
+    assert_eq!(session(&s).zip_choice.as_ref().unwrap().entries.len(), 2);
+    assert!(send(&mut s, DbMsg::ZipPick { id, entry: None }).is_empty());
+    assert!(session(&s).zip_choice.is_none());
+    ask(&mut s);
+    let fx = send(
+        &mut s,
+        DbMsg::ZipPick {
+            id,
+            entry: Some("crm.sql".into()),
+        },
+    );
+    assert!(matches!(
+        &fx[..],
+        [DbEffect::PickRunFile { path: Some(p), entry: Some(e), .. }]
+            if p.to_str() == Some("backup.zip") && e == "crm.sql"
+    ));
 }

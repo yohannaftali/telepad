@@ -2,6 +2,13 @@
 
 Newest first.
 
+## [2026-12-18] — feat(db): SQL dumps as .sql / .sql.gz / .sql.zip (#244)
+- Issue #244 addressed on GitHub (branch `244-sql-dumps`, built on #243's `DELIMITER` splitter).
+- Core: `db/compress.rs` (gzip / zip `Sink` through `.telepad-part`; `read` by content with 4 GiB / 1 GiB / 2 GiB caps and a 1000:1 zip-bomb ratio; zip entries in memory only), `io.rs` (CSV / SQL exports compressed, import of `.gz` / `.zip`, `ExportDone` with sizes), `dump.rs` (Export database: MySQL `SHOW CREATE …` with `DELIMITER ;;` routines, triggers' own database name dropped from their head, bodies naming the database reported; PostgreSQL DDL from the catalog incl. sequences, identity / generated columns, constraints, indexes, views, functions, triggers; full values, binary as hex; read-only), `restore.rs` (Run SQL file: plan with kinds / dangers / database switches / client commands and `COPY … FROM stdin` data never sent; run with stop or go on, PostgreSQL one transaction with savepoints, Cancel between statements), `client.rs` (`text_rows`, `stream_rows`, `exec`, `enter`), `sql.rs` (resumable `Splitter`, MySQL `/*!…*/` kept as statements). `flate2` became a direct dependency.
+- App: `db_dump.rs` (forms, typed database name, Read-only refused, one file job at a time, zip entry chooser, SQL log entries); GUI: toolbar and tree menu items, Export database / Run SQL file / zip dialogs, compression in Export and Export result; runtime worker `stop` flag.
+- Verified: fmt, clippy `-D warnings`, `cargo test --workspace` (core 350, app 256, gui 26) incl. live round trips on MariaDB 11.8 and PostgreSQL 16 containers (`TELEPAD_TEST_MYSQL` / `TELEPAD_TEST_PG`: every object kind, binary, Unicode, generated / identity columns, stop / go on / cancel, one transaction). GUI driven through UI Automation on Windows 11 with throwaway data files against the MariaDB container: Export database → `.sql.gz`, Run SQL file into an empty database (16/16, identical rows and objects), typed name gate, Read-only gate, zip chooser, table export to `.sql.gz` and import back. Fixed while testing: the confirm box's placeholder looked like typed text.
+- Not verified: PostgreSQL through the GUI (My Computer did not list the test container; core live tests cover it), macOS / Linux GUI.
+
 ## [2026-12-18] — feat(db): SQL dumps as .sql / .sql.gz / .sql.zip — compressed table export / import, whole-database dump and Run SQL file restore
 - Issue #244 created on GitHub
 - Scope: db (database browser: `db/io.rs`, new `db/dump.rs`, database window)

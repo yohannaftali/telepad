@@ -7,9 +7,12 @@
 //! [`client`] (drivers), [`tunnel`] (ssh -L) and [`secret`] (OS password store).
 
 pub mod client;
+pub mod compress;
 pub mod ddl;
 pub mod detect;
+pub mod dump;
 pub mod io;
+pub mod restore;
 pub mod secret;
 pub mod sql;
 pub mod tunnel;

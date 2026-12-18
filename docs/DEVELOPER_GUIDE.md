@@ -452,6 +452,17 @@ crate (Windows Credential Manager, macOS Keychain, Linux Secret Service):
 Secrets are never written to `telepad.db`, `preference.db`, `history.db`, an export or a log.
 `db::Secret` prints as `***` in debug output, so it cannot end up in a log by accident.
 
+**Dumps and SQL files (#244).** *Export database* only reads (`db/dump.rs`: catalog queries,
+`SHOW CREATE …`, `SELECT`s through `Session::text_rows` / `Session::stream_rows`), so it runs on
+Read-only connections. *Run SQL file* is the one database path that sends arbitrary statements
+from a file; its gate is in `telepad-app/src/db_dump.rs`, not in the view: refused on Read-only
+connections, the file planned first without running anything (`db/restore.rs` `plan`: kinds,
+`sql::danger`, switches, client commands never sent), the target database name typed exactly,
+never from a refresh or the background. The worker's `stop` flag (Cancel) is checked between
+statements; PostgreSQL runs in one transaction (savepoints when it goes on past errors).
+Files are unpacked by `db/compress.rs` (content decides gzip / zip / plain; size and ratio
+caps; zip entries read in memory, never written to disk).
+
 ## The Portainer API
 
 `crates/telepad-core/src/portainer.rs` is a small, self-contained client; the app side is

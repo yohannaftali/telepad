@@ -43,7 +43,7 @@ and an effect enum, with an `update` that the main `update()` forwards to.
 
 | Feature | Model / Draft | Messages / Effects | Tests |
 |---|---|---|---|
-| Database windows | `db.rs`: `DbSession` / `DbDraft` | `DbMsg` / `DbEffect`, `DbJob` | `tests_db.rs` |
+| Database windows | `db.rs`: `DbSession` / `DbDraft`; `db_dump.rs` (#244: `DumpForm`, `RunFileView`, `SqlFile`, `ZipChoice`) | `DbMsg` / `DbEffect`, `DbJob` | `tests_db.rs` |
 | File windows | `files.rs`: `FileSession` / `FileDraft` | `FmMsg` / `FmEffect`, `FileOp` | `tests_files.rs` |
 | Editor | `editor.rs`: `FileEditor`, `EdTab` / `EdDraft` | `EdMsg` | `tests_editor.rs` |
 | Host Management | `hostsync.rs`: `HostSync` / `HostSyncDraft` | `HsMsg` / `HsEffect` | `tests_hostsync.rs` |

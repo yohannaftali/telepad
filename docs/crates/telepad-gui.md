@@ -37,7 +37,7 @@ outside libraries: [DEPENDENCIES.md](../DEPENDENCIES.md)
 | `src/main.rs` | Arguments (`--config`, `--db`, `--prefs`, `--history`, `--update-db`, `--open-ssh <alias>`); no console window in Windows release builds (`windows_subsystem = "windows"`) |
 | `src/app.rs` | `run()` opens the eframe window (title, size, icon); `TelepadApp` installs fonts, image loaders and themes; each frame: `runtime.frame()` → apply theme → `views::draw()` → `runtime.dispatch()` every returned `Msg`; `on_exit` flushes the writer threads |
 | `src/runtime.rs` | `Runtime`: executes `Effect`s and feeds results back as `Msg`s — see below |
-| `src/views/` | One module per screen (`panels`, `workspace`, `overview`, `detail`, `docker`, `database`, `files`, `text_editor`, `portainer`, `keys`, `mykeys`, `logins`, `strategy`, `host_sync`, `config` (#226), `security` (#235-#240), `certs` (#233, #234), …); `views::draw` is the entry point |
+| `src/views/` | One module per screen (`panels`, `workspace`, `overview`, `detail`, `docker`, `database` (+ `database_dump`: Export database / Run SQL file / zip chooser, #244), `files`, `text_editor`, `portainer`, `keys`, `mykeys`, `logins`, `strategy`, `host_sync`, `config` (#226), `security` (#235-#240), `certs` (#233, #234), …); `views::draw` is the entry point |
 | `src/table.rs` | The shared table component: columns, sort, filter row, value dropdown, pager, right-click menu, exports |
 | `src/widgets.rs` | Drawing helpers and colours: bars, status dot, action buttons by risk (`Act`), host right-click menu, light / dark visuals, `Palette`; sidebar rows (`nav_button`, `side_toggle`, `side_section`, #224); tabs (`tab`, `tab_bar`, `Palette::tab`, #225: every tab bar uses them) |
 | `src/editor_theme.rs` | Editor colour schemes (`SCHEMES`) |

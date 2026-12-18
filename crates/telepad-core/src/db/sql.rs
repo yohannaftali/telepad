@@ -50,68 +50,129 @@ pub fn table_path(engine: Engine, t: &TableRef) -> String {
 /// respected. MySQL / MariaDB scripts may change the terminator with the
 /// client command `DELIMITER <token>` (#243, routine dumps): it counts only as
 /// the first word of a statement, its line is never part of a range, and
-/// `DELIMITER ;` restores `;`.
+/// `DELIMITER ;` restores `;`. MySQL executable comments (`/*!40101 … */`)
+/// are statements, not comments.
 pub fn split_statements(engine: Engine, text: &str) -> Vec<Range<usize>> {
-    let b = text.as_bytes();
-    let mut out = Vec::new();
-    let mut start = 0;
-    let mut i = 0;
-    let mut delim: &[u8] = b";";
-    // Nothing but whitespace and comments since `start`.
-    let mut blank = true;
-    let push = |out: &mut Vec<Range<usize>>, s: usize, e: usize| {
-        let piece = &text[s..e];
-        let lead = piece.len() - piece.trim_start().len();
-        let trimmed = piece.trim();
-        if !strip_comments(engine, trimmed).trim().is_empty() {
-            out.push(s + lead..s + lead + trimmed.len());
-        }
-    };
-    while i < b.len() {
-        if blank
-            && engine == Engine::MySql
-            && let Some((token, end)) = delimiter_command(text, i)
-        {
-            push(&mut out, start, i);
-            delim = token.as_bytes();
-            i = end;
-            start = i;
-            continue;
-        }
-        if b[i..].starts_with(delim) {
-            push(&mut out, start, i);
-            i += delim.len();
-            start = i;
-            blank = true;
-            continue;
-        }
-        match b[i] {
-            b'\'' | b'"' | b'`' => {
-                i = skip_quoted(engine, b, i);
-                blank = false;
-            }
-            b'-' if b.get(i + 1) == Some(&b'-') => i = skip_line(b, i),
-            b'#' if engine == Engine::MySql => i = skip_line(b, i),
-            b'/' if b.get(i + 1) == Some(&b'*') => {
-                i = match text[i + 2..].find("*/") {
-                    Some(p) => i + 2 + p + 2,
-                    None => b.len(),
-                }
-            }
-            b'$' if engine == Engine::Postgres => {
-                i = skip_dollar(text, i);
-                blank = false;
-            }
-            c => {
-                if !c.is_ascii_whitespace() {
-                    blank = false;
-                }
-                i += 1;
-            }
+    Splitter::new(engine, text).collect()
+}
+
+/// [`split_statements`] one statement at a time; [`Splitter::skip_to`] jumps
+/// over text that is not SQL (the data of `COPY … FROM stdin`, #244).
+pub struct Splitter<'a> {
+    engine: Engine,
+    text: &'a str,
+    i: usize,
+    start: usize,
+    delim: &'a str,
+    /// Nothing but whitespace and comments since `start`.
+    blank: bool,
+}
+
+impl<'a> Splitter<'a> {
+    pub fn new(engine: Engine, text: &'a str) -> Self {
+        Self {
+            engine,
+            text,
+            i: 0,
+            start: 0,
+            delim: ";",
+            blank: true,
         }
     }
-    push(&mut out, start, b.len());
-    out
+
+    /// Go on from byte `pos` (a char boundary) as if a statement ended there.
+    pub fn skip_to(&mut self, pos: usize) {
+        let pos = pos.min(self.text.len());
+        self.i = pos;
+        self.start = pos;
+        self.blank = true;
+    }
+
+    /// The statement terminator in force (`;`, or what `DELIMITER` set).
+    pub fn delimiter(&self) -> &str {
+        self.delim
+    }
+
+    fn piece(&self, s: usize, e: usize) -> Option<Range<usize>> {
+        let piece = &self.text[s..e];
+        let lead = piece.len() - piece.trim_start().len();
+        let trimmed = piece.trim();
+        (!strip_comments(self.engine, trimmed).trim().is_empty())
+            .then(|| s + lead..s + lead + trimmed.len())
+    }
+}
+
+impl Iterator for Splitter<'_> {
+    type Item = Range<usize>;
+
+    fn next(&mut self) -> Option<Range<usize>> {
+        let (engine, text) = (self.engine, self.text);
+        let b = text.as_bytes();
+        while self.i < b.len() {
+            let i = self.i;
+            if self.blank
+                && engine == Engine::MySql
+                && let Some((token, end)) = delimiter_command(text, i)
+            {
+                let found = self.piece(self.start, i);
+                self.delim = token;
+                self.i = end;
+                self.start = end;
+                if found.is_some() {
+                    return found;
+                }
+                continue;
+            }
+            if b[i..].starts_with(self.delim.as_bytes()) {
+                let found = self.piece(self.start, i);
+                self.i = i + self.delim.len();
+                self.start = self.i;
+                self.blank = true;
+                if found.is_some() {
+                    return found;
+                }
+                continue;
+            }
+            self.i = match b[i] {
+                b'\'' | b'"' | b'`' => {
+                    self.blank = false;
+                    skip_quoted(engine, b, i)
+                }
+                b'-' if b.get(i + 1) == Some(&b'-') => skip_line(b, i),
+                b'#' if engine == Engine::MySql => skip_line(b, i),
+                b'/' if b.get(i + 1) == Some(&b'*') => {
+                    if engine == Engine::MySql && executable_comment(&b[i..]) {
+                        self.blank = false;
+                    }
+                    match text[i + 2..].find("*/") {
+                        Some(p) => i + 2 + p + 2,
+                        None => b.len(),
+                    }
+                }
+                b'$' if engine == Engine::Postgres => {
+                    self.blank = false;
+                    skip_dollar(text, i)
+                }
+                c => {
+                    if !c.is_ascii_whitespace() {
+                        self.blank = false;
+                    }
+                    i + 1
+                }
+            };
+        }
+        if self.start < b.len() {
+            let found = self.piece(self.start, b.len());
+            self.start = b.len();
+            return found;
+        }
+        None
+    }
+}
+
+/// `/*!` or `/*M!` (MariaDB): MySQL runs what is inside.
+fn executable_comment(b: &[u8]) -> bool {
+    b.starts_with(b"/*!") || b.starts_with(b"/*M!")
 }
 
 /// `DELIMITER <token>` starting at byte `i` (any case, followed by blanks and
@@ -204,11 +265,19 @@ fn strip_comments(engine: Engine, sql: &str) -> String {
             b'-' if b.get(i + 1) == Some(&b'-') => i = skip_line(b, i),
             b'#' if engine == Engine::MySql => i = skip_line(b, i),
             b'/' if b.get(i + 1) == Some(&b'*') => {
-                i = match sql[i + 2..].find("*/") {
-                    Some(p) => i + 2 + p + 2,
+                let end = match sql[i + 2..].find("*/") {
+                    Some(p) => i + 2 + p,
                     None => b.len(),
                 };
                 out.push(' ');
+                if engine == Engine::MySql && executable_comment(&b[i..]) {
+                    // `/*!40101 SET … */`: the version number is not SQL.
+                    let inner = sql[i + 2..end].trim_start_matches(['M', '!']);
+                    let inner = inner.trim_start_matches(|c: char| c.is_ascii_digit());
+                    out.push_str(&strip_comments(engine, inner));
+                    out.push(' ');
+                }
+                i = (end + 2).min(b.len());
             }
             b'$' if engine == Engine::Postgres => {
                 let end = skip_dollar(sql, i);
@@ -230,7 +299,7 @@ fn strip_comments(engine: Engine, sql: &str) -> String {
 }
 
 /// Upper-case words outside strings and comments.
-fn words(engine: Engine, sql: &str) -> Vec<String> {
+pub fn words(engine: Engine, sql: &str) -> Vec<String> {
     strip_comments(engine, sql)
         .split(|c: char| !(c.is_alphanumeric() || c == '_'))
         .filter(|w| !w.is_empty())
@@ -652,6 +721,33 @@ SELECT 1;
             pieces(MY, "DELIMITER §§\nSELECT 'é;'§§ SELECT 2 §§"),
             vec!["SELECT 'é;'", "SELECT 2"]
         );
+    }
+
+    #[test]
+    fn mysql_executable_comments_are_statements() {
+        let s = "/*!40101 SET NAMES utf8mb4 */;\n/* plain */;\n/*M!100616 SET NOTE_VERBOSITY=0 */;\n\
+                 DELIMITER ;;\n/*!50003 CREATE*/ /*!50003 TRIGGER t BEFORE INSERT ON x FOR EACH ROW BEGIN SET NEW.a = 1; END */;;\n\
+                 DELIMITER ;\nSELECT 1";
+        let p = pieces(MY, s);
+        assert_eq!(p.len(), 4, "{p:?}");
+        assert_eq!(p[0], "/*!40101 SET NAMES utf8mb4 */");
+        assert_eq!(first_keyword(MY, &p[0]), "SET");
+        assert_eq!(first_keyword(MY, &p[1]), "SET");
+        assert!(p[2].ends_with("SET NEW.a = 1; END */"));
+        assert_eq!(first_keyword(MY, &p[2]), "CREATE");
+        // PostgreSQL: still a comment.
+        assert!(pieces(PG, "/*!40101 SET x */;").is_empty());
+    }
+
+    #[test]
+    fn splitter_can_skip_text_that_is_not_sql() {
+        let s = "COPY t (a) FROM stdin;\nit's;data\n\\.\nSELECT 1;";
+        let mut sp = Splitter::new(PG, s);
+        assert_eq!(&s[sp.next().unwrap()], "COPY t (a) FROM stdin");
+        let end = s.find("\\.\n").unwrap() + 3;
+        sp.skip_to(end);
+        assert_eq!(&s[sp.next().unwrap()], "SELECT 1");
+        assert_eq!(sp.next(), None);
     }
 
     #[test]

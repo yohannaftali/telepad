@@ -193,6 +193,8 @@ enum FmOpOut {
 struct DbWorker {
     jobs: Sender<DbJob>,
     cancel: CancelSlot,
+    /// Cancel of a dump / Run SQL file (#244): stop between statements.
+    stop: Arc<AtomicBool>,
 }
 
 impl Runtime {
@@ -1707,13 +1709,16 @@ impl Runtime {
                 let ssh = self.ssh.clone()?;
                 let (jobs, inbox) = mpsc::channel::<DbJob>();
                 let slot: CancelSlot = Arc::new(Mutex::new(None));
+                let stop = Arc::new(AtomicBool::new(false));
                 if let Some(old) = self.db.insert(
                     id,
                     DbWorker {
                         jobs,
                         cancel: slot.clone(),
+                        stop: stop.clone(),
                     },
                 ) {
+                    old.stop.store(true, Ordering::Relaxed);
                     cancel(&old.cancel);
                 }
                 let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
@@ -1759,9 +1764,40 @@ impl Runtime {
                     }));
                     let mut session = session.with_cancel_slot(slot);
                     for job in inbox {
-                        // An export reports its progress while it pages (#139).
+                        stop.store(false, Ordering::Relaxed);
+                        // Exports, dumps and SQL files report their progress (#139, #244).
                         let msg = match job {
                             DbJob::Export { .. } => export_job(&mut session, id, job, &send),
+                            DbJob::Dump { spec, path } => {
+                                dump_job(&mut session, id, spec, path, &stop, &send)
+                            }
+                            DbJob::RunFile {
+                                database,
+                                schema,
+                                text,
+                                plan,
+                                opts,
+                            } => {
+                                let mut last = Instant::now();
+                                let result = telepad_core::db::restore::run(
+                                    &mut session,
+                                    (&database, &schema),
+                                    &text.0,
+                                    &plan,
+                                    opts,
+                                    &mut |p| {
+                                        if last.elapsed() >= Duration::from_millis(150) {
+                                            last = Instant::now();
+                                            send(Msg::Db(DbMsg::RunFileProgress {
+                                                id,
+                                                progress: *p,
+                                            }));
+                                        }
+                                    },
+                                    &stop,
+                                );
+                                DbMsg::RunFileDone { id, result }
+                            }
                             job => db_job(&mut session, id, job),
                         };
                         send(Msg::Db(msg));
@@ -1772,13 +1808,22 @@ impl Runtime {
             DbEffect::Export { id, name, mut job } => {
                 let picked = rfd::FileDialog::new().set_file_name(&name).save_file();
                 let Some(p) = picked else {
-                    return Some(Msg::Db(DbMsg::Exported {
-                        id,
-                        result: Err("cancelled-dialog".into()),
+                    let cancelled = "cancelled-dialog".to_string();
+                    return Some(Msg::Db(match job {
+                        DbJob::Dump { spec, .. } => DbMsg::Dumped {
+                            id,
+                            database: spec.database,
+                            result: Err(cancelled),
+                        },
+                        _ => DbMsg::Exported {
+                            id,
+                            result: Err(cancelled),
+                        },
                     }));
                 };
-                if let DbJob::Export { path, .. } = &mut job {
-                    *path = p;
+                match &mut job {
+                    DbJob::Export { path, .. } | DbJob::Dump { path, .. } => *path = p,
+                    _ => {}
                 }
                 self.run_db(DbEffect::Job { id, job })
             }
@@ -1801,10 +1846,6 @@ impl Runtime {
                         table: "query".into(),
                         ..Default::default()
                     };
-                    let file = path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default();
                     let result = Exporter::create(&path, engine, &t, &grid.columns, spec).and_then(
                         |mut x| match x.rows(&grid.rows, &grid.columns) {
                             Ok(()) => x.finish(),
@@ -1814,30 +1855,81 @@ impl Runtime {
                             }
                         },
                     );
-                    Msg::Db(DbMsg::Exported {
-                        id,
-                        result: result.map(|(r, c)| (r, c, file)),
-                    })
+                    Msg::Db(DbMsg::Exported { id, result })
                 });
                 None
             }
-            DbEffect::PickImport { id, engine, table } => {
-                let picked = rfd::FileDialog::new()
-                    .add_filter(
-                        "Table data",
-                        &["csv", "tsv", "txt", "sql", "xlsx", "xlsm", "xls", "ods"],
-                    )
-                    .pick_file()?;
+            DbEffect::PickImport {
+                id,
+                engine,
+                table,
+                path,
+                entry,
+            } => {
+                let picked = match path {
+                    Some(p) => p,
+                    None => rfd::FileDialog::new()
+                        .add_filter(
+                            "Table data",
+                            &[
+                                "csv", "tsv", "txt", "sql", "gz", "zip", "xlsx", "xlsm", "xls",
+                                "ods",
+                            ],
+                        )
+                        .add_filter("All files", &["*"])
+                        .pick_file()?,
+                };
                 self.background(move || {
+                    use telepad_core::db::compress::OpenError;
                     let name = picked
                         .file_name()
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_default();
-                    Msg::Db(DbMsg::ImportLoaded {
-                        id,
-                        result: telepad_core::db::io::read_import(&picked, engine, &table)
-                            .map(|f| (name, f)),
+                    let read = telepad_core::db::io::read_import(
+                        &picked,
+                        entry.as_deref(),
+                        engine,
+                        &table,
+                    );
+                    Msg::Db(match read {
+                        Err(OpenError::Choose(entries)) => DbMsg::ZipChoose {
+                            id,
+                            purpose: telepad_app::db_dump::ZipFor::Import,
+                            path: picked,
+                            entries,
+                        },
+                        Err(OpenError::Other(e)) => DbMsg::ImportLoaded { id, result: Err(e) },
+                        Ok(f) => {
+                            let name = match &entry {
+                                Some(e) => format!("{name} › {e}"),
+                                None => name,
+                            };
+                            DbMsg::ImportLoaded {
+                                id,
+                                result: Ok((name, f)),
+                            }
+                        }
                     })
+                });
+                None
+            }
+            DbEffect::PickRunFile {
+                id,
+                engine,
+                database,
+                schema,
+                path,
+                entry,
+            } => {
+                let picked = match path {
+                    Some(p) => p,
+                    None => rfd::FileDialog::new()
+                        .add_filter("SQL files", &["sql", "gz", "zip"])
+                        .add_filter("All files", &["*"])
+                        .pick_file()?,
+                };
+                self.background(move || {
+                    Msg::Db(read_sql_file(id, engine, database, schema, picked, entry))
                 });
                 None
             }
@@ -1871,6 +1963,7 @@ impl Runtime {
             }
             DbEffect::Cancel(id) => {
                 if let Some(w) = self.db.get(&id) {
+                    w.stop.store(true, Ordering::Relaxed);
                     let slot = w.cancel.clone();
                     thread::spawn(move || cancel(&slot));
                 }
@@ -1878,6 +1971,7 @@ impl Runtime {
             }
             DbEffect::Close(id) => {
                 if let Some(w) = self.db.remove(&id) {
+                    w.stop.store(true, Ordering::Relaxed);
                     let slot = w.cancel;
                     thread::spawn(move || cancel(&slot));
                 }
@@ -2561,6 +2655,15 @@ fn db_job(s: &mut Session, id: DbId, job: DbJob) -> DbMsg {
             id,
             result: Err("export runs on its own path".into()),
         },
+        DbJob::Dump { spec, .. } => DbMsg::Dumped {
+            id,
+            database: spec.database,
+            result: Err("a dump runs on its own path".into()),
+        },
+        DbJob::RunFile { .. } => DbMsg::RunFileDone {
+            id,
+            result: Err("a SQL file runs on its own path".into()),
+        },
         DbJob::Ddl {
             database,
             statements,
@@ -2626,6 +2729,15 @@ fn db_failed(id: DbId, job: DbJob) -> DbMsg {
             result: Err(GONE.into()),
         },
         DbJob::Export { .. } => DbMsg::Exported {
+            id,
+            result: Err(GONE.into()),
+        },
+        DbJob::Dump { spec, .. } => DbMsg::Dumped {
+            id,
+            database: spec.database,
+            result: Err(GONE.into()),
+        },
+        DbJob::RunFile { .. } => DbMsg::RunFileDone {
             id,
             result: Err(GONE.into()),
         },
@@ -2711,12 +2823,91 @@ fn export_job(s: &mut Session, id: DbId, job: DbJob, send: &dyn Fn(Msg)) -> DbMs
         }
         match ex {
             Some(x) => x.finish(),
-            None => Ok((0, 0)),
+            None => Ok(telepad_core::db::io::ExportDone {
+                file: name.clone(),
+                ..Default::default()
+            }),
         }
     })();
-    DbMsg::Exported {
+    DbMsg::Exported { id, result }
+}
+
+/// Whole-database dump (#244), its progress sent at most every 150 ms.
+fn dump_job(
+    s: &mut Session,
+    id: DbId,
+    spec: telepad_core::db::dump::DumpSpec,
+    path: std::path::PathBuf,
+    stop: &AtomicBool,
+    send: &dyn Fn(Msg),
+) -> DbMsg {
+    let mut last = Instant::now();
+    let result = telepad_core::db::dump::run(
+        s,
+        &spec,
+        &path,
+        &mut |p| {
+            if last.elapsed() >= Duration::from_millis(150) {
+                last = Instant::now();
+                send(Msg::Db(DbMsg::DumpProgress {
+                    id,
+                    progress: p.clone(),
+                }));
+            }
+        },
+        stop,
+    );
+    DbMsg::Dumped {
         id,
-        result: result.map(|(rows, cut)| (rows, cut, name)),
+        database: spec.database,
+        result,
+    }
+}
+
+/// Read and plan a SQL file for Run SQL file (#244); nothing runs.
+fn read_sql_file(
+    id: DbId,
+    engine: telepad_core::db::Engine,
+    database: String,
+    schema: String,
+    path: std::path::PathBuf,
+    entry: Option<String>,
+) -> DbMsg {
+    use telepad_app::db_dump::{SqlFile, SqlText, ZipFor};
+    use telepad_core::db::compress::{self, OpenError};
+    use telepad_core::db::restore;
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let read = compress::read(&path, entry.as_deref(), &[".sql"], restore::MAX_FILE_BYTES);
+    let result = match read {
+        Err(OpenError::Choose(entries)) => {
+            return DbMsg::ZipChoose {
+                id,
+                purpose: ZipFor::RunFile { database, schema },
+                path,
+                entries,
+            };
+        }
+        Err(OpenError::Other(e)) => Err(e),
+        Ok(o) => compress::text(o.bytes).map(|text| {
+            let plan = restore::plan(engine, &text);
+            SqlFile {
+                name,
+                inner: o.inner,
+                packing: o.packing.map(|p| p.title()).unwrap_or("plain").into(),
+                stored: o.stored,
+                text: SqlText(Arc::from(text)),
+                plan: Arc::new(plan),
+            }
+        }),
+    };
+    DbMsg::RunFileLoaded {
+        id,
+        database,
+        schema,
+        result,
     }
 }
 

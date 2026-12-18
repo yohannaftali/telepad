@@ -1,13 +1,16 @@
 //! Export and import of table data (#139): SQL `INSERT`s, CSV and Excel.
 //!
 //! Export writes rows batch by batch (the caller pages through the table)
-//! into `<file>.telepad-part`, renamed when complete. Import reads a file
-//! into rows, maps its columns to the table's and builds one `INSERT` per
-//! row with bound values; a SQL file is accepted only when every statement
-//! is an `INSERT` into the chosen table.
+//! into `<file>.telepad-part`, renamed when complete; CSV and SQL may be
+//! gzip / zip compressed (#244). Import reads a file (also `.gz` / `.zip`,
+//! recognised by content) into rows, maps its columns to the table's and
+//! builds one `INSERT` per row with bound values; a SQL file is taken only
+//! for its `INSERT`s into the chosen table.
 
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+
+use super::compress::{self, Compression, OpenError, Sink};
 
 use super::sql::{self, quote_ident, quote_str, table_path};
 use super::{Cell, Column, Engine, Statement, TableRef};
@@ -37,19 +40,35 @@ impl Format {
             Format::Xlsx => "xlsx",
         }
     }
-    /// By file name, for import.
+    /// By file name, for import; `.gz` / `.zip` after it are looked through
+    /// (`a.sql.gz` is SQL). A bare `.gz` / `.zip` is taken as SQL.
     pub fn of_path(p: &Path) -> Option<Format> {
-        match p
-            .extension()?
-            .to_string_lossy()
-            .to_ascii_lowercase()
-            .as_str()
-        {
-            "csv" | "tsv" | "txt" => Some(Format::Csv),
-            "sql" => Some(Format::Sql),
-            "xlsx" | "xlsm" | "xls" | "ods" => Some(Format::Xlsx),
+        let name = p.file_name()?.to_string_lossy().into_owned();
+        let (c, base) = Compression::of_name(&name);
+        let ext = Path::new(base)
+            .extension()
+            .map(|e| e.to_string_lossy().to_ascii_lowercase());
+        match ext.as_deref() {
+            Some("csv" | "tsv" | "txt") => Some(Format::Csv),
+            Some("sql") => Some(Format::Sql),
+            Some("xlsx" | "xlsm" | "xls" | "ods") if c == Compression::None => Some(Format::Xlsx),
+            _ if c != Compression::None => Some(Format::Sql),
             _ => None,
         }
+    }
+
+    /// Entries of a zip this format reads.
+    pub fn zip_exts(self) -> &'static [&'static str] {
+        match self {
+            Format::Csv => &[".csv", ".tsv", ".txt"],
+            Format::Sql => &[".sql"],
+            Format::Xlsx => &[],
+        }
+    }
+
+    /// Can be written gzip / zip compressed (Excel is a zip already).
+    pub fn compressible(self) -> bool {
+        self != Format::Xlsx
     }
 }
 
@@ -84,6 +103,39 @@ pub struct ExportSpec {
     pub create: Option<String>,
     /// Columns written, in order (the shown ones, or all).
     pub columns: Vec<String>,
+    /// CSV / SQL: gzip or zip (#244).
+    pub compression: Compression,
+}
+
+impl ExportSpec {
+    /// File name for `base` (`items` → `items.sql.gz`).
+    pub fn file_name(&self, base: &str) -> String {
+        format!(
+            "{base}.{}{}",
+            self.format.ext(),
+            self.compression().suffix()
+        )
+    }
+
+    /// The compression actually used (none for Excel).
+    pub fn compression(&self) -> Compression {
+        if self.format.compressible() {
+            self.compression
+        } else {
+            Compression::None
+        }
+    }
+}
+
+/// A finished export: rows written, values cut to the grid's size, the file
+/// name, and its size before / after compression.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExportDone {
+    pub rows: u64,
+    pub cut: u64,
+    pub file: String,
+    pub raw: u64,
+    pub stored: u64,
 }
 
 /// A spreadsheet would run a text cell that starts like a formula (#111):
@@ -98,8 +150,7 @@ fn defuse(s: &str) -> std::borrow::Cow<'_, str> {
 
 /// Writes an export. `rows` may be called many times (one page each).
 pub struct Exporter {
-    part: PathBuf,
-    target: PathBuf,
+    target: std::path::PathBuf,
     engine: Engine,
     table: TableRef,
     spec: ExportSpec,
@@ -112,8 +163,8 @@ pub struct Exporter {
 }
 
 enum Out {
-    Csv(Box<csv::Writer<std::fs::File>>),
-    Sql(std::io::BufWriter<std::fs::File>),
+    Csv(Box<csv::Writer<Sink>>),
+    Sql(Box<Sink>),
     Xlsx(Box<rust_xlsxwriter::Workbook>, u32),
 }
 
@@ -135,11 +186,11 @@ impl Exporter {
             return Err("No columns to export".into());
         }
         let names: Vec<&str> = pick.iter().map(|&i| grid_columns[i].as_str()).collect();
-        let part = PathBuf::from(format!("{}.telepad-part", target.display()));
         let err = |e: &dyn std::fmt::Display| format!("{}: {e}", target.display());
+        let entry = format!("{}.{}", table.table, spec.format.ext());
         let out = match spec.format {
             Format::Csv => {
-                let f = std::fs::File::create(&part).map_err(|e| err(&e))?;
+                let f = Sink::create(target, spec.compression(), &entry)?;
                 let mut w = csv::WriterBuilder::new()
                     .delimiter(if spec.semicolon { b';' } else { b',' })
                     .from_writer(f);
@@ -147,14 +198,13 @@ impl Exporter {
                 Out::Csv(Box::new(w))
             }
             Format::Sql => {
-                let f = std::fs::File::create(&part).map_err(|e| err(&e))?;
-                let mut w = std::io::BufWriter::new(f);
+                let mut w = Sink::create(target, spec.compression(), &entry)?;
                 writeln!(w, "-- Telepad export of {}\n", table_path(engine, table))
                     .map_err(|e| err(&e))?;
                 if let Some(c) = spec.create.as_ref().filter(|c| !c.trim().is_empty()) {
                     writeln!(w, "{};\n", c.trim().trim_end_matches(';')).map_err(|e| err(&e))?;
                 }
-                Out::Sql(w)
+                Out::Sql(Box::new(w))
             }
             Format::Xlsx => {
                 let mut wb = rust_xlsxwriter::Workbook::new();
@@ -172,7 +222,6 @@ impl Exporter {
             }
         };
         Ok(Self {
-            part,
             target: target.to_path_buf(),
             engine,
             table: table.clone(),
@@ -251,25 +300,52 @@ impl Exporter {
     }
 
     /// Finish the file and move it into place.
-    pub fn finish(self) -> Result<(u64, u64), String> {
+    pub fn finish(self) -> Result<ExportDone, String> {
         let err = |e: &dyn std::fmt::Display| format!("{}: {e}", self.target.display());
-        match self.out {
-            Out::Csv(mut w) => w.flush().map_err(|e| err(&e))?,
-            Out::Sql(mut w) => w.flush().map_err(|e| err(&e))?,
-            Out::Xlsx(mut wb, _) => wb.save(&self.part).map_err(|e| err(&e))?,
-        }
-        if self.target.exists() {
-            std::fs::remove_file(&self.target).map_err(|e| err(&e))?;
-        }
-        std::fs::rename(&self.part, &self.target).map_err(|e| err(&e))?;
-        Ok((self.rows, self.cut))
+        let written = match self.out {
+            Out::Csv(w) => w
+                .into_inner()
+                .map_err(|e| err(&e.error().to_string()))?
+                .finish()?,
+            Out::Sql(w) => (*w).finish()?,
+            Out::Xlsx(mut wb, _) => {
+                let part = format!("{}.telepad-part", self.target.display());
+                wb.save(&part).map_err(|e| err(&e))?;
+                if self.target.exists() {
+                    std::fs::remove_file(&self.target).map_err(|e| err(&e))?;
+                }
+                std::fs::rename(&part, &self.target).map_err(|e| err(&e))?;
+                let n = std::fs::metadata(&self.target)
+                    .map(|m| m.len())
+                    .unwrap_or_default();
+                compress::Written { raw: n, stored: n }
+            }
+        };
+        Ok(ExportDone {
+            rows: self.rows,
+            cut: self.cut,
+            file: self
+                .target
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            raw: written.raw,
+            stored: written.stored,
+        })
     }
 
     /// Give up: the part file goes.
     pub fn abort(self) {
-        let part = self.part.clone();
-        drop(self);
-        let _ = std::fs::remove_file(part);
+        match self.out {
+            Out::Csv(w) => {
+                if let Ok(s) = w.into_inner() {
+                    s.abort();
+                }
+            }
+            Out::Sql(w) => (*w).abort(),
+            Out::Xlsx(..) => {}
+        }
+        let _ = std::fs::remove_file(format!("{}.telepad-part", self.target.display()));
     }
 
     pub fn spec(&self) -> &ExportSpec {
@@ -293,14 +369,30 @@ pub struct ImportFile {
 /// Most rows one import takes (it runs in one transaction).
 pub const MAX_IMPORT_ROWS: usize = 200_000;
 
-/// Read a file for import into `table`.
-pub fn read_import(path: &Path, engine: Engine, table: &TableRef) -> Result<ImportFile, String> {
-    let format = Format::of_path(path)
-        .ok_or_else(|| "Choose a .csv, .tsv, .sql, .xlsx, .xls or .ods file".to_string())?;
+/// Most bytes a CSV / SQL import reads (after unpacking).
+pub const MAX_IMPORT_BYTES: u64 = 1 << 30;
+
+/// Read a file for import into `table`; `entry` picks the file inside a zip
+/// that holds several ([`OpenError::Choose`]).
+pub fn read_import(
+    path: &Path,
+    entry: Option<&str>,
+    engine: Engine,
+    table: &TableRef,
+) -> Result<ImportFile, OpenError> {
+    let format = Format::of_path(path).ok_or_else(|| {
+        "Choose a .csv, .tsv, .sql, .xlsx, .xls or .ods file (CSV / SQL also .gz / .zip)"
+            .to_string()
+    })?;
     let err = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    // Content decides: a CSV / SQL name may hide gzip or zip.
+    let text = |format: Format| -> Result<String, OpenError> {
+        let o = compress::read(path, entry, format.zip_exts(), MAX_IMPORT_BYTES)?;
+        Ok(compress::text(o.bytes).map_err(|e| err(&e))?)
+    };
     match format {
         Format::Csv => {
-            let text = std::fs::read_to_string(path).map_err(|e| err(&e))?;
+            let text = text(format)?;
             let first = text.lines().next().unwrap_or("");
             let delim = (*b"\t;,")
                 .into_iter()
@@ -309,7 +401,7 @@ pub fn read_import(path: &Path, engine: Engine, table: &TableRef) -> Result<Impo
             let mut r = csv::ReaderBuilder::new()
                 .delimiter(delim)
                 .flexible(true)
-                .from_reader(text.trim_start_matches('\u{feff}').as_bytes());
+                .from_reader(text.as_bytes());
             let headers: Vec<String> = r
                 .headers()
                 .map_err(|e| err(&e))?
@@ -325,7 +417,7 @@ pub fn read_import(path: &Path, engine: Engine, table: &TableRef) -> Result<Impo
                         .collect(),
                 );
                 if rows.len() > MAX_IMPORT_ROWS {
-                    return Err(format!("More than {MAX_IMPORT_ROWS} rows; split the file"));
+                    return Err(format!("More than {MAX_IMPORT_ROWS} rows; split the file").into());
                 }
             }
             Ok(ImportFile {
@@ -358,7 +450,7 @@ pub fn read_import(path: &Path, engine: Engine, table: &TableRef) -> Result<Impo
                         .collect(),
                 );
                 if rows.len() > MAX_IMPORT_ROWS {
-                    return Err(format!("More than {MAX_IMPORT_ROWS} rows; split the file"));
+                    return Err(format!("More than {MAX_IMPORT_ROWS} rows; split the file").into());
                 }
             }
             Ok(ImportFile {
@@ -369,7 +461,7 @@ pub fn read_import(path: &Path, engine: Engine, table: &TableRef) -> Result<Impo
             })
         }
         Format::Sql => {
-            let text = std::fs::read_to_string(path).map_err(|e| err(&e))?;
+            let text = text(format)?;
             let (statements, refused) = sql_inserts(engine, &text, table);
             Ok(ImportFile {
                 format,
@@ -477,7 +569,7 @@ mod tests {
         }
     }
 
-    fn dir(tag: &str) -> PathBuf {
+    fn dir(tag: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("telepad-io-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
@@ -516,7 +608,9 @@ mod tests {
         let p = d.join("a.csv");
         let mut e = Exporter::create(&p, Engine::MySql, &t(), &cols(), spec(Format::Csv)).unwrap();
         e.rows(&rows(), &cols()).unwrap();
-        assert_eq!(e.finish().unwrap(), (2, 0));
+        let done = e.finish().unwrap();
+        assert_eq!((done.rows, done.cut, done.file.as_str()), (2, 0, "a.csv"));
+        assert_eq!(done.raw, done.stored);
         let text = std::fs::read_to_string(&p).unwrap();
         assert_eq!(
             text,
@@ -538,7 +632,7 @@ mod tests {
         let mut e = Exporter::create(&p, Engine::MySql, &t(), &cols(), spec(Format::Xlsx)).unwrap();
         e.rows(&rows(), &cols()).unwrap();
         e.finish().unwrap();
-        let back = read_import(&p, Engine::MySql, &t()).unwrap();
+        let back = read_import(&p, None, Engine::MySql, &t()).unwrap();
         assert_eq!(back.headers, cols());
         assert_eq!(back.rows.len(), 2);
         assert_eq!(back.rows[0][1].as_deref(), Some("Widget, large"));
@@ -552,7 +646,7 @@ mod tests {
         let d = dir("import");
         let p = d.join("in.csv");
         std::fs::write(&p, "\u{feff}ID;Name;extra\n7;O'Brien;x\n8;;y\n").unwrap();
-        let f = read_import(&p, Engine::MySql, &t()).unwrap();
+        let f = read_import(&p, None, Engine::MySql, &t()).unwrap();
         assert_eq!(f.headers, ["ID", "Name", "extra"]);
         assert_eq!(f.rows[1][1], None, "an empty cell is NULL");
         let table_cols = vec![
@@ -574,6 +668,77 @@ mod tests {
         );
         assert_eq!(st[0].params, [Some("7".into()), Some("O'Brien".into())]);
         assert_eq!(st[1].params, [Some("8".into()), None]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// #244: SQL and CSV exports gzip / zip compressed, read back by content.
+    #[test]
+    fn compressed_exports_round_trip_through_import() {
+        let d = dir("gz");
+        let spec = |format, compression| ExportSpec {
+            format,
+            columns: cols(),
+            compression,
+            ..Default::default()
+        };
+        assert_eq!(
+            spec(Format::Sql, Compression::Gzip).file_name("items"),
+            "items.sql.gz"
+        );
+        assert_eq!(
+            spec(Format::Xlsx, Compression::Zip).file_name("items"),
+            "items.xlsx"
+        );
+        for (c, name) in [
+            (Compression::Gzip, "a.sql.gz"),
+            (Compression::Zip, "a.sql.zip"),
+        ] {
+            let p = d.join(name);
+            let mut e =
+                Exporter::create(&p, Engine::MySql, &t(), &cols(), spec(Format::Sql, c)).unwrap();
+            e.rows(&rows(), &cols()).unwrap();
+            let done = e.finish().unwrap();
+            assert_eq!(done.file, name);
+            assert!(done.raw > 0 && done.stored > 0);
+            let f = read_import(&p, None, Engine::MySql, &t()).unwrap();
+            assert_eq!(f.format, Format::Sql);
+            assert_eq!(f.statements.len(), 2);
+            assert!(f.refused.is_empty());
+        }
+        let p = d.join("b.csv.zip");
+        let mut e = Exporter::create(
+            &p,
+            Engine::MySql,
+            &t(),
+            &cols(),
+            spec(Format::Csv, Compression::Zip),
+        )
+        .unwrap();
+        e.rows(&rows(), &cols()).unwrap();
+        e.finish().unwrap();
+        let entries = compress::zip_entries(&p, Format::Csv.zip_exts()).unwrap();
+        assert_eq!(entries, ["items.csv"]);
+        let f = read_import(&p, None, Engine::MySql, &t()).unwrap();
+        assert_eq!(f.headers, cols());
+        assert_eq!(f.rows.len(), 2);
+        // Cancel: no file, no part file.
+        let p = d.join("c.sql.gz");
+        let mut e = Exporter::create(
+            &p,
+            Engine::MySql,
+            &t(),
+            &cols(),
+            spec(Format::Sql, Compression::Gzip),
+        )
+        .unwrap();
+        e.rows(&rows(), &cols()).unwrap();
+        e.abort();
+        assert!(!p.exists() && !d.join("c.sql.gz.telepad-part").exists());
+        assert_eq!(Format::of_path(Path::new("x.SQL.GZ")), Some(Format::Sql));
+        assert_eq!(Format::of_path(Path::new("x.csv.zip")), Some(Format::Csv));
+        assert_eq!(Format::of_path(Path::new("dump.zip")), Some(Format::Sql));
+        assert_eq!(Format::of_path(Path::new("x.xlsx.gz")), Some(Format::Sql));
+        assert_eq!(Format::of_path(Path::new("x.pdf")), None);
         let _ = std::fs::remove_dir_all(&d);
     }
 

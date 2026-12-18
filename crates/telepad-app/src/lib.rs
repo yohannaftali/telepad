@@ -11,6 +11,7 @@
 
 pub mod config;
 pub mod db;
+pub mod db_dump;
 pub mod editor;
 pub mod files;
 pub mod grid;
