@@ -230,6 +230,12 @@ pub struct DbSession {
     pub exporting: Option<u64>,
     /// The Import dialog (#139): the file read, waiting for Import.
     pub import: Option<ImportView>,
+    /// Export database running (#244): where it is.
+    pub dumping: Option<telepad_core::db::dump::DumpProgress>,
+    /// Run SQL file (#244): the file read, its preview, the run.
+    pub run_file: Option<crate::db_dump::RunFileView>,
+    /// A zip with several files: which one (#244).
+    pub zip_choice: Option<crate::db_dump::ZipChoice>,
 }
 
 /// The Export dialog (#139).
@@ -242,6 +248,8 @@ pub struct ExportForm {
     pub create: bool,
     /// Also the hidden columns.
     pub all_columns: bool,
+    /// CSV / SQL: gzip or zip (#244).
+    pub compression: telepad_core::db::compress::Compression,
 }
 
 /// A file read for import (#139).
@@ -400,6 +408,11 @@ pub struct DbDraft {
     /// (file column → table column, `None` = not imported).
     pub export: Option<ExportForm>,
     pub import_map: Vec<Option<String>>,
+    /// Export database form (#244).
+    pub dump: Option<crate::db_dump::DumpForm>,
+    /// Run SQL file (#244): the database name typed to confirm, and how.
+    pub run_typed: String,
+    pub run_opts: telepad_core::db::restore::RunOpts,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -458,6 +471,21 @@ pub enum DbJob {
         spec: telepad_core::db::io::ExportSpec,
         path: std::path::PathBuf,
     },
+    /// Whole-database dump into `path` (#244) → [`DbMsg::DumpProgress`]
+    /// …, [`DbMsg::Dumped`].
+    Dump {
+        spec: telepad_core::db::dump::DumpSpec,
+        path: std::path::PathBuf,
+    },
+    /// Run SQL file (#244) → [`DbMsg::RunFileProgress`] …,
+    /// [`DbMsg::RunFileDone`].
+    RunFile {
+        database: String,
+        schema: String,
+        text: crate::db_dump::SqlText,
+        plan: std::sync::Arc<telepad_core::db::restore::Plan>,
+        opts: telepad_core::db::restore::RunOpts,
+    },
     /// Rows of a file in one transaction (#139) → [`DbMsg::Imported`].
     Import {
         database: String,
@@ -499,8 +527,8 @@ pub enum DbEffect {
         id: DbId,
         job: DbJob,
     },
-    /// Save dialog, then [`DbJob::Export`] on the worker (#139); nothing
-    /// when the dialog is cancelled.
+    /// Save dialog, then [`DbJob::Export`] / [`DbJob::Dump`] on the worker
+    /// (#139, #244); nothing when the dialog is cancelled.
     Export {
         id: DbId,
         name: String,
@@ -515,11 +543,25 @@ pub enum DbEffect {
         grid: Grid,
         spec: telepad_core::db::io::ExportSpec,
     },
-    /// Open dialog and read the file (#139) → [`DbMsg::ImportLoaded`].
+    /// Open dialog and read the file (#139) → [`DbMsg::ImportLoaded`], or
+    /// [`DbMsg::ZipChoose`] for a zip with several files. `path` / `entry`:
+    /// no dialog, this file (and zip entry, #244).
     PickImport {
         id: DbId,
         engine: Engine,
         table: TableRef,
+        path: Option<std::path::PathBuf>,
+        entry: Option<String>,
+    },
+    /// Open dialog, read and plan a SQL file without running it (#244) →
+    /// [`DbMsg::RunFileLoaded`] or [`DbMsg::ZipChoose`].
+    PickRunFile {
+        id: DbId,
+        engine: Engine,
+        database: String,
+        schema: String,
+        path: Option<std::path::PathBuf>,
+        entry: Option<String>,
     },
     /// Hidden columns saved for this table (#138) → [`DbMsg::HiddenLoaded`].
     LoadHidden {
@@ -677,15 +719,68 @@ pub enum DbMsg {
         id: DbId,
         rows: u64,
     },
-    /// Ok((rows, values cut to the cell size, file)).
     Exported {
         id: DbId,
-        result: Result<(u64, u64, String), String>,
+        result: Result<telepad_core::db::io::ExportDone, String>,
     },
     /// Export the shown result of the Query tab (#139).
     ExportResult {
         id: DbId,
         format: telepad_core::db::io::Format,
+        compression: telepad_core::db::compress::Compression,
+    },
+    /// Export database… on a database (PostgreSQL: schema) of the tree (#244).
+    DumpOpen {
+        id: DbId,
+        database: String,
+        schema: String,
+    },
+    DumpClose(DbId),
+    /// Run the Export database form (a save dialog comes first).
+    DumpRun(DbId),
+    DumpProgress {
+        id: DbId,
+        progress: telepad_core::db::dump::DumpProgress,
+    },
+    Dumped {
+        id: DbId,
+        database: String,
+        result: Result<telepad_core::db::dump::DumpDone, String>,
+    },
+    /// Run SQL file… into a database (PostgreSQL: schema) (#244).
+    RunFileOpen {
+        id: DbId,
+        database: String,
+        schema: String,
+    },
+    RunFileLoaded {
+        id: DbId,
+        database: String,
+        schema: String,
+        result: Result<crate::db_dump::SqlFile, String>,
+    },
+    /// Run it (the database name must be typed).
+    RunFileRun(DbId),
+    RunFileProgress {
+        id: DbId,
+        progress: telepad_core::db::restore::RunProgress,
+    },
+    RunFileDone {
+        id: DbId,
+        result: Result<telepad_core::db::restore::RunDone, String>,
+    },
+    RunFileClose(DbId),
+    /// A zip holds several files (#244): ask which.
+    ZipChoose {
+        id: DbId,
+        purpose: crate::db_dump::ZipFor,
+        path: std::path::PathBuf,
+        entries: Vec<String>,
+    },
+    /// The entry picked (`None`: Cancel).
+    ZipPick {
+        id: DbId,
+        entry: Option<String>,
     },
     /// Pick a file to import (open dialog), then read it.
     ImportOpen(DbId),
@@ -733,8 +828,14 @@ pub enum DbMsg {
         id: DbId,
         shown: usize,
     },
-    /// Run this text (all, the selection or the current statement).
+    /// Run this text (all or the selection), split into statements.
     QueryRun {
+        id: DbId,
+        text: String,
+    },
+    /// Run the statement at the cursor as it is (not split again: its
+    /// `DELIMITER` context is gone, #243).
+    QueryRunOne {
         id: DbId,
         text: String,
     },
@@ -794,7 +895,7 @@ pub fn host_db_targets(alias: &str, report: &HostReport) -> Vec<DbTarget> {
     v
 }
 
-fn job(fx: &mut Vec<DbEffect>, id: DbId, job: DbJob) {
+pub(crate) fn job(fx: &mut Vec<DbEffect>, id: DbId, job: DbJob) {
     fx.push(DbEffect::Job { id, job });
 }
 
@@ -1472,11 +1573,12 @@ pub fn update(
                 semicolon: form.semicolon,
                 create,
                 columns,
+                compression: form.compression,
             };
             s.exporting = Some(0);
             fx.push(DbEffect::Export {
                 id,
-                name: format!("{}.{}", t.table, form.format.ext()),
+                name: spec.file_name(&t.table),
                 job: DbJob::Export {
                     table: t.clone(),
                     filter,
@@ -1488,7 +1590,11 @@ pub fn update(
                 },
             });
         }
-        DbMsg::ExportResult { format, .. } => {
+        DbMsg::ExportResult {
+            format,
+            compression,
+            ..
+        } => {
             let grid = s
                 .queries
                 .get(s.query_tab)
@@ -1501,15 +1607,17 @@ pub fn update(
                 return fx;
             }
             s.exporting = Some(0);
+            let spec = telepad_core::db::io::ExportSpec {
+                format,
+                columns: grid.columns.clone(),
+                compression,
+                ..Default::default()
+            };
             fx.push(DbEffect::ExportRows {
                 id,
-                name: format!("query.{}", format.ext()),
+                name: spec.file_name("query"),
                 engine: s.target.engine,
-                spec: telepad_core::db::io::ExportSpec {
-                    format,
-                    columns: grid.columns.clone(),
-                    ..Default::default()
-                },
+                spec,
                 grid,
             });
         }
@@ -1531,12 +1639,20 @@ pub fn update(
                     .unwrap_or_default(),
             };
             match result {
-                Ok((rows, cut, file)) => {
-                    let note = if cut > 0 {
+                Ok(done) => {
+                    let (rows, cut, file) = (done.rows, done.cut, done.file);
+                    let mut note = if cut > 0 {
                         format!(" ({cut} long value(s) are cut to 64 KiB, as in the grid)")
                     } else {
                         String::new()
                     };
+                    if done.stored < done.raw {
+                        note.push_str(&format!(
+                            " — {}, {} on disk",
+                            telepad_core::db::human_size(done.raw),
+                            telepad_core::db::human_size(done.stored)
+                        ));
+                    }
                     s.notice = Some(format!("Exported {rows} row(s) to {file}{note}"));
                     let run = RunningLog {
                         title: format!("Export {rows} row(s) to {file}"),
@@ -1572,6 +1688,8 @@ pub fn update(
                 id,
                 engine: s.target.engine,
                 table: t.clone(),
+                path: None,
+                entry: None,
             });
         }
         DbMsg::ImportLoaded { result, .. } => match result {
@@ -1884,44 +2002,18 @@ pub fn update(
             }
         }
         DbMsg::QueryRun { text, .. } => {
-            let tab = s.query_tab;
-            if s.queries.get(tab).is_none_or(|q| q.running) {
-                return fx;
-            }
-            let statements: Vec<String> = sql::split_statements(engine, &text)
+            let statements = sql::split_statements(engine, &text)
                 .into_iter()
                 .map(|r| text[r].to_string())
                 .collect();
-            if statements.is_empty() {
-                s.notice = Some("Nothing to run".into());
-                return fx;
-            }
-            if s.read_only
-                && let Some(w) = statements.iter().find(|st| !sql::is_read_only(engine, st))
-            {
-                s.queries[tab].results = vec![ResultSet {
-                    statement: w.clone(),
-                    error: Some(
-                        "Read-only is on: only SELECT, SHOW, DESCRIBE, EXPLAIN and WITH run. Switch Read-only off to change data."
-                            .into(),
-                    ),
-                    ..Default::default()
-                }];
-                return fx;
-            }
-            let reasons: Vec<String> = statements
-                .iter()
-                .filter_map(|st| sql::danger(engine, st))
-                .collect();
-            if reasons.is_empty() {
-                run_query(s, tab, statements, &mut fx);
-            } else {
-                s.confirm = Some(DbConfirm::Query {
-                    tab,
-                    statements,
-                    reasons,
-                });
-            }
+            query_run(s, engine, &mut fx, statements);
+        }
+        // The statement at the cursor (#243): already one statement (a
+        // routine body keeps its inner `;`), so it is not split again.
+        DbMsg::QueryRunOne { text, .. } => {
+            let text = text.trim().trim_end_matches(';').trim_end().to_string();
+            let statements = if text.is_empty() { vec![] } else { vec![text] };
+            query_run(s, engine, &mut fx, statements);
         }
         DbMsg::QueryDone { tab, results, .. } => {
             let (db, schema) = s.current.clone().unwrap_or_default();
@@ -1961,6 +2053,21 @@ pub fn update(
             }
         }
         DbMsg::Cancel(_) => fx.push(DbEffect::Cancel(id)),
+        m @ (DbMsg::DumpOpen { .. }
+        | DbMsg::DumpClose(_)
+        | DbMsg::DumpRun(_)
+        | DbMsg::DumpProgress { .. }
+        | DbMsg::Dumped { .. }
+        | DbMsg::RunFileOpen { .. }
+        | DbMsg::RunFileLoaded { .. }
+        | DbMsg::RunFileRun(_)
+        | DbMsg::RunFileProgress { .. }
+        | DbMsg::RunFileDone { .. }
+        | DbMsg::RunFileClose(_)
+        | DbMsg::ZipChoose { .. }
+        | DbMsg::ZipPick { .. }) => {
+            crate::db_dump::update(s, d, &mut fx, id, m);
+        }
         DbMsg::ConfirmCancel(_) => {
             s.confirm = None;
             d.typed.clear();
@@ -2335,6 +2442,15 @@ fn msg_id(msg: &DbMsg) -> DbId {
         | HiddenLoaded { id, .. }
         | ExportProgress { id, .. }
         | ExportResult { id, .. }
+        | DumpOpen { id, .. }
+        | DumpProgress { id, .. }
+        | Dumped { id, .. }
+        | RunFileOpen { id, .. }
+        | RunFileLoaded { id, .. }
+        | RunFileProgress { id, .. }
+        | RunFileDone { id, .. }
+        | ZipChoose { id, .. }
+        | ZipPick { id, .. }
         | Exported { id, .. }
         | ImportLoaded { id, .. }
         | Imported { id, .. }
@@ -2345,6 +2461,7 @@ fn msg_id(msg: &DbMsg) -> DbId {
         | QuerySelect { id, .. }
         | QueryResultTab { id, .. }
         | QueryRun { id, .. }
+        | QueryRunOne { id, .. }
         | QueryDone { id, .. }
         | NewTable { id, .. }
         | TruncateTable { id, .. }
@@ -2364,6 +2481,10 @@ fn msg_id(msg: &DbMsg) -> DbId {
         | ExportOpen(id)
         | ExportClose(id)
         | ExportRun(id)
+        | DumpClose(id)
+        | DumpRun(id)
+        | RunFileRun(id)
+        | RunFileClose(id)
         | ImportOpen(id)
         | ImportClose(id)
         | ImportRun(id)
@@ -2388,6 +2509,45 @@ fn msg_id(msg: &DbMsg) -> DbId {
     }
 }
 
+/// Run statements of the Query tab: Read-only refuses changes, dangerous
+/// statements ask first.
+fn query_run(s: &mut DbSession, engine: Engine, fx: &mut Vec<DbEffect>, statements: Vec<String>) {
+    let tab = s.query_tab;
+    if s.queries.get(tab).is_none_or(|q| q.running) {
+        return;
+    }
+    if statements.is_empty() {
+        s.notice = Some("Nothing to run".into());
+        return;
+    }
+    if s.read_only
+        && let Some(w) = statements.iter().find(|st| !sql::is_read_only(engine, st))
+    {
+        s.queries[tab].results = vec![ResultSet {
+            statement: w.clone(),
+            error: Some(
+                "Read-only is on: only SELECT, SHOW, DESCRIBE, EXPLAIN and WITH run. Switch Read-only off to change data."
+                    .into(),
+            ),
+            ..Default::default()
+        }];
+        return;
+    }
+    let reasons: Vec<String> = statements
+        .iter()
+        .filter_map(|st| sql::danger(engine, st))
+        .collect();
+    if reasons.is_empty() {
+        run_query(s, tab, statements, fx);
+    } else {
+        s.confirm = Some(DbConfirm::Query {
+            tab,
+            statements,
+            reasons,
+        });
+    }
+}
+
 /// What closing this window would throw away (#99), one line each.
 pub fn unsaved(s: &DbSession, d: &DbDraft) -> Vec<String> {
     let mut v = Vec::new();
@@ -2408,6 +2568,9 @@ pub fn unsaved(s: &DbSession, d: &DbDraft) -> Vec<String> {
     }
     if s.confirm.is_some() {
         v.push("SQL waiting for Run".into());
+    }
+    if s.run_file.as_ref().is_some_and(|r| r.done.is_none()) {
+        v.push("SQL file waiting for Run".into());
     }
     let typed = d.queries.iter().filter(|q| !q.trim().is_empty()).count();
     if typed > 0 {
@@ -2438,7 +2601,7 @@ pub fn log_matches(e: &LogEntry, filter: &str) -> bool {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn log_sql(
+pub(crate) fn log_sql(
     s: &mut DbSession,
     d: &DbDraft,
     fx: &mut Vec<DbEffect>,

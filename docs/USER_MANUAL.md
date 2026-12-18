@@ -2287,6 +2287,13 @@ cannot reach the database address, the dialog says so.
   **Run current statement** (Shift+F9 or Ctrl+Shift+Enter) runs the statement at the
   cursor. Statements run one after the other and stop at the first error, which shows the
   server's message and line. **Cancel** stops a running statement.
+- Statements end with `;`. On MySQL / MariaDB a line `DELIMITER <token>` (as in routine
+  dumps from HeidiSQL, `mysqldump --routines` or phpMyAdmin) changes the end mark until the
+  next `DELIMITER` line, so `CREATE PROCEDURE` / `FUNCTION` / `TRIGGER` / `EVENT` bodies with
+  `;` inside run as one statement; `DELIMITER ;` goes back to `;`. The `DELIMITER` lines are
+  read by Telepad and never sent to the server. It counts only as the first word of a
+  statement, never inside strings, comments or a statement. PostgreSQL has no `DELIMITER`
+  (use `$$` bodies).
 - `DROP`, `TRUNCATE`, `ALTER … DROP`, and `UPDATE` / `DELETE` without `WHERE` first show
   a confirmation with the statements.
 - Each statement's result is a tab: rows (up to 10 000 kept) or rows affected, with the
@@ -2315,19 +2322,86 @@ Closing the window, **Reconnect**, or quitting Telepad stops the SSH tunnel.
 - **Export…** (Data tab toolbar): **CSV** (header row, `,` or `;`; cells a spreadsheet would
   read as a formula get a leading `'`, numbers stay as they are), **SQL (INSERT)** (one
   `INSERT` per row with quoted names and values, optionally the `CREATE TABLE` first) or
-  **Excel (.xlsx)** (numbers as numbers). Rows: **Filtered rows (all pages)**, **Whole
+  **Excel (.xlsx)** (numbers as numbers). CSV and SQL can be **compressed**: **None**,
+  **gzip (.gz)** or **zip (.zip)** (one file `<table>.sql` / `<table>.csv` inside); the file
+  name follows (`items.sql.gz`), and the result says the size before and after compression. Rows: **Filtered rows (all pages)**, **Whole
   table** or **This page**; the shown columns (tick **Also the hidden columns** for all).
   A save dialog asks for the file; the export runs in the background page by page
   (*exporting… n rows*, **Cancel**), writes `<file>.telepad-part` and renames it when done.
   Values longer than 64 KiB are cut as in the grid; the result says how many.
-- **Export result** (Query tab) writes the shown result the same way.
+- **Export result** (Query tab) writes the shown result the same way (each format also as gzip
+  or zip).
 - **Import…** (not on Read-only connections): pick a CSV / TSV, Excel (`.xlsx`, `.xls`,
-  `.ods`; first sheet, first row = column names) or SQL file. The dialog maps each file
+  `.ods`; first sheet, first row = column names) or SQL file. CSV and SQL may be gzip or zip
+  compressed (`items.sql.gz`, `items.csv.zip`): Telepad looks at the file's first bytes, not
+  only its name. A zip with several matching files asks which one. A file that would unpack
+  to more than 1 GiB, or that unpacks more than 1000 times its size (a "zip bomb"), is
+  refused. The dialog maps each file
   column to a table column by name (change it, or *(skip)*), shows the first rows and the
   first `INSERT` statements with the values. A SQL file is taken only for its `INSERT
   INTO <this table>` statements; anything else is listed and left out. **Import** runs all
   rows in one transaction: the first error undoes everything and names the row.
 - Exports and imports are written to the SQL log.
+
+### Export database and Run SQL file
+
+Whole-database dumps and restores, like HeidiSQL's *Export database as SQL* / *Run SQL file*
+and `mysqldump` / `psql`. Both are on the window's toolbar (for the database chosen in the
+tree; PostgreSQL: the schema) and on a database's (PostgreSQL: schema's) right-click menu.
+
+**Export database…** reads only, so it also works on Read-only connections:
+
+- **Tables**: every base table of the database is ticked; untick the ones to leave out
+  (**All** / **None**).
+- **Write**: **Structure** (`CREATE TABLE` with indexes and foreign keys), **Data**
+  (`INSERT`s), **Views**, **Procedures and functions**, **Triggers** (of the ticked tables)
+  and, on MySQL / MariaDB, **Events**.
+- **Options**: **DROP … IF EXISTS before each CREATE** (a restore then replaces what exists),
+  **CREATE DATABASE and USE first** (PostgreSQL: **CREATE SCHEMA first**), **Keep DEFINER=**
+  (off: the file restores for any user), **Rows per INSERT** (1–10000, default 100; an
+  `INSERT` is also closed at 1 MiB).
+- **Compression**: None (`shop.sql`), gzip (`shop.sql.gz`, the default) or zip
+  (`shop.sql.zip`).
+
+A save dialog asks for the file; the export runs in the background with the table, rows and
+size on the toolbar and a **Cancel** button (a cancelled export leaves no file). Values are
+written whole (not cut at 64 KiB like the grid), binary data as hex, every character as it is.
+
+- MySQL / MariaDB files have no database name in them, so they restore into any database;
+  foreign key checks are off while they load, procedures / functions / triggers / events are
+  between `DELIMITER ;;` and `DELIMITER ;`, and the `mysql` client, HeidiSQL and **Run SQL
+  file** all read them. A trigger's own database name is taken off its head (so it lands where
+  the file goes); a routine, trigger or event whose *body* names the database keeps it, and the
+  result says which.
+- PostgreSQL files keep the schema name (`"sales"."orders"`): sequences, tables with their
+  primary / unique / check constraints, data, then indexes, foreign keys and sequence values,
+  views, functions and triggers; `INSERT`s, never `COPY`. `psql` and **Run SQL file** read them.
+- Objects the login may not read (a routine without the privilege) are left out and named in
+  the result.
+
+**Run SQL file…** (never on Read-only connections) restores a `.sql`, `.sql.gz` or `.sql.zip`
+into the chosen database. Nothing runs until you have seen the preview:
+
+- the file (packing, size on disk and unpacked), the number of statements and how many of
+  each kind (`CREATE TABLE`, `INSERT`, …);
+- in red, every statement that drops, empties or changes every row (`DROP`, `TRUNCATE`,
+  `DELETE` / `UPDATE` without `WHERE`), with its line;
+- lines that switch to or create another database (`USE`, `CREATE / DROP DATABASE`), with
+  **Leave out USE / CREATE / DROP DATABASE lines** (on: everything goes into the chosen
+  database);
+- client commands the server does not take — `psql`'s `\connect`, `\restrict`, …,
+  `COPY … FROM stdin` with its data (dump with `pg_dump --inserts`), `mysql`'s `source`, … —
+  listed and never sent;
+- the first statements.
+
+Then choose **Stop at the first error** or **Go on past errors** (they are listed with
+their line); on PostgreSQL **One transaction** (on: an error or Cancel undoes everything).
+MySQL / MariaDB commit each `CREATE` / `DROP` / `ALTER` on their own, so what ran before a stop
+stays. Type the database name and click **Run n statement(s)**. A progress bar shows the
+statements and failures; **Cancel** stops after the statement that runs. The result shows
+what ran, the rows, the errors, and the tree is read again. Files are read whole: at most
+2 GiB unpacked, UTF-8 text (binary values must be hex, e.g. `mysqldump --hex-blob`). Each run
+is one line in the SQL log (kinds, failed statements, never values).
 
 ### SQL log
 

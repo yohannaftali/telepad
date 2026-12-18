@@ -2,11 +2,27 @@
 
 Newest first.
 
+## [2026-12-18] — fix(db): Run current statement sends a routine block whole (#243)
+- Found by the owner's GUI check of #243: Run current statement inside `CREATE PROCEDURE … END` sent only the head (ERROR 1064): `statement_at` found the whole block, but the window then ran it through `QueryRun`, which split it again without its `DELIMITER` context.
+- New `DbMsg::QueryRunOne` (one statement, not split; same Read-only and danger checks, shared `query_run`); the Query tab's Run current statement uses it. Behaviour test in `tests_db.rs`.
+
+## [2026-12-18] — feat(db): SQL dumps as .sql / .sql.gz / .sql.zip (#244)
+- Issue #244 addressed on GitHub (branch `244-sql-dumps`, built on #243's `DELIMITER` splitter).
+- Core: `db/compress.rs` (gzip / zip `Sink` through `.telepad-part`; `read` by content with 4 GiB / 1 GiB / 2 GiB caps and a 1000:1 zip-bomb ratio; zip entries in memory only), `io.rs` (CSV / SQL exports compressed, import of `.gz` / `.zip`, `ExportDone` with sizes), `dump.rs` (Export database: MySQL `SHOW CREATE …` with `DELIMITER ;;` routines, triggers' own database name dropped from their head, bodies naming the database reported; PostgreSQL DDL from the catalog incl. sequences, identity / generated columns, constraints, indexes, views, functions, triggers; full values, binary as hex; read-only), `restore.rs` (Run SQL file: plan with kinds / dangers / database switches / client commands and `COPY … FROM stdin` data never sent; run with stop or go on, PostgreSQL one transaction with savepoints, Cancel between statements), `client.rs` (`text_rows`, `stream_rows`, `exec`, `enter`), `sql.rs` (resumable `Splitter`, MySQL `/*!…*/` kept as statements). `flate2` became a direct dependency.
+- App: `db_dump.rs` (forms, typed database name, Read-only refused, one file job at a time, zip entry chooser, SQL log entries); GUI: toolbar and tree menu items, Export database / Run SQL file / zip dialogs, compression in Export and Export result; runtime worker `stop` flag.
+- Verified: fmt, clippy `-D warnings`, `cargo test --workspace` (core 350, app 256, gui 26) incl. live round trips on MariaDB 11.8 and PostgreSQL 16 containers (`TELEPAD_TEST_MYSQL` / `TELEPAD_TEST_PG`: every object kind, binary, Unicode, generated / identity columns, stop / go on / cancel, one transaction). GUI driven through UI Automation on Windows 11 with throwaway data files against the MariaDB container: Export database → `.sql.gz`, Run SQL file into an empty database (16/16, identical rows and objects), typed name gate, Read-only gate, zip chooser, table export to `.sql.gz` and import back. Fixed while testing: the confirm box's placeholder looked like typed text.
+- Not verified: PostgreSQL through the GUI (My Computer did not list the test container; core live tests cover it), macOS / Linux GUI.
+
 ## [2026-12-18] — feat(db): SQL dumps as .sql / .sql.gz / .sql.zip — compressed table export / import, whole-database dump and Run SQL file restore
 - Issue #244 created on GitHub
 - Scope: db (database browser: `db/io.rs`, new `db/dump.rs`, database window)
 - Labels: enhancement
 - Owner decisions: both parts (compression for the #139 per-table export / import, and whole-database dump + restore); MySQL / MariaDB and PostgreSQL. Run SQL file widens the #52-#54 / #139 exception: any statement, only after a preview and the database name typed, never on Read-only.
+
+## [2026-12-18] — fix(db): DELIMITER in MySQL / MariaDB routine dumps (#243)
+- Issue #243 addressed on GitHub. `db/sql.rs` `split_statements`: on MySQL / MariaDB a `DELIMITER <token>` line (first word of a statement, any case) changes the terminator until the next one; its line is never sent; the token is cut from the statement. Strings, identifiers, comments and text inside a statement are not commands; PostgreSQL unchanged. Run, Run current statement, Read-only / danger checks, SQL log and SQL import (#139) all use the splitter.
+- Files: `crates/telepad-core/src/db/sql.rs`, `db/io.rs` (test), `db/client.rs` (live test), `crates/telepad-app/src/tests_db.rs`, `docs/USER_MANUAL.md`, `docs/crates/telepad-core.md`, `AGENTS.md`.
+- Verified: fmt, clippy `-D warnings`, `cargo test --workspace` (core 333, app 252, gui 26); live test against a throwaway MariaDB 11 container (`TELEPAD_TEST_MYSQL`): the dump creates the procedure, two `CALL`s update the row. Not verified yet: GUI (tester).
 
 ## [2026-12-18] — fix(db): Query tab fails on DELIMITER in MySQL / MariaDB routine dumps (ERROR 1064)
 - Issue #243 created on GitHub

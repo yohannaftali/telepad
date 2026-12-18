@@ -5690,6 +5690,7 @@ dependencies = [
  "csv",
  "ed25519-dalek",
  "encoding_rs",
+ "flate2",
  "hmac 0.12.1",
  "keyring",
  "miniz_oxide 0.8.9",

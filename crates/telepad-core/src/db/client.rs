@@ -177,7 +177,67 @@ fn my_cell(v: &Value) -> Cell {
     }
 }
 
-type TextRow = Vec<Option<String>>;
+/// One row of a catalog query, every value as text (`None` = NULL).
+pub type TextRow = Vec<Option<String>>;
+
+/// Takes the column names and a batch of rows of [`Session::stream_rows`].
+pub type RowSink<'a> = dyn FnMut(&[String], Vec<Vec<DumpValue>>) -> Result<(), String> + 'a;
+
+/// A value read whole for a dump (#244).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DumpValue {
+    Null,
+    /// A number, written without quotes.
+    Num(String),
+    Text(String),
+    /// Binary data (MySQL), written as a hex literal.
+    Bytes(Vec<u8>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ValueKind {
+    Num,
+    Text,
+    Binary,
+}
+
+fn my_kind(c: &mysql::Column) -> ValueKind {
+    use mysql::consts::ColumnType as T;
+    match c.column_type() {
+        T::MYSQL_TYPE_DECIMAL
+        | T::MYSQL_TYPE_NEWDECIMAL
+        | T::MYSQL_TYPE_TINY
+        | T::MYSQL_TYPE_SHORT
+        | T::MYSQL_TYPE_LONG
+        | T::MYSQL_TYPE_FLOAT
+        | T::MYSQL_TYPE_DOUBLE
+        | T::MYSQL_TYPE_LONGLONG
+        | T::MYSQL_TYPE_INT24
+        | T::MYSQL_TYPE_YEAR => ValueKind::Num,
+        T::MYSQL_TYPE_BIT | T::MYSQL_TYPE_GEOMETRY => ValueKind::Binary,
+        // charset 63 = binary: BINARY / VARBINARY / BLOB.
+        _ if c.character_set() == 63 => ValueKind::Binary,
+        _ => ValueKind::Text,
+    }
+}
+
+fn my_dump_value(v: Value, kind: ValueKind) -> DumpValue {
+    match v {
+        Value::NULL => DumpValue::Null,
+        Value::Bytes(b) => match kind {
+            ValueKind::Binary => DumpValue::Bytes(b),
+            ValueKind::Num => DumpValue::Num(String::from_utf8_lossy(&b).into_owned()),
+            ValueKind::Text => match String::from_utf8(b) {
+                Ok(s) => DumpValue::Text(s),
+                Err(e) => DumpValue::Bytes(e.into_bytes()),
+            },
+        },
+        Value::Int(_) | Value::UInt(_) | Value::Float(_) | Value::Double(_) => {
+            DumpValue::Num(my_text(&v).unwrap_or_default())
+        }
+        other => my_text(&other).map_or(DumpValue::Null, DumpValue::Text),
+    }
+}
 
 /// Prepared statement with parameters, every value as text.
 fn my_rows(conn: &mut Conn, q: &str, params: Vec<Value>) -> Result<Vec<TextRow>, String> {
@@ -1144,6 +1204,183 @@ impl Session {
         r.map_err(|e| self.fail(e))
     }
 
+    /// MariaDB rather than MySQL (dump headers, #244).
+    pub fn is_mariadb(&self) -> bool {
+        matches!(self.backend, Backend::MySql { mariadb: true, .. })
+    }
+
+    /// Rows of one catalog query as text (#244): MySQL `SHOW …` /
+    /// `information_schema` over the text protocol, PostgreSQL through the
+    /// simple query protocol (every value as text). Read-only queries only.
+    pub fn text_rows(&mut self, database: &str, q: &str) -> Result<Vec<TextRow>, String> {
+        let r = match self.engine() {
+            Engine::MySql => {
+                self.arm_mysql();
+                let conn = self.my().ok_or("no connection")?;
+                conn.query::<mysql::Row, _>(q)
+                    .map(|rows| {
+                        rows.into_iter()
+                            .map(|r| r.unwrap().iter().map(my_text).collect())
+                            .collect()
+                    })
+                    .map_err(|e| my_err(&e))
+            }
+            Engine::Postgres => self.pg(database).and_then(|c| {
+                c.simple_query(q)
+                    .map(|msgs| {
+                        msgs.iter()
+                            .filter_map(|m| match m {
+                                SimpleQueryMessage::Row(r) => Some(
+                                    (0..r.len()).map(|i| r.get(i).map(str::to_string)).collect(),
+                                ),
+                                _ => None,
+                            })
+                            .collect()
+                    })
+                    .map_err(|e| pg_err(&e, Some(q)))
+            }),
+        };
+        r.map_err(|e| self.fail(e))
+    }
+
+    /// Every row of `q` with full values (not cut like the grid), `batch` rows
+    /// at a time, for a dump (#244). MySQL streams the result; PostgreSQL
+    /// reads it through a cursor in a read-only transaction. Returns the rows.
+    pub fn stream_rows(
+        &mut self,
+        database: &str,
+        q: &str,
+        batch: usize,
+        f: &mut RowSink,
+    ) -> Result<u64, String> {
+        let batch = batch.max(1);
+        let r = match self.engine() {
+            Engine::MySql => {
+                self.arm_mysql();
+                let conn = self.my().ok_or("no connection")?;
+                (|| {
+                    let mut result = conn.query_iter(q).map_err(|e| my_err(&e))?;
+                    let mut total = 0u64;
+                    while let Some(set) = result.iter() {
+                        let cols = set.columns();
+                        let names: Vec<String> = cols
+                            .as_ref()
+                            .iter()
+                            .map(|c| c.name_str().into_owned())
+                            .collect();
+                        let kinds: Vec<ValueKind> = cols.as_ref().iter().map(my_kind).collect();
+                        let mut rows = Vec::with_capacity(batch);
+                        for row in set {
+                            let row = row.map_err(|e| my_err(&e))?;
+                            rows.push(
+                                row.unwrap()
+                                    .into_iter()
+                                    .zip(&kinds)
+                                    .map(|(v, k)| my_dump_value(v, *k))
+                                    .collect(),
+                            );
+                            if rows.len() >= batch {
+                                total += rows.len() as u64;
+                                f(&names, std::mem::take(&mut rows))?;
+                            }
+                        }
+                        if !rows.is_empty() {
+                            total += rows.len() as u64;
+                            f(&names, rows)?;
+                        }
+                    }
+                    Ok(total)
+                })()
+            }
+            Engine::Postgres => self.pg(database).and_then(|c| {
+                c.batch_execute(&format!(
+                    "BEGIN READ ONLY; DECLARE telepad_dump NO SCROLL CURSOR FOR {q}"
+                ))
+                .map_err(|e| pg_err(&e, Some(q)))?;
+                let fetch = format!("FETCH {batch} FROM telepad_dump");
+                let run = (|| {
+                    let mut total = 0u64;
+                    loop {
+                        let msgs = c.simple_query(&fetch).map_err(|e| pg_err(&e, None))?;
+                        let mut names = Vec::new();
+                        let mut rows = Vec::new();
+                        for m in msgs {
+                            match m {
+                                SimpleQueryMessage::RowDescription(cols) => {
+                                    names = cols.iter().map(|c| c.name().to_string()).collect();
+                                }
+                                SimpleQueryMessage::Row(r) => rows.push(
+                                    (0..r.len())
+                                        .map(|i| {
+                                            r.get(i).map_or(DumpValue::Null, |v| {
+                                                DumpValue::Text(v.to_string())
+                                            })
+                                        })
+                                        .collect(),
+                                ),
+                                _ => {}
+                            }
+                        }
+                        if rows.is_empty() {
+                            return Ok(total);
+                        }
+                        let n = rows.len();
+                        total += n as u64;
+                        f(&names, rows)?;
+                        if n < batch {
+                            return Ok(total);
+                        }
+                    }
+                })();
+                let end = if run.is_ok() { "COMMIT" } else { "ROLLBACK" };
+                let _ = c.batch_execute(end);
+                run
+            }),
+        };
+        r.map_err(|e| self.fail(e))
+    }
+
+    /// Select the database (PostgreSQL: and schema) for [`Session::exec`].
+    pub fn enter(&mut self, database: &str, schema: &str) -> Result<(), String> {
+        self.use_context(database, schema).map_err(|e| self.fail(e))
+    }
+
+    /// One statement of a SQL file (#244), any kind, results read and
+    /// dropped; the rows it changed. Cancel stops it.
+    pub fn exec(&mut self, database: &str, st: &str) -> Result<u64, String> {
+        let r = match self.engine() {
+            Engine::MySql => {
+                self.arm_mysql();
+                let conn = self.my().ok_or("no connection")?;
+                (|| {
+                    let mut result = conn.query_iter(st)?;
+                    let mut n = 0;
+                    while let Some(set) = result.iter() {
+                        n += set.affected_rows();
+                        for row in set {
+                            row?;
+                        }
+                    }
+                    Ok(n)
+                })()
+                .map_err(|e: mysql::Error| my_err(&e))
+            }
+            Engine::Postgres => self.pg(database).and_then(|c| {
+                c.simple_query(st)
+                    .map(|msgs| {
+                        msgs.iter()
+                            .map(|m| match m {
+                                SimpleQueryMessage::CommandComplete(n) => *n,
+                                _ => 0,
+                            })
+                            .sum()
+                    })
+                    .map_err(|e| pg_err(&e, Some(st)))
+            }),
+        };
+        r.map_err(|e| self.fail(e))
+    }
+
     /// Structure changes. PostgreSQL runs them in one transaction; MySQL
     /// commits each DDL statement on its own (the server does that anyway).
     pub fn ddl(&mut self, database: &str, statements: &[String]) -> Result<(), String> {
@@ -1256,7 +1493,7 @@ mod tests {
 /// 127.0.0.1 (CI starts MariaDB and PostgreSQL service containers). Skipped
 /// when unset. The tests create and drop a database `telepad_test`.
 #[cfg(test)]
-mod live {
+pub(crate) mod live {
     use super::*;
     use crate::db::sql::{delete_row, insert_row, update_row};
 
@@ -1288,6 +1525,417 @@ mod live {
 
     fn text(c: &Cell) -> &str {
         c.as_value().unwrap_or("NULL")
+    }
+
+    fn grid_of(s: &mut Session, db: &str, q: &str) -> Vec<Vec<Cell>> {
+        let r = s.run(db, "", &[q.to_string()]).remove(0);
+        assert!(r.error.is_none(), "{q}: {:?}", r.error);
+        r.grid.map(|g| g.rows).unwrap_or_default()
+    }
+
+    /// #244: dump a database with every kind of object to `.sql.gz`, restore
+    /// it into another database, compare.
+    #[test]
+    fn mysql_dump_and_restore_round_trip() {
+        use crate::db::{compress, dump, restore};
+        use std::sync::atomic::AtomicBool;
+        let Some((port, login)) = server("TELEPAD_TEST_MYSQL") else {
+            eprintln!("TELEPAD_TEST_MYSQL not set: skipped");
+            return;
+        };
+        let (mut s, _) = Session::login(None, port, Engine::MySql, login, false).unwrap();
+        let (src, dst) = ("telepad_dump_src", "telepad_dump_dst");
+        ok(&s.run("", "", &strings(&[
+            "DROP DATABASE IF EXISTS telepad_dump_src",
+            "DROP DATABASE IF EXISTS telepad_dump_dst",
+            "CREATE DATABASE telepad_dump_src",
+            "CREATE DATABASE telepad_dump_dst",
+            "CREATE TABLE telepad_dump_src.items (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(50) NOT NULL, \
+             note TEXT, photo BLOB, price DECIMAL(10,2), made DATETIME, flag BIT(1), total DECIMAL(12,2) AS (price * 2) STORED)",
+            "CREATE TABLE telepad_dump_src.parts (id INT PRIMARY KEY, item INT, \
+             CONSTRAINT fk_item FOREIGN KEY (item) REFERENCES telepad_dump_src.items (id))",
+            "INSERT INTO telepad_dump_src.items (name, note, photo, price, made, flag) VALUES \
+             ('alpha', 'it''s; \\\\ back\nline', 0x00FF10, 1.50, '2024-02-29 13:45:00', 1), \
+             ('DELIMITER //', NULL, NULL, NULL, NULL, 0), ('é ü 中', '', '', 0, NULL, NULL)",
+            "INSERT INTO telepad_dump_src.parts VALUES (1, 1), (2, 3)",
+            "CREATE VIEW telepad_dump_src.v_base AS SELECT id, name FROM telepad_dump_src.items",
+            "CREATE VIEW telepad_dump_src.v_top AS SELECT name FROM telepad_dump_src.v_base WHERE id > 1",
+            "CREATE PROCEDURE telepad_dump_src.rename_item(IN p_id INT, IN p_name VARCHAR(50)) \
+             BEGIN UPDATE items SET name = p_name WHERE id = p_id; SELECT ROW_COUNT(); END",
+            "CREATE FUNCTION telepad_dump_src.twice(x INT) RETURNS INT DETERMINISTIC RETURN x * 2",
+            "CREATE TRIGGER telepad_dump_src.items_bi BEFORE INSERT ON telepad_dump_src.items \
+             FOR EACH ROW BEGIN SET NEW.name = TRIM(NEW.name); END",
+            "CREATE EVENT telepad_dump_src.tidy ON SCHEDULE EVERY 1 DAY DISABLE \
+             DO DELETE FROM telepad_dump_src.parts WHERE id < 0",
+        ])));
+        let tables: Vec<String> = s
+            .tables(src, "")
+            .unwrap()
+            .into_iter()
+            .filter(|t| t.kind == TableKind::Table)
+            .map(|t| t.name)
+            .collect();
+        assert_eq!(tables, ["items", "parts"]);
+        let dir = std::env::temp_dir().join(format!("telepad-dump-live-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("shop.sql.gz");
+        let spec = dump::DumpSpec {
+            database: src.into(),
+            tables,
+            rows_per_insert: 2,
+            ..Default::default()
+        };
+        let stop = AtomicBool::new(false);
+        let mut ticks = 0;
+        let done = dump::run(&mut s, &spec, &path, &mut |_| ticks += 1, &stop).unwrap();
+        assert!(ticks > 0);
+        assert_eq!(
+            (
+                done.tables,
+                done.rows,
+                done.views,
+                done.routines,
+                done.triggers,
+                done.events
+            ),
+            (2, 5, 2, 2, 1, 1),
+            "{done:?}"
+        );
+        assert!(done.skipped.is_empty(), "{:?}", done.skipped);
+        assert!(done.stored < done.raw);
+        // The session's time zone is back.
+        let tz = grid_of(&mut s, "", "SELECT @@session.time_zone");
+        assert_ne!(tz[0][0].as_value(), Some("+00:00"));
+
+        let o = compress::read(&path, None, &[".sql"], restore::MAX_FILE_BYTES).unwrap();
+        let text = compress::text(o.bytes).unwrap();
+        // Only the comment and the event's body (reported) name the source.
+        assert_eq!(done.notes, ["event tidy"]);
+        assert!(
+            text.lines()
+                .filter(|l| !l.starts_with("--") && !l.starts_with("CREATE EVENT"))
+                .all(|l| !l.contains(src)),
+            "{text}"
+        );
+        let plan = restore::plan(Engine::MySql, &text);
+        assert!(plan.unsupported.is_empty(), "{:?}", plan.unsupported);
+        let r = restore::run(
+            &mut s,
+            (dst, ""),
+            &text,
+            &plan,
+            restore::RunOpts::default(),
+            &mut |_| {},
+            &stop,
+        )
+        .unwrap();
+        assert!(r.ok(), "{:?}\n{text}", r.failures);
+        for q in [
+            "SELECT id, name, note, HEX(photo), price, made, flag + 0, total FROM {db}.items ORDER BY id",
+            "SELECT * FROM {db}.parts ORDER BY id",
+            "SELECT * FROM {db}.v_top ORDER BY name",
+            "SELECT {db}.twice(21)",
+        ] {
+            assert_eq!(
+                grid_of(&mut s, "", &q.replace("{db}", src)),
+                grid_of(&mut s, "", &q.replace("{db}", dst)),
+                "{q}"
+            );
+        }
+        let rows = grid_of(
+            &mut s,
+            "",
+            "SELECT note FROM telepad_dump_dst.items WHERE id = 1",
+        );
+        assert_eq!(rows[0][0].as_value(), Some("it's; \\ back\nline"));
+        let n = |s: &mut Session, q: &str| text_of(&grid_of(s, "", q)[0][0]);
+        assert_eq!(
+            n(
+                &mut s,
+                "SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = 'telepad_dump_dst'"
+            ),
+            "1"
+        );
+        assert_eq!(
+            n(
+                &mut s,
+                "SELECT COUNT(*) FROM information_schema.EVENTS WHERE EVENT_SCHEMA = 'telepad_dump_dst'"
+            ),
+            "1"
+        );
+        assert_eq!(
+            n(
+                &mut s,
+                "SELECT COUNT(*) FROM information_schema.VIEWS WHERE TABLE_SCHEMA = 'telepad_dump_dst' \
+                       AND VIEW_DEFINITION LIKE '%telepad_dump_src%'"
+            ),
+            "0"
+        );
+        ok(&s.run(dst, "", &strings(&["CALL rename_item(2, 'beta')"])));
+        // The restored trigger trims new names.
+        ok(&s.run(
+            dst,
+            "",
+            &strings(&["INSERT INTO items (name) VALUES ('  gamma  ')"]),
+        ));
+        assert_eq!(
+            n(
+                &mut s,
+                "SELECT name FROM telepad_dump_dst.items WHERE id = 4"
+            ),
+            "gamma"
+        );
+
+        // Stop at the first error: a broken statement stops the run there.
+        let bad = "CREATE TABLE ok1 (a INT);\nCREATE TABLE broken (;\nCREATE TABLE ok2 (a INT);";
+        let p = restore::plan(Engine::MySql, bad);
+        let r = restore::run(
+            &mut s,
+            (dst, ""),
+            bad,
+            &p,
+            restore::RunOpts::default(),
+            &mut |_| {},
+            &stop,
+        )
+        .unwrap();
+        assert_eq!((r.ran, r.failed), (1, 1));
+        assert_eq!(r.failures[0].line, 2);
+        let go_on = restore::RunOpts {
+            stop_on_error: false,
+            ..Default::default()
+        };
+        let bad = bad.replace("ok1", "ok3").replace("ok2", "ok4");
+        let p = restore::plan(Engine::MySql, &bad);
+        let r = restore::run(&mut s, (dst, ""), &bad, &p, go_on, &mut |_| {}, &stop).unwrap();
+        assert_eq!((r.ran, r.failed), (2, 1));
+        // Cancel before it starts: nothing runs.
+        let stopped = AtomicBool::new(true);
+        let r = restore::run(
+            &mut s,
+            (dst, ""),
+            &text,
+            &plan,
+            restore::RunOpts::default(),
+            &mut |_| {},
+            &stopped,
+        )
+        .unwrap();
+        assert!(r.cancelled && r.ran == 0);
+
+        ok(&s.run(
+            "",
+            "",
+            &strings(&[
+                "DROP DATABASE telepad_dump_src",
+                "DROP DATABASE telepad_dump_dst",
+            ]),
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pg_dump_and_restore_round_trip() {
+        use crate::db::{compress, dump, restore};
+        use std::sync::atomic::AtomicBool;
+        let Some((port, login)) = server("TELEPAD_TEST_PG") else {
+            eprintln!("TELEPAD_TEST_PG not set: skipped");
+            return;
+        };
+        let (mut s, _) = Session::login(None, port, Engine::Postgres, login, false).unwrap();
+        let (src, dst) = ("telepad_dump_pg", "telepad_dump_pg2");
+        ok(&s.run(
+            "postgres",
+            "",
+            &strings(&[
+                "DROP DATABASE IF EXISTS telepad_dump_pg WITH (FORCE)",
+                "DROP DATABASE IF EXISTS telepad_dump_pg2 WITH (FORCE)",
+                "CREATE DATABASE telepad_dump_pg",
+                "CREATE DATABASE telepad_dump_pg2",
+            ]),
+        ));
+        ok(&s.run(src, "", &strings(&[
+            "CREATE SCHEMA sales",
+            "CREATE SEQUENCE sales.order_no START 100",
+            "CREATE TABLE sales.customers (id serial PRIMARY KEY, name text NOT NULL UNIQUE)",
+            "CREATE TABLE sales.orders (id integer GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, \
+             customer int REFERENCES sales.customers (id), note text DEFAULT 'n/a', data bytea, \
+             amount numeric(10,2) CHECK (amount >= 0), tags text[], meta jsonb, made timestamptz, \
+             total numeric GENERATED ALWAYS AS (amount * 2) STORED)",
+            "CREATE INDEX orders_note ON sales.orders (note)",
+            "INSERT INTO sales.customers (name) VALUES ('Acme; Ltd'), ('O''Brien \\ Co')",
+            "INSERT INTO sales.orders (customer, note, data, amount, tags, meta, made) VALUES \
+             (1, 'line\nbreak', '\\x00ff', 12.50, '{a,\"b c\"}', '{\"k\": [1, \"x\"]}', '2024-02-29 13:45:00+07'), \
+             (2, NULL, NULL, NULL, NULL, NULL, NULL), (1, 'é 中', '', 0, '{}', 'null', NULL)",
+            "SELECT nextval('sales.order_no')",
+            "SELECT nextval('sales.order_no')",
+            "CREATE VIEW sales.v_orders AS SELECT id, note FROM sales.orders",
+            "CREATE VIEW sales.v_top AS SELECT note FROM sales.v_orders WHERE id > 1",
+            "CREATE FUNCTION sales.touch() RETURNS trigger LANGUAGE plpgsql AS \
+             $$ BEGIN NEW.note := coalesce(NEW.note, 'x;y'); RETURN NEW; END $$",
+            "CREATE TRIGGER orders_touch BEFORE INSERT ON sales.orders FOR EACH ROW EXECUTE FUNCTION sales.touch()",
+        ])));
+        let tables: Vec<String> = s
+            .tables(src, "sales")
+            .unwrap()
+            .into_iter()
+            .filter(|t| t.kind == TableKind::Table)
+            .map(|t| t.name)
+            .collect();
+        assert_eq!(tables, ["customers", "orders"]);
+        let dir = std::env::temp_dir().join(format!("telepad-dump-pg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("crm.sales.sql.zip");
+        let spec = dump::DumpSpec {
+            database: src.into(),
+            schema: "sales".into(),
+            tables,
+            create_database: true,
+            compression: compress::Compression::Zip,
+            ..Default::default()
+        };
+        let stop = AtomicBool::new(false);
+        let done = dump::run(&mut s, &spec, &path, &mut |_| {}, &stop).unwrap();
+        assert_eq!(
+            (
+                done.tables,
+                done.rows,
+                done.views,
+                done.routines,
+                done.triggers
+            ),
+            (2, 5, 2, 1, 1),
+            "{done:?}"
+        );
+        let o = compress::read(&path, None, &[".sql"], restore::MAX_FILE_BYTES).unwrap();
+        assert_eq!(o.inner, "telepad_dump_pg.sql");
+        let text = compress::text(o.bytes).unwrap();
+        let plan = restore::plan(Engine::Postgres, &text);
+        assert!(plan.unsupported.is_empty(), "{:?}", plan.unsupported);
+        let r = restore::run(
+            &mut s,
+            (dst, ""),
+            &text,
+            &plan,
+            restore::RunOpts::default(),
+            &mut |_| {},
+            &stop,
+        )
+        .unwrap();
+        assert!(r.ok(), "{:?}\n{text}", r.failures);
+        for q in [
+            "SELECT id, customer, note, encode(data, 'hex'), amount, tags::text, meta::text, made, total \
+             FROM sales.orders ORDER BY id",
+            "SELECT * FROM sales.customers ORDER BY id",
+            "SELECT * FROM sales.v_top ORDER BY note",
+            "SELECT nextval('sales.order_no')",
+        ] {
+            assert_eq!(grid_of(&mut s, src, q), grid_of(&mut s, dst, q), "{q}");
+        }
+        // Identity and serial go on after the restored rows; the trigger fires.
+        ok(&s.run(
+            dst,
+            "",
+            &strings(&[
+                "INSERT INTO sales.customers (name) VALUES ('third')",
+                "INSERT INTO sales.orders (customer, note) VALUES (3, NULL)",
+            ]),
+        ));
+        let r = grid_of(
+            &mut s,
+            dst,
+            "SELECT id, note FROM sales.orders ORDER BY id DESC LIMIT 1",
+        );
+        assert_eq!(
+            (text_of(&r[0][0]), text_of(&r[0][1])),
+            ("4".to_string(), "x;y".to_string())
+        );
+        // One transaction: an error undoes the statements before it.
+        let bad = "CREATE TABLE sales.ok1 (a int);\nCREATE TABLE sales.broken (;";
+        let p = restore::plan(Engine::Postgres, bad);
+        let r = restore::run(
+            &mut s,
+            (dst, ""),
+            bad,
+            &p,
+            restore::RunOpts::default(),
+            &mut |_| {},
+            &stop,
+        )
+        .unwrap();
+        assert!(r.rolled_back && r.failed == 1);
+        let exists = grid_of(&mut s, dst, "SELECT to_regclass('sales.ok1')::text");
+        assert_eq!(exists[0][0], Cell::Null);
+        // Go on past errors inside the transaction (savepoints).
+        let go_on = restore::RunOpts {
+            stop_on_error: false,
+            ..Default::default()
+        };
+        let bad = "CREATE TABLE sales.ok2 (a int);\nCREATE TABLE sales.broken (;\nCREATE TABLE sales.ok3 (a int);";
+        let p = restore::plan(Engine::Postgres, bad);
+        let r = restore::run(&mut s, (dst, ""), bad, &p, go_on, &mut |_| {}, &stop).unwrap();
+        assert_eq!((r.ran, r.failed, r.rolled_back), (2, 1, false));
+        let exists = grid_of(&mut s, dst, "SELECT to_regclass('sales.ok3')::text");
+        assert_ne!(exists[0][0], Cell::Null, "ok3 was kept");
+
+        drop(s);
+        let Some((port, login)) = server("TELEPAD_TEST_PG") else {
+            return;
+        };
+        let (mut s, _) = Session::login(None, port, Engine::Postgres, login, false).unwrap();
+        ok(&s.run(
+            "postgres",
+            "",
+            &strings(&[
+                "DROP DATABASE telepad_dump_pg WITH (FORCE)",
+                "DROP DATABASE telepad_dump_pg2 WITH (FORCE)",
+            ]),
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn text_of(c: &Cell) -> String {
+        c.as_value().unwrap_or("NULL").to_string()
+    }
+
+    /// #243: a routine dump with `DELIMITER` runs through the splitter.
+    #[test]
+    fn mysql_delimiter_dump_creates_a_procedure() {
+        let Some((port, login)) = server("TELEPAD_TEST_MYSQL") else {
+            eprintln!("TELEPAD_TEST_MYSQL not set: skipped");
+            return;
+        };
+        let (mut s, _) = Session::login(None, port, Engine::MySql, login, false).unwrap();
+        let dump = "DROP DATABASE IF EXISTS telepad_test_243;\nCREATE DATABASE telepad_test_243;\n\
+                    CREATE TABLE telepad_test_243.user_role (id INT AUTO_INCREMENT PRIMARY KEY, user_id INT, role_id INT);\n\
+                    -- Dumping structure for procedure telepad_test_243.update_user_role\n\
+                    DELIMITER //\n\
+                    CREATE PROCEDURE telepad_test_243.`update_user_role`(IN `p_user_id` INT(10), IN `p_role_id` INT(10))\n\
+                    BEGIN\n    DECLARE v_id INT(10);\n\
+                    \x20   SELECT id INTO v_id FROM telepad_test_243.user_role WHERE user_id = p_user_id LIMIT 1;\n\
+                    \x20   IF v_id IS NULL THEN\n\
+                    \x20       INSERT INTO telepad_test_243.user_role (user_id, role_id) VALUES (p_user_id, p_role_id);\n\
+                    \x20   ELSE\n        UPDATE telepad_test_243.user_role SET role_id = p_role_id WHERE id = v_id;\n\
+                    \x20   END IF;\nEND//\nDELIMITER ;\n\
+                    CALL telepad_test_243.update_user_role(7, 1);\n\
+                    CALL telepad_test_243.update_user_role(7, 2);\n";
+        let statements: Vec<String> = crate::db::sql::split_statements(Engine::MySql, dump)
+            .into_iter()
+            .map(|r| dump[r].to_string())
+            .collect();
+        assert_eq!(statements.len(), 6);
+        ok(&s.run("", "", &statements));
+        let r = s
+            .run(
+                "",
+                "",
+                &strings(&["SELECT role_id FROM telepad_test_243.user_role"]),
+            )
+            .remove(0);
+        let g = r.grid.as_ref().unwrap();
+        assert_eq!(g.rows.len(), 1);
+        assert_eq!(text(&g.rows[0][0]), "2");
+        ok(&s.run("", "", &strings(&["DROP DATABASE telepad_test_243"])));
     }
 
     #[test]

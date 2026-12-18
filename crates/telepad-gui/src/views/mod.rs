@@ -8,6 +8,7 @@ mod cluster;
 mod config;
 mod confirm;
 mod database;
+mod database_dump;
 mod detail;
 mod docker;
 mod docker_overview;

@@ -52,6 +52,7 @@ pub fn db_page(ui: &mut egui::Ui, m: &Model, d: &mut Drafts, id: DbId, out: &mut
     viewer(ui, dr);
     export_dialog(ui, s, dr, out);
     import_dialog(ui, s, dr, out);
+    super::database_dump::dialogs(ui, s, dr, out);
 }
 
 /// Export… (#139): format, which rows, columns.
@@ -76,6 +77,15 @@ fn export_dialog(ui: &mut egui::Ui, s: &DbSession, d: &mut DbDraft, out: &mut Ve
         ui.strong("Format");
         for x in Format::ALL {
             ui.radio_value(&mut f.format, x, x.title());
+        }
+        if f.format.compressible() {
+            ui.add_space(4.0);
+            ui.strong("Compression");
+            ui.horizontal(|ui| {
+                for c in telepad_core::db::compress::Compression::ALL {
+                    ui.radio_value(&mut f.compression, c, c.title());
+                }
+            });
         }
         ui.add_space(4.0);
         ui.strong("Rows");
@@ -445,6 +455,7 @@ fn browser(
             {
                 send(out, DbMsg::Reconnect(id));
             }
+            super::database_dump::toolbar(ui, s, out);
         });
     });
     egui::Panel::bottom(("db-status", id)).show(ui, |ui| {
@@ -640,6 +651,7 @@ fn node_menu(ui: &mut egui::Ui, s: &DbSession, db: &str, schema: &str, out: &mut
         );
         ui.close();
     }
+    super::database_dump::node_items(ui, s, db, schema, out);
     if ui.button(il(icons::REFRESH, "Refresh")).clicked() {
         if schema.is_empty() {
             send(
@@ -2247,7 +2259,7 @@ fn query_tab(
         {
             send(
                 out,
-                DbMsg::QueryRun {
+                DbMsg::QueryRunOne {
                     id,
                     text: c.clone(),
                 },
@@ -2306,10 +2318,27 @@ fn query_tab(
     if let Some(g) = &r.grid {
         ui.horizontal(|ui| {
             ui.menu_button(il(icons::EXPORT, "Export result"), |ui| {
+                use telepad_core::db::compress::Compression;
                 for f in telepad_core::db::io::Format::ALL {
-                    if ui.button(f.title()).clicked() {
-                        send(out, DbMsg::ExportResult { id, format: f });
-                        ui.close();
+                    for c in Compression::ALL {
+                        if c != Compression::None && !f.compressible() {
+                            continue;
+                        }
+                        let label = match c {
+                            Compression::None => f.title().to_string(),
+                            c => format!("{}, {}", f.title(), c.title()),
+                        };
+                        if ui.button(label).clicked() {
+                            send(
+                                out,
+                                DbMsg::ExportResult {
+                                    id,
+                                    format: f,
+                                    compression: c,
+                                },
+                            );
+                            ui.close();
+                        }
                     }
                 }
             });
