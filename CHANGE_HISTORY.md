@@ -2,6 +2,12 @@
 
 Newest first.
 
+## [2026-12-18] — feat(db): SQL dumps as .sql / .sql.gz / .sql.zip — compressed table export / import, whole-database dump and Run SQL file restore
+- Issue #244 created on GitHub
+- Scope: db (database browser: `db/io.rs`, new `db/dump.rs`, database window)
+- Labels: enhancement
+- Owner decisions: both parts (compression for the #139 per-table export / import, and whole-database dump + restore); MySQL / MariaDB and PostgreSQL. Run SQL file widens the #52-#54 / #139 exception: any statement, only after a preview and the database name typed, never on Read-only.
+
 ## [2026-12-18] — fix(db): DELIMITER in MySQL / MariaDB routine dumps (#243)
 - Issue #243 addressed on GitHub. `db/sql.rs` `split_statements`: on MySQL / MariaDB a `DELIMITER <token>` line (first word of a statement, any case) changes the terminator until the next one; its line is never sent; the token is cut from the statement. Strings, identifiers, comments and text inside a statement are not commands; PostgreSQL unchanged. Run, Run current statement, Read-only / danger checks, SQL log and SQL import (#139) all use the splitter.
 - Files: `crates/telepad-core/src/db/sql.rs`, `db/io.rs` (test), `db/client.rs` (live test), `crates/telepad-app/src/tests_db.rs`, `docs/USER_MANUAL.md`, `docs/crates/telepad-core.md`, `AGENTS.md`.
