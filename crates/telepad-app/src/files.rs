@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use telepad_core::config::{HostEntry, LOCAL_ALIAS};
+use telepad_core::db::Secret;
 use telepad_core::db::human_size;
 use telepad_core::files::batch;
 use telepad_core::files::between::{Job, Outcome};
@@ -23,7 +24,7 @@ use telepad_core::files::transfer::{
 };
 use telepad_core::files::undo::Change;
 use telepad_core::files::{Entry, Kind, Space, local_join, local_parent, sftp, trash};
-use telepad_core::files::{checksum, usage};
+use telepad_core::files::{archive, checksum, usage};
 
 use telepad_core::history::{Entry as LogEntry, Kind as LogKind, Outcome as LogOutcome};
 
@@ -92,6 +93,68 @@ pub struct Pane {
     /// Folder sizes asked for with Calculate size (#259), until the next
     /// listing.
     pub sizes: BTreeMap<String, FolderSize>,
+    /// An archive shown as a read-only folder (#258); `path` stays the
+    /// folder it is in.
+    pub archive: Option<InArchive>,
+    /// Archive work on this pane: the loading screen (#258).
+    pub busy: Option<Busy>,
+}
+
+/// An archive open in a pane (#258).
+#[derive(Debug, Clone, PartialEq)]
+pub struct InArchive {
+    pub name: String,
+    /// The archive on its side.
+    pub path: String,
+    /// Its copy on this computer (the archive itself there).
+    pub local: String,
+    pub index: Arc<archive::Index>,
+    /// The folder shown inside it.
+    pub inside: String,
+    /// The pane's folder, shown again on close.
+    pub folder: String,
+}
+
+/// What a pane's loading screen shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Busy {
+    pub what: String,
+    /// Bytes so far.
+    pub done: u64,
+    pub total: Option<u64>,
+}
+
+/// Where an extraction goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExtractTo {
+    /// The folder the archive is in.
+    Here,
+    /// Ask for a folder of this computer.
+    Pick,
+    Folder(Side, String),
+}
+
+/// An extraction for the runtime.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExtractJob {
+    pub name: String,
+    pub local: String,
+    pub index: Arc<archive::Index>,
+    pub inside: String,
+    /// Names in `inside`; empty = all.
+    pub picked: Vec<String>,
+    pub to: Side,
+    pub dest: String,
+}
+
+/// The extraction under way in a window.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Extraction {
+    pub job: ExtractJob,
+    pub plan: Option<archive::Plan>,
+    /// Only for this extraction, never stored.
+    pub password: Option<Secret>,
+    pub running: bool,
 }
 
 /// A folder's size in the Size column (#259).
@@ -352,6 +415,20 @@ pub enum DialogKind {
     /// Several items by rule (#257); the rules are in the draft.
     BatchRename {
         items: Vec<Entry>,
+    },
+    /// Name and format of a new archive of `items` (#258).
+    Compress {
+        items: Vec<String>,
+    },
+    /// The password of an encrypted zip.
+    ArchivePassword {
+        name: String,
+    },
+    /// Files an extraction would replace: Overwrite / Skip / Newer only.
+    ArchiveExisting {
+        existing: Vec<String>,
+        files: usize,
+        bytes: u64,
     },
     /// Folders are about to be moved to or from a host.
     MoveFolders(Relocate),
@@ -618,6 +695,8 @@ pub struct FileSession {
     pub search: Option<SearchView>,
     /// The Disk use tab (#259).
     pub usage: Option<UsageView>,
+    /// The extraction asked for or running (#258).
+    pub extraction: Option<Extraction>,
     next_usage: u64,
     next_search: u64,
     /// The preview shown (#252) and the number of the last one asked for.
@@ -646,7 +725,7 @@ impl FileSession {
             Side::Remote => &self.remote,
         }
     }
-    fn pane_mut(&mut self, side: Side) -> &mut Pane {
+    pub(crate) fn pane_mut(&mut self, side: Side) -> &mut Pane {
         match side {
             Side::Local => &mut self.local,
             Side::Remote => &mut self.remote,
@@ -839,6 +918,10 @@ pub struct FileDraft {
     pub show_usage: bool,
     /// The value pasted in Properties to compare the checksums with.
     pub expected_sum: String,
+    /// The password typed for an encrypted zip (#258); emptied once used.
+    pub archive_password: Secret,
+    /// Compress makes a .tar.gz, not a .zip.
+    pub compress_tar: bool,
     pub search_text: String,
     pub search_wait: Option<(String, Instant)>,
     /// The search box takes the keys when it is next drawn.
@@ -888,7 +971,7 @@ impl FileDraft {
         self.typed.clear();
     }
     /// Select only `name` and put the cursor on it.
-    fn select_one(&mut self, side: Side, name: &str) {
+    pub(crate) fn select_one(&mut self, side: Side, name: &str) {
         self.clear_selection(side);
         self.selected_mut(side).insert(name.to_string());
         self.anchor.insert(side, name.to_string());
@@ -1351,6 +1434,67 @@ pub enum FmMsg {
     PreviewOpenApp(FmId),
     PreviewReveal(FmId),
     /// Open the Search tab for a pane's folder (#253).
+    /// Open a file as a read-only folder (#258).
+    ArchiveOpen {
+        id: FmId,
+        side: Side,
+        name: String,
+    },
+    ArchiveOpened {
+        id: FmId,
+        side: Side,
+        path: String,
+        then: Option<ExtractTo>,
+        result: Result<(String, Arc<archive::Index>), String>,
+    },
+    ArchiveClose {
+        id: FmId,
+        side: Side,
+    },
+    /// The selection of the open archive, or the selected archive.
+    ArchiveExtract {
+        id: FmId,
+        side: Side,
+        to: ExtractTo,
+    },
+    /// The folder chosen for Extract to…
+    ArchivePicked {
+        id: FmId,
+        side: Side,
+        dest: Option<String>,
+    },
+    ArchivePlanned {
+        id: FmId,
+        result: Result<archive::Plan, String>,
+    },
+    /// The answer about existing files; `None`: cancel.
+    ArchiveDecide {
+        id: FmId,
+        decision: Option<archive::Decision>,
+    },
+    ArchiveProgress {
+        id: FmId,
+        side: Side,
+        done: u64,
+    },
+    ArchiveCancel {
+        id: FmId,
+    },
+    ArchiveDone {
+        id: FmId,
+        result: Result<archive::Report, String>,
+    },
+    /// Compress the selection into an archive.
+    CompressAsk {
+        id: FmId,
+        side: Side,
+    },
+    Compressed {
+        id: FmId,
+        side: Side,
+        name: String,
+        result: Result<archive::Report, String>,
+    },
     /// Calculate size of the selected folders (#259).
     CalcSizes {
         id: FmId,
@@ -1700,6 +1844,43 @@ pub enum FmEffect {
     },
     /// Search → [`FmMsg::SearchFound`]…, [`FmMsg::SearchDone`]; a search
     /// still running in this window stops.
+    /// Copy an archive here when it is on a host, read its index →
+    /// [`FmMsg::ArchiveOpened`] (with [`FmMsg::ArchiveProgress`]).
+    ArchiveOpen {
+        id: FmId,
+        side: Side,
+        path: String,
+        size: u64,
+        then: Option<ExtractTo>,
+    },
+    /// Plan and look for existing files → [`FmMsg::ArchivePlanned`].
+    ArchivePlan {
+        id: FmId,
+        job: ExtractJob,
+    },
+    /// → [`FmMsg::ArchiveDone`].
+    ArchiveExtract {
+        id: FmId,
+        job: ExtractJob,
+        plan: Arc<archive::Plan>,
+        password: Option<Secret>,
+        decision: archive::Decision,
+    },
+    /// → [`FmMsg::Compressed`], written through `.telepad-part`.
+    Compress {
+        id: FmId,
+        side: Side,
+        dir: String,
+        names: Vec<String>,
+        name: String,
+        format: archive::Format,
+    },
+    ArchiveCancel(FmId),
+    /// A folder of this computer → [`FmMsg::ArchivePicked`].
+    PickFolder {
+        id: FmId,
+        side: Side,
+    },
     /// Sizes of folders in `dir` → one [`FmMsg::SizeDone`] each.
     Sizes {
         id: FmId,
@@ -1843,7 +2024,13 @@ pub enum FmEffect {
     },
 }
 
-fn list(fx: &mut Vec<FmEffect>, s: &mut FileSession, d: &mut FileDraft, side: Side, path: String) {
+pub(crate) fn list(
+    fx: &mut Vec<FmEffect>,
+    s: &mut FileSession,
+    d: &mut FileDraft,
+    side: Side,
+    path: String,
+) {
     let p = s.pane_mut(side);
     p.loading = true;
     p.error = None;
@@ -2232,11 +2419,30 @@ pub fn update(
     }
     let s = &mut sessions[pos];
     let d = drafts.entry(id).or_default();
+    if let FmMsg::CompressAsk { side, .. } = msg {
+        crate::archive::ask_compress(s, d, side);
+        return fx;
+    }
+    let Some(msg) = crate::archive::route(s, d, msg, &mut fx) else {
+        return fx;
+    };
     // A copy or move between two computers ended: its ends.
     let mut moved: Option<(Between, LogEntry)> = None;
     // Every pane of this computer is listed again.
     let mut again: Option<String> = None;
     match msg {
+        FmMsg::ArchiveOpen { .. }
+        | FmMsg::ArchiveOpened { .. }
+        | FmMsg::ArchiveClose { .. }
+        | FmMsg::ArchiveExtract { .. }
+        | FmMsg::ArchivePicked { .. }
+        | FmMsg::ArchivePlanned { .. }
+        | FmMsg::ArchiveDecide { .. }
+        | FmMsg::ArchiveProgress { .. }
+        | FmMsg::ArchiveCancel { .. }
+        | FmMsg::ArchiveDone { .. }
+        | FmMsg::CompressAsk { .. }
+        | FmMsg::Compressed { .. } => {}
         FmMsg::Open(_)
         | FmMsg::Restore { .. }
         | FmMsg::Discard(_)
@@ -2399,6 +2605,7 @@ pub fn update(
                     p.went_to(nav, &path);
                     p.entries = entries;
                     p.sizes.clear();
+                    p.archive = None;
                     p.error = None;
                     *d.path_mut(side) = path.clone();
                     let names: BTreeSet<String> =
@@ -3361,18 +3568,34 @@ pub fn update(
                 kind: DialogKind::MoveFolders(r),
                 ..
             }) => relocate(s, d, r, true, host_entry, &mut fx),
+            Some(
+                dl @ Dialog {
+                    kind:
+                        DialogKind::Compress { .. }
+                        | DialogKind::ArchivePassword { .. }
+                        | DialogKind::ArchiveExisting { .. },
+                    ..
+                },
+            ) => {
+                s.dialog = Some(dl);
+                crate::archive::confirm(s, d, &mut fx);
+            }
             other => {
                 s.dialog = other;
                 confirm(s, d, &mut fx);
             }
         },
-        FmMsg::CloseDialog(_) => {
-            if let Some(dl) = s.dialog.take()
-                && let DialogKind::Properties { summing: true, .. } = dl.kind
-            {
+        FmMsg::CloseDialog(_) => match s.dialog.take().map(|dl| dl.kind) {
+            Some(DialogKind::Properties { summing: true, .. }) => {
                 fx.push(FmEffect::ChecksumCancel(id));
             }
-        }
+            // An extraction waiting for an answer ends here.
+            Some(DialogKind::ArchivePassword { .. } | DialogKind::ArchiveExisting { .. }) => {
+                s.extraction = None;
+                d.archive_password = Secret::default();
+            }
+            _ => {}
+        },
         FmMsg::Measured { side, result, .. } => {
             if let Some(dl) = s.dialog.as_mut()
                 && dl.side == side
@@ -3846,6 +4069,9 @@ fn sources_of(s: &FileSession, side: Side, names: &BTreeSet<String>) -> Vec<Sour
 
 /// The folder shown in a pane, or a folder in it (`..`: the one above).
 fn folder_in(s: &FileSession, side: Side, into: Option<String>) -> Option<String> {
+    if s.pane(side).archive.is_some() {
+        return None;
+    }
     let dir = &s.pane(side).path;
     match into.as_deref() {
         None => Some(dir.clone()),
@@ -4237,6 +4463,12 @@ pub fn op_blocked(s: &FileSession, sel: usize, side: Side, op: OpKind) -> Option
     if side == Side::Remote && s.mode == Mode::Fallback {
         return Some("Needs SFTP on the host");
     }
+    if s.pane(side).archive.is_some() {
+        return Some("Inside an archive: extract first");
+    }
+    if s.pane(side).busy.is_some() {
+        return Some("Busy with an archive");
+    }
     if s.dialog.is_some() {
         return Some("Another dialog is open");
     }
@@ -4255,11 +4487,18 @@ pub fn op_blocked(s: &FileSession, sel: usize, side: Side, op: OpKind) -> Option
 }
 
 /// Why items cannot be moved, pasted or duplicated on `side`, if they cannot.
+/// Why archive work cannot be done on `side` now (#258).
+pub fn archive_blocked(s: &FileSession, side: Side) -> Option<&'static str> {
+    crate::archive::blocked(s, side)
+}
+
 pub fn relocate_blocked(s: &FileSession, side: Side) -> Option<&'static str> {
     if s.status != Status::Ready {
         Some("Not connected")
     } else if side == Side::Remote && s.mode == Mode::Fallback {
         Some("Needs SFTP on the host")
+    } else if s.pane(side).archive.is_some() {
+        Some("Inside an archive: extract first")
     } else {
         None
     }
@@ -4497,7 +4736,11 @@ fn confirm(s: &mut FileSession, d: &FileDraft, fx: &mut Vec<FmEffect>) {
         DialogKind::MoveToNew { items } => {
             name_ok(dl).then_some(FileOp::MoveToNew { dir, name, items })
         }
-        DialogKind::Properties { .. } | DialogKind::MoveFolders(_) => {
+        DialogKind::Properties { .. }
+        | DialogKind::MoveFolders(_)
+        | DialogKind::Compress { .. }
+        | DialogKind::ArchivePassword { .. }
+        | DialogKind::ArchiveExisting { .. } => {
             s.dialog = None;
             return;
         }
@@ -4541,6 +4784,18 @@ fn msg_id(m: &FmMsg) -> FmId {
         | TabMove { id, .. }
         | SearchShow { id, .. }
         | CalcSizes { id, .. }
+        | ArchiveOpen { id, .. }
+        | ArchiveOpened { id, .. }
+        | ArchiveClose { id, .. }
+        | ArchiveExtract { id, .. }
+        | ArchivePicked { id, .. }
+        | ArchivePlanned { id, .. }
+        | ArchiveDecide { id, .. }
+        | ArchiveProgress { id, .. }
+        | ArchiveCancel { id, .. }
+        | ArchiveDone { id, .. }
+        | CompressAsk { id, .. }
+        | Compressed { id, .. }
         | SizeDone { id, .. }
         | UsageShow { id, .. }
         | UsageProgress { id, .. }
@@ -4627,6 +4882,8 @@ pub fn unsaved(s: &FileSession, d: &FileDraft) -> Vec<String> {
             DialogKind::MoveToNew { .. } => "Move to new folder",
             DialogKind::BatchRename { .. } => "Batch rename",
             DialogKind::MoveFolders(_) => "Move",
+            DialogKind::Compress { .. } => "Compress",
+            DialogKind::ArchivePassword { .. } | DialogKind::ArchiveExisting { .. } => "Extract",
         };
         v.push(format!("{what} dialog, not done"));
     }
@@ -4781,9 +5038,11 @@ fn op_text(dl: &Dialog, local: bool, name: &str, mode: u32) -> (String, String) 
             format!("Move {} item(s) to new folder {}", items.len(), name.trim()),
             items.iter().map(|n| at(n)).collect::<Vec<_>>().join("\n"),
         ),
-        DialogKind::Properties { .. } | DialogKind::MoveFolders(_) => {
-            (String::new(), String::new())
-        }
+        DialogKind::Properties { .. }
+        | DialogKind::MoveFolders(_)
+        | DialogKind::Compress { .. }
+        | DialogKind::ArchivePassword { .. }
+        | DialogKind::ArchiveExisting { .. } => (String::new(), String::new()),
     }
 }
 

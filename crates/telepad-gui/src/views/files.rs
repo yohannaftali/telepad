@@ -10,9 +10,9 @@ use eframe::egui::{self, Color32, RichText};
 use egui_extras::Column;
 use telepad_app::editor::EdMsg;
 use telepad_app::files::{
-    Clip, DialogKind, DropMenu, FileDraft, FileSession, FmMsg, FolderSize, Mode, Move, OpKind,
-    PARENT, Pane, ShelfItem, Side, SortCol, Status, TState, batch_preview, crumbs, history_shown,
-    op_blocked, other, parse_mode, place_key, relocate_blocked,
+    Clip, DialogKind, DropMenu, ExtractTo, FileDraft, FileSession, FmMsg, FolderSize, Mode, Move,
+    OpKind, PARENT, Pane, ShelfItem, Side, SortCol, Status, TState, batch_preview, crumbs,
+    history_shown, op_blocked, other, parse_mode, place_key, relocate_blocked,
 };
 use telepad_app::{Drafts, Model, Msg};
 use telepad_core::db::human_size;
@@ -733,6 +733,10 @@ fn open_entry(s: &FileSession, side: Side, e: &Entry, out: &mut Vec<Msg>) {
     let (id, name) = (s.id, e.name.clone());
     if e.is_dir() {
         send(out, FmMsg::Enter { id, side, name });
+    } else if s.pane(side).archive.is_some() {
+        // Inside an archive files are extracted, not opened.
+    } else if e.kind == Kind::File && telepad_core::files::archive::looks_like(&e.name) {
+        send(out, FmMsg::ArchiveOpen { id, side, name });
     } else if e.kind != Kind::Other {
         let msg = EdMsg::Open { side, name };
         send(out, FmMsg::Editor { id, msg });
@@ -1804,8 +1808,12 @@ fn pane(
         })
         .cloned()
         .collect();
-    let has_up = p.path != "/"
-        && !(side == Side::Local && telepad_core::files::local_parent(&p.path).is_none());
+    let has_up = p.archive.is_some()
+        || (p.path != "/"
+            && !(side == Side::Local && telepad_core::files::local_parent(&p.path).is_none()));
+    if let Some(a) = &p.archive {
+        archive_bar(ui, s, side, a, out);
+    }
     // Own fill: the drop zone only highlights while something is dragged.
     let frame = egui::Frame::new()
         .inner_margin(2.0)
@@ -1821,6 +1829,13 @@ fn pane(
     );
     let list_rect = egui::Rect::from_min_max(room.min, egui::pos2(room.right(), status_rect.top()));
     let mut shown = 0;
+    if let Some(b) = &p.busy {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(list_rect), |ui| {
+            loading(ui, id, b, out);
+        });
+        ui.advance_cursor_after_rect(egui::Rect::from_min_max(room.min, status_rect.max));
+        return;
+    }
     let dropped = ui
         .scope_builder(egui::UiBuilder::new().max_rect(list_rect), |ui| {
             ui.set_clip_rect(list_rect.intersect(ui.clip_rect()));
@@ -1875,6 +1890,163 @@ fn pane(
                 into,
                 paths,
             },
+        );
+    }
+}
+
+/// Over a pane inside an archive (#258): where, and what can be done.
+fn archive_bar(
+    ui: &mut egui::Ui,
+    s: &FileSession,
+    side: Side,
+    a: &telepad_app::files::InArchive,
+    out: &mut Vec<Msg>,
+) {
+    let id = s.id;
+    let other_name = if side == Side::Local { "right" } else { "left" };
+    egui::Frame::new()
+        .fill(ui.visuals().faint_bg_color)
+        .inner_margin(egui::Margin::symmetric(6, 3))
+        .corner_radius(3.0)
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let at = if a.inside.is_empty() {
+                    String::new()
+                } else {
+                    format!(" › {}", a.inside.replace('/', " › "))
+                };
+                ui.label(RichText::new(format!("{} {}{at}", icons::STACK, a.name)).strong())
+                    .on_hover_text(format!(
+                        "{} archive, read-only; {} entries",
+                        a.index.format.label(),
+                        a.index.items.len()
+                    ));
+                ui.label(RichText::new("read-only").weak().small());
+                let to_other = format!("Extract to the {other_name} pane");
+                for (label, to) in [
+                    ("Extract here", ExtractTo::Here),
+                    (
+                        to_other.as_str(),
+                        ExtractTo::Folder(other(side), s.pane(other(side)).path.clone()),
+                    ),
+                    ("Extract to…", ExtractTo::Pick),
+                ] {
+                    if ui
+                        .button(label)
+                        .on_hover_text(
+                            "The selected items, or everything shown when nothing is selected",
+                        )
+                        .clicked()
+                    {
+                        send(out, FmMsg::ArchiveExtract { id, side, to });
+                    }
+                }
+                if ui
+                    .button(il(icons::X, "Close"))
+                    .on_hover_text("Back to the folder (Backspace at the top)")
+                    .clicked()
+                {
+                    send(out, FmMsg::ArchiveClose { id, side });
+                }
+            });
+        });
+}
+
+/// The loading screen of a pane while an archive is worked on (#258).
+fn loading(ui: &mut egui::Ui, id: u64, b: &telepad_app::files::Busy, out: &mut Vec<Msg>) {
+    ui.vertical_centered(|ui| {
+        ui.add_space((ui.available_height() / 2.0 - 50.0).max(8.0));
+        ui.label(RichText::new(&b.what).strong());
+        ui.add_space(6.0);
+        match b.total.filter(|t| *t > 0) {
+            Some(t) => {
+                let f = b.done as f32 / t as f32;
+                ui.add(
+                    egui::ProgressBar::new(f.clamp(0.0, 1.0))
+                        .desired_width(260.0)
+                        .show_percentage(),
+                );
+                ui.label(
+                    RichText::new(format!("{} of {}", human_size(b.done), human_size(t))).weak(),
+                );
+            }
+            None => {
+                ui.spinner();
+                if b.done > 0 {
+                    ui.label(RichText::new(human_size(b.done)).weak());
+                }
+            }
+        }
+        ui.add_space(6.0);
+        if ui.button(il(icons::STOP, "Cancel")).clicked() {
+            send(out, FmMsg::ArchiveCancel { id });
+        }
+        ui.label(
+            RichText::new("The rest of Telepad can be used meanwhile.")
+                .weak()
+                .small(),
+        );
+    });
+}
+
+/// Archive items of a row's menu: open, extract, compress (#258).
+fn archive_menu(
+    ui: &mut egui::Ui,
+    s: &FileSession,
+    d: &FileDraft,
+    side: Side,
+    e: &Entry,
+    out: &mut Vec<Msg>,
+) {
+    let id = s.id;
+    let why = telepad_app::files::archive_blocked(s, side);
+    let other_name = if side == Side::Local { "right" } else { "left" };
+    let mut item = |ui: &mut egui::Ui, text: String, msg: FmMsg| {
+        let r = ui.add_enabled(why.is_none(), egui::Button::new(text));
+        if let Some(w) = why {
+            r.on_disabled_hover_text(w);
+        } else if r.clicked() {
+            send(out, msg);
+            ui.close();
+        }
+    };
+    ui.separator();
+    let in_archive = s.pane(side).archive.is_some();
+    let one_file = !in_archive && e.kind == Kind::File && d.selected(side).len() <= 1;
+    if in_archive || one_file {
+        if one_file {
+            let name = e.name.clone();
+            item(
+                ui,
+                il(icons::STACK, "Open as folder"),
+                FmMsg::ArchiveOpen { id, side, name },
+            );
+        }
+        let here = ExtractTo::Here;
+        item(
+            ui,
+            il(icons::ARROW_LINE_DOWN, "Extract here"),
+            FmMsg::ArchiveExtract { id, side, to: here },
+        );
+        let to = ExtractTo::Folder(other(side), s.pane(other(side)).path.clone());
+        let label = format!("Extract to the {other_name} pane");
+        item(
+            ui,
+            il(icons::ARROW_RIGHT, &label),
+            FmMsg::ArchiveExtract { id, side, to },
+        );
+        let pick = ExtractTo::Pick;
+        item(
+            ui,
+            il(icons::FOLDER_OPEN, "Extract to…"),
+            FmMsg::ArchiveExtract { id, side, to: pick },
+        );
+    }
+    if !in_archive {
+        item(
+            ui,
+            il(icons::ARROW_LINE_UP, "Compress…"),
+            FmMsg::CompressAsk { id, side },
         );
     }
 }
@@ -2146,6 +2318,7 @@ fn table(
                     send(out, FmMsg::CalcSizes { id, side });
                     ui.close();
                 }
+                archive_menu(ui, s, d, side, &rows[row], out);
                 if ui
                     .button(il(icons::DISKS, "Disk use of this folder"))
                     .clicked()
@@ -3038,6 +3211,72 @@ fn dialog(ui: &mut egui::Ui, s: &FileSession, d: &mut FileDraft, out: &mut Vec<M
                 if ui.button("Close").clicked() {
                     send(out, FmMsg::CloseDialog(id));
                 }
+            }
+            DialogKind::Compress { items } => {
+                ui.heading(il(icons::ARROW_LINE_UP, "Compress"));
+                let names: Vec<&str> = items.iter().take(4).map(String::as_str).collect();
+                let more = items.len().saturating_sub(4);
+                let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+                ui.label(RichText::new(format!("{}{more} on {place}", names.join(", "))).monospace());
+                ui.horizontal(|ui| {
+                    ui.radio_value(&mut d.compress_tar, false, "zip");
+                    ui.radio_value(&mut d.compress_tar, true, "tar.gz");
+                });
+                let ext = if d.compress_tar { ".tar.gz" } else { ".zip" };
+                ui.horizontal(|ui| {
+                    ui.label("Name");
+                    let r = ui.add(egui::TextEdit::singleline(&mut d.name).desired_width(300.0));
+                    if r.lost_focus() && enter {
+                        send(out, FmMsg::Confirm(id));
+                    }
+                    ui.label(RichText::new(ext).weak());
+                });
+                ui.label(RichText::new("Written next to them through a .telepad-part file; links are left out and listed.").weak().small());
+                ok = buttons(ui, dl.busy, "Compress", false);
+            }
+            DialogKind::ArchivePassword { name } => {
+                ui.heading(il(icons::LOCK, "Password"));
+                ui.label(format!("{name} is encrypted. Its password is used for this extraction only and never stored."));
+                let r = ui.add(
+                    egui::TextEdit::singleline(d.archive_password.expose_mut())
+                        .password(true)
+                        .desired_width(300.0),
+                );
+                r.request_focus();
+                if r.lost_focus() && enter {
+                    send(out, FmMsg::Confirm(id));
+                }
+                ok = buttons(ui, dl.busy, "Extract", false);
+            }
+            DialogKind::ArchiveExisting { existing, files, bytes } => {
+                ui.heading(il(icons::WARNING, "Files exist"));
+                ui.label(format!(
+                    "{} of the {files} file(s) ({}) are in {} already:",
+                    existing.len(),
+                    human_size(*bytes),
+                    dl.dir
+                ));
+                egui::ScrollArea::vertical().max_height(160.0).show(ui, |ui| {
+                    for n in existing.iter().take(200) {
+                        ui.label(RichText::new(n).monospace().small());
+                    }
+                    if existing.len() > 200 {
+                        ui.label(RichText::new(format!("and {} more", existing.len() - 200)).weak());
+                    }
+                });
+                ui.horizontal(|ui| {
+                    use telepad_core::files::archive::Decision;
+                    for (label, dec) in [
+                        ("Overwrite", Some(Decision::Overwrite)),
+                        ("Skip them", Some(Decision::Skip)),
+                        ("Newer only", Some(Decision::NewerOnly)),
+                        ("Cancel", None),
+                    ] {
+                        if ui.button(label).clicked() {
+                            send(out, FmMsg::ArchiveDecide { id, decision: dec });
+                        }
+                    }
+                });
             }
             DialogKind::Permissions { items } => {
                 ui.heading(il(icons::LOCK, "Permissions"));
@@ -4101,6 +4340,70 @@ mod tests {
         w.d.expected_sum = "B".repeat(32);
         w.frame(vec![]);
         w.frame(vec![]);
+    }
+
+    #[test]
+    fn archives_are_drawn_bar_loading_screen_and_dialogs() {
+        use telepad_core::files::archive::{Format, Index};
+        let mut w = Win::new();
+        w.s.remote.busy = Some(telepad_app::files::Busy {
+            what: "Reading big.zip (1.0 GiB) over SFTP to this computer".into(),
+            done: 1 << 29,
+            total: Some(1 << 30),
+        });
+        w.frame(vec![]);
+        // The loading screen's Cancel, found by its text.
+        let ix = std::sync::Arc::new(Index {
+            format: Format::Zip,
+            items: vec![],
+            file_size: 1,
+        });
+        w.s.remote.busy = None;
+        w.s.remote.archive = Some(telepad_app::files::InArchive {
+            name: "big.zip".into(),
+            path: "/srv/big.zip".into(),
+            local: "C:/t/0.archive".into(),
+            index: ix,
+            inside: "etc/conf.d".into(),
+            folder: "/srv".into(),
+        });
+        w.frame(vec![]);
+        w.frame(vec![]);
+        for kind in [
+            DialogKind::Compress {
+                items: vec!["a".into(), "b".into()],
+            },
+            DialogKind::ArchivePassword {
+                name: "big.zip".into(),
+            },
+            DialogKind::ArchiveExisting {
+                existing: vec!["x".into(); 250],
+                files: 300,
+                bytes: 4096,
+            },
+        ] {
+            w.s.dialog = Some(telepad_app::files::Dialog {
+                side: Side::Local,
+                dir: "/home/me".into(),
+                kind,
+                busy: false,
+                error: Some("example".into()),
+            });
+            w.frame(vec![]);
+            w.frame(vec![]);
+        }
+        // A double-click on an archive opens it, not the editor.
+        let e = Entry {
+            name: "x.tar.gz".into(),
+            kind: Kind::File,
+            ..Default::default()
+        };
+        let mut out = vec![];
+        w.s.remote.archive = None;
+        open_entry(&w.s, Side::Remote, &e, &mut out);
+        assert!(
+            matches!(&out[..], [Msg::Files(FmMsg::ArchiveOpen { name, .. })] if name == "x.tar.gz")
+        );
     }
 
     #[test]

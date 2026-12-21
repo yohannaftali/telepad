@@ -1839,6 +1839,39 @@ pane's folder, like a paste: files that exist bring the usual question, items th
 named in the transfer's errors and skipped. The shelf never changes or moves the originals, and it
 is emptied when Telepad closes.
 
+### Archives
+
+Zip, tar and tar.gz files (recognised by their content, whatever their name) can be opened like a
+folder, extracted and created.
+
+- **Open**: double-click a `.zip`, `.tar`, `.tgz` or `.tar.gz`, or right-click any file ▸ **Open as
+  folder**. A bar above the list shows the archive and the folder inside it; the list is
+  read-only (renaming, deleting, editing and pasting into it are switched off: *Inside an archive:
+  extract first*). Double-click folders to go in; Backspace goes up, and at the top closes the
+  archive (or **Close** on the bar).
+- **Extract**: **Extract here** (the folder the archive is in), **Extract to the left / right
+  pane**, or **Extract to…** (a folder of this computer). With items selected only they are
+  extracted, folders with everything in them; with nothing selected, everything shown. F5 and
+  dragging items to the other pane extract them there. On a closed archive the same items of the
+  right-click menu extract all of it.
+- **Compress…** (right-click a selection): a `.zip` or `.tar.gz` next to the selection. Links are
+  left out and listed; the archive is written through a `.telepad-part` file and never replaces a
+  file.
+- **While it works**, the pane shows what is being done with progress (or a spinner) and
+  **Cancel**; the other pane and the rest of Telepad stay usable.
+- **Safe extraction**: absolute paths, `..`, links (Telepad never creates links; those leading
+  outside are named as such), device files and names this side cannot store (on Windows e.g.
+  `con:x`) are not written and are listed with the reason. An entry compressed more than 1000:1,
+  more bytes than an entry declared, or more than 64 GiB in all stops it (zip bombs). Files that
+  exist bring one question for all of them: **Overwrite**, **Skip them**, **Newer only** or
+  **Cancel**. Every file goes through `.telepad-part` first.
+- **Encrypted zips** (ZipCrypto or AES) ask for the password when extracting. It is used for that
+  extraction only and never stored or logged; a wrong one asks again.
+- **On a host** the archive is copied to this computer over SFTP first (the size is shown with the
+  progress), and extracted files go back over SFTP; no command runs on the host. On a host without
+  SFTP archives are switched off (*Needs SFTP on the host*). The copies are deleted when the window
+  or Telepad closes. 7z, RAR and changing an archive in place are not supported.
+
 ### Disk use
 
 The **Disk use** tab of the panel at the bottom shows what takes the room below a folder. Nothing

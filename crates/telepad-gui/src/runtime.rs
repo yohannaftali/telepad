@@ -109,6 +109,28 @@ struct FileWorker {
     usage: Option<Arc<AtomicBool>>,
     sizes: Option<Arc<AtomicBool>>,
     checksum: Option<Arc<AtomicBool>>,
+    /// Stop the archive work of this window (#258).
+    archive: Option<Arc<AtomicBool>>,
+}
+
+/// Archives copied from a host and files being packed, per window (#258);
+/// removed when the window closes and when Telepad ends.
+fn archive_dir(id: u64) -> std::path::PathBuf {
+    std::env::temp_dir()
+        .join(format!("telepad-archives-{}", std::process::id()))
+        .join(id.to_string())
+}
+
+/// One end of archive work: this computer, or the host over SFTP.
+fn archive_end(
+    ssh: &SshSettings,
+    host: &telepad_core::config::HostEntry,
+    local: bool,
+) -> Result<Box<dyn telepad_core::files::transfer::Remote>, String> {
+    if local {
+        return Ok(Box::new(telepad_core::files::transfer::ThisComputer));
+    }
+    open_remote(ssh, host)
 }
 
 /// A fresh stop flag in `slot`; the one there before is set.
@@ -1201,9 +1223,13 @@ impl Runtime {
         }
         for (_, w) in self.files.drain() {
             w.stop.store(true, Ordering::Relaxed);
-            for c in w.cancels.values() {
+            for c in w.cancels.values().chain(w.archive.iter()) {
                 c.store(true, Ordering::Relaxed);
             }
+        }
+        // Archives copied from hosts (#258).
+        if let Some(dir) = archive_dir(0).parent() {
+            let _ = std::fs::remove_dir_all(dir);
         }
         tunnel::close_all();
     }
@@ -1373,6 +1399,239 @@ impl Runtime {
                 });
                 None
             }
+            FmEffect::ArchiveOpen {
+                id,
+                side,
+                path,
+                size,
+                then,
+            } => {
+                use telepad_core::files::archive;
+                let ssh = self.ssh.clone()?;
+                let w = self.files.get_mut(&id)?;
+                let cancel = restart(&mut w.archive);
+                let host = w.host.clone();
+                let local = side == Side::Local || host.is_local();
+                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                thread::spawn(move || {
+                    let send = |m: FmMsg| {
+                        let _ = tx.send(fm(m));
+                        ctx.request_repaint();
+                    };
+                    let result = (|| {
+                        let copy = if local {
+                            std::path::PathBuf::from(&path)
+                        } else {
+                            let dir = archive_dir(id);
+                            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                            let n = std::fs::read_dir(&dir).map_or(0, |r| r.count());
+                            let to = dir.join(format!("{n}.archive"));
+                            let mut src = archive_end(&ssh, &host, false)?;
+                            let mut f = std::fs::File::create(&to).map_err(|e| e.to_string())?;
+                            let mut last = std::time::Instant::now();
+                            src.get(&path, &mut f, &cancel, &mut |done| {
+                                if last.elapsed().as_millis() > 200 {
+                                    send(FmMsg::ArchiveProgress { id, side, done });
+                                    last = std::time::Instant::now();
+                                }
+                            })?;
+                            if cancel.load(Ordering::Relaxed) {
+                                let _ = std::fs::remove_file(&to);
+                                return Err("Cancelled".to_string());
+                            }
+                            let got = std::fs::metadata(&to).map_or(0, |m| m.len());
+                            if got != size {
+                                return Err(format!("read {got} of {size} bytes"));
+                            }
+                            to
+                        };
+                        let ix = archive::index(&copy, &cancel, &mut |_| {})?;
+                        Ok((copy.display().to_string(), Arc::new(ix)))
+                    })();
+                    send(FmMsg::ArchiveOpened {
+                        id,
+                        side,
+                        path,
+                        then,
+                        result,
+                    });
+                });
+                None
+            }
+            FmEffect::ArchivePlan { id, job } => {
+                use telepad_core::files::archive;
+                let ssh = self.ssh.clone()?;
+                let w = self.files.get_mut(&id)?;
+                let _ = restart(&mut w.archive);
+                let host = w.host.clone();
+                let local = job.to == Side::Local || host.is_local();
+                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                thread::spawn(move || {
+                    let result = (|| {
+                        let mut p = archive::plan(&job.index, &job.inside, &job.picked, local)?;
+                        let mut dest = archive_end(&ssh, &host, local)?;
+                        for f in &p.files {
+                            let target = f
+                                .rel
+                                .split('/')
+                                .fold(job.dest.clone(), |acc, x| dest.join(&acc, x));
+                            if let Some((size, mtime)) = dest.exists(&target) {
+                                p.existing.push((f.rel.clone(), size, mtime));
+                            }
+                        }
+                        Ok(p)
+                    })();
+                    let _ = tx.send(fm(FmMsg::ArchivePlanned { id, result }));
+                    ctx.request_repaint();
+                });
+                None
+            }
+            FmEffect::ArchiveExtract {
+                id,
+                job,
+                plan,
+                password,
+                decision,
+            } => {
+                use telepad_core::files::archive;
+                let ssh = self.ssh.clone()?;
+                let w = self.files.get_mut(&id)?;
+                let cancel = restart(&mut w.archive);
+                let host = w.host.clone();
+                let side = job.to;
+                let local = side == Side::Local || host.is_local();
+                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                thread::spawn(move || {
+                    let file = std::path::PathBuf::from(&job.local);
+                    let pw = password.as_ref().map(|p| p.expose());
+                    let result = (|| {
+                        if let Some(pw) = pw
+                            && plan.encrypted
+                            && !archive::password_ok(&file, &job.index, pw)?
+                        {
+                            return Err(archive::WRONG_PASSWORD.to_string());
+                        }
+                        let mut dest = archive_end(&ssh, &host, local)?;
+                        let mut last = std::time::Instant::now();
+                        archive::extract(
+                            &file,
+                            &job.index,
+                            &plan,
+                            pw,
+                            dest.as_mut(),
+                            &job.dest,
+                            decision,
+                            &cancel,
+                            &mut |done| {
+                                if last.elapsed().as_millis() > 200 {
+                                    let _ = tx.send(fm(FmMsg::ArchiveProgress { id, side, done }));
+                                    ctx.request_repaint();
+                                    last = std::time::Instant::now();
+                                }
+                            },
+                        )
+                    })();
+                    drop(password);
+                    let _ = tx.send(fm(FmMsg::ArchiveDone { id, result }));
+                    ctx.request_repaint();
+                });
+                None
+            }
+            FmEffect::Compress {
+                id,
+                side,
+                dir,
+                names,
+                name,
+                format,
+            } => {
+                use telepad_core::files::archive;
+                let ssh = self.ssh.clone()?;
+                let w = self.files.get_mut(&id)?;
+                let cancel = restart(&mut w.archive);
+                let host = w.host.clone();
+                let local = side == Side::Local || host.is_local();
+                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                thread::spawn(move || {
+                    let result = (|| {
+                        let mut src = archive_end(&ssh, &host, local)?;
+                        let target = src.join(&dir, &name);
+                        if src.exists(&target).is_some() {
+                            return Err(format!("{name} already exists"));
+                        }
+                        let tmp = archive_dir(id);
+                        std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+                        let packed = tmp.join("packing.archive");
+                        let out = std::fs::File::create(&packed).map_err(|e| e.to_string())?;
+                        let mut last = std::time::Instant::now();
+                        let mut progress = |done| {
+                            if last.elapsed().as_millis() > 200 {
+                                let _ = tx.send(fm(FmMsg::ArchiveProgress { id, side, done }));
+                                ctx.request_repaint();
+                                last = std::time::Instant::now();
+                            }
+                        };
+                        let rep = archive::compress(
+                            src.as_mut(),
+                            &dir,
+                            &names,
+                            format,
+                            out,
+                            &tmp,
+                            &cancel,
+                            &mut progress,
+                        );
+                        let rep = match rep {
+                            Ok(r) if !r.cancelled => r,
+                            Ok(_) => {
+                                let _ = std::fs::remove_file(&packed);
+                                return Err("Cancelled".into());
+                            }
+                            Err(e) => {
+                                let _ = std::fs::remove_file(&packed);
+                                return Err(e);
+                            }
+                        };
+                        // Into place through .telepad-part, never over a file.
+                        let part = format!("{target}.telepad-part");
+                        let mut f = std::fs::File::open(&packed).map_err(|e| e.to_string())?;
+                        let put = src.put(&mut f, &part, None, &cancel, &mut |_| {});
+                        drop(f);
+                        let _ = std::fs::remove_file(&packed);
+                        if let Err(e) = put {
+                            let _ = src.remove(&part);
+                            return Err(e);
+                        }
+                        if cancel.load(Ordering::Relaxed) || src.exists(&target).is_some() {
+                            let _ = src.remove(&part);
+                            return Err("Cancelled, or the name was taken meanwhile".into());
+                        }
+                        src.rename(&part, &target)?;
+                        Ok(rep)
+                    })();
+                    let _ = tx.send(fm(FmMsg::Compressed {
+                        id,
+                        side,
+                        name,
+                        result,
+                    }));
+                    ctx.request_repaint();
+                });
+                None
+            }
+            FmEffect::ArchiveCancel(id) => {
+                if let Some(c) = self.files.get(&id).and_then(|w| w.archive.as_ref()) {
+                    c.store(true, Ordering::Relaxed);
+                }
+                None
+            }
+            FmEffect::PickFolder { id, side } => {
+                let dest = rfd::FileDialog::new()
+                    .set_title("Extract to")
+                    .pick_folder()
+                    .map(|p| p.display().to_string());
+                Some(fm(FmMsg::ArchivePicked { id, side, dest }))
+            }
             FmEffect::UsageCancel(id) => {
                 if let Some(c) = self.files.get(&id).and_then(|w| w.usage.as_ref()) {
                     c.store(true, Ordering::Relaxed);
@@ -1480,6 +1739,7 @@ impl Runtime {
                         usage: None,
                         sizes: None,
                         checksum: None,
+                        archive: None,
                     },
                 ) {
                     old.stop.store(true, Ordering::Relaxed);
@@ -2001,6 +2261,15 @@ impl Runtime {
             }
             FmEffect::Close(id) => {
                 if let Some(w) = self.files.remove(&id) {
+                    if let Some(c) = &w.archive {
+                        c.store(true, Ordering::Relaxed);
+                    }
+                    let dir = archive_dir(id);
+                    // After the worker saw the cancel.
+                    thread::spawn(move || {
+                        thread::sleep(std::time::Duration::from_secs(2));
+                        let _ = std::fs::remove_dir_all(dir);
+                    });
                     w.stop.store(true, Ordering::Relaxed);
                     for c in w.cancels.values() {
                         c.store(true, Ordering::Relaxed);

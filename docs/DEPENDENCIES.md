@@ -45,7 +45,8 @@ library at all in `telepad-app`), and add an entry here in the same PR.
 | [ureq](#ureq) | core | self-update HTTPS requests |
 | [semver](#semver) | core | version comparison (updates, Portainer minimum) |
 | [self-replace](#self-replace) | core | replacing the running executable |
-| [zip](#zip) | core | unpacking the release zip; Config page export / import (#226); `.sql.zip` / `.csv.zip` (#244) |
+| [zip](#zip) | core | unpacking the release zip; Config page export / import (#226); `.sql.zip` / `.csv.zip` (#244); archives in the file window (#258) |
+| [tar](#tar) | core | tar / tar.gz archives in the file window (#258) |
 | [flate2](#flate2) | core | gzip of SQL / CSV exports and database dumps; reading `.gz` files (#244) |
 | [sha2](#sha2) | core | SHA-256 of downloads, key fingerprints, certificate pins, file checksums |
 | [md-5](#md-5) | core | MD5 of a file in the file window's Properties |
@@ -310,11 +311,28 @@ and `known_hosts` work exactly as in their terminal.
 - **When:** installing an update; Config → Export all… / Import….
 - **Why:** releases are published as zips on every platform; one zip carries every setting to
   another computer.
-- **How:** `default-features = false`, feature `deflate` only (no encryption, no other
-  compression methods). Only the two exact executable names are taken from the archive, so no
-  path inside the zip can make it write anywhere else. Database files (#244, `db/compress.rs`)
-  write one entry; reading takes one `.sql` / `.csv` entry into memory (never extracted to
-  disk), refusing more than the size cap or a ratio above 1000:1.
+- **How:** `default-features = false`, features `deflate` and `aes-crypto` (#258: AES-encrypted
+  zips; ZipCrypto is always there; no other compression methods). Only the two exact executable
+  names are taken from the release archive, so no path inside the zip can make it write anywhere
+  else. Database files (#244, `db/compress.rs`) write one entry; reading takes one `.sql` / `.csv`
+  entry into memory (never extracted to disk), refusing more than the size cap or a ratio above
+  1000:1. The file window (#258, `files/archive.rs`) lists entries with `by_index_raw`, extracts
+  only after `archive::plan` refused unsafe paths, links, devices and entries over 1000:1, and
+  stops any entry that gives more bytes than it declared; the password is passed per extraction
+  and never stored.
+
+### tar
+
+- **What:** reading and writing tar archives (the stream format; gzip is `flate2`'s).
+- **Who:** `telepad-core`.
+- **Where:** `files/archive.rs` (#258): list, extract and create `.tar` / `.tar.gz`.
+- **When:** only when the user opens, extracts or compresses an archive in a file window.
+- **Why:** tar.gz is how most Linux backups and releases are packed; the crate handles GNU long
+  names and PAX headers correctly.
+- **How:** `default-features = false` (no `xattr`). Telepad never uses its `unpack`: entries are
+  read one by one and written by Telepad's own checked plan through `.telepad-part`, so no path
+  from the archive is trusted. New archives are written with `append_data`, one file at a time
+  spooled through a temporary file, links left out.
 
 ### flate2
 

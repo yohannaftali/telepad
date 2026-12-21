@@ -3108,3 +3108,389 @@ fn checksums_are_made_on_a_click_and_stop_with_the_dialog() {
             .any(|e| matches!(e, FmEffect::Checksum { .. }))
     );
 }
+
+/// A host with `backup.zip` holding `etc/app.conf`, `etc/conf.d/x` and
+/// `README`.
+fn with_archive() -> (
+    State,
+    FmId,
+    std::sync::Arc<telepad_core::files::archive::Index>,
+) {
+    use telepad_core::files::archive::{Format, Index, Item, ItemKind};
+    let (mut s, id) = opened(Mode::Sftp);
+    let mut v = vec![
+        entry("backup.zip", false, 4096, 7),
+        entry("logs", true, 0, 1),
+    ];
+    v[0].kind = Kind::File;
+    let result = Ok(("/home/ops".to_string(), v));
+    send(
+        &mut s,
+        FmMsg::Listed {
+            id,
+            side: Side::Remote,
+            result,
+        },
+    );
+    let it = |path: &str, kind| Item {
+        path: path.into(),
+        kind,
+        size: 10,
+        packed: Some(5),
+        mtime: Some(1),
+        encrypted: false,
+    };
+    let ix = std::sync::Arc::new(Index {
+        format: Format::Zip,
+        file_size: 4096,
+        items: vec![
+            it("etc/app.conf", ItemKind::File),
+            it("etc/conf.d/x", ItemKind::File),
+            it("README", ItemKind::File),
+        ],
+    });
+    (s, id, ix)
+}
+
+#[test]
+fn an_archive_opens_as_a_read_only_folder_and_closes_again() {
+    let (mut s, id, ix) = with_archive();
+    let side = Side::Remote;
+    let name = "backup.zip".to_string();
+    let fx = send(&mut s, FmMsg::ArchiveOpen { id, side, name });
+    assert!(
+        matches!(&fx[..], [FmEffect::ArchiveOpen { path, size: 4096, then: None, .. }] if path == "/home/ops/backup.zip")
+    );
+    let b = fs(&s).remote.busy.clone().expect("the loading screen");
+    assert!(
+        b.what.contains("over SFTP") && b.total == Some(4096),
+        "{b:?}"
+    );
+    assert_eq!(
+        op_blocked(fs(&s), 1, side, OpKind::Delete),
+        Some("Busy with an archive")
+    );
+    send(
+        &mut s,
+        FmMsg::ArchiveProgress {
+            id,
+            side,
+            done: 100,
+        },
+    );
+    assert_eq!(fs(&s).remote.busy.as_ref().unwrap().done, 100);
+    send(
+        &mut s,
+        FmMsg::ArchiveOpened {
+            id,
+            side,
+            path: "/home/ops/backup.zip".into(),
+            then: None,
+            result: Ok(("C:/tmp/0.archive".into(), ix)),
+        },
+    );
+    let p = &fs(&s).remote;
+    assert!(p.busy.is_none());
+    assert_eq!(p.path, "/home/ops", "the pane stays in its folder");
+    let names: Vec<&str> = p.entries.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, ["README", "etc"]);
+    // Read-only, and into its folders.
+    assert_eq!(
+        op_blocked(fs(&s), 1, side, OpKind::Rename),
+        Some("Inside an archive: extract first")
+    );
+    assert_eq!(
+        relocate_blocked(fs(&s), side),
+        Some("Inside an archive: extract first")
+    );
+    send(
+        &mut s,
+        FmMsg::Enter {
+            id,
+            side,
+            name: "etc".into(),
+        },
+    );
+    let names: Vec<String> = fs(&s)
+        .remote
+        .entries
+        .iter()
+        .map(|e| e.name.clone())
+        .collect();
+    assert_eq!(names, ["app.conf", "conf.d"]);
+    assert_eq!(fs(&s).remote.archive.as_ref().unwrap().inside, "etc");
+    assert!(
+        send(
+            &mut s,
+            FmMsg::Clip {
+                id,
+                side,
+                cut: false
+            }
+        )
+        .is_empty()
+    );
+    send(&mut s, FmMsg::Up { id, side });
+    let d = draft(&mut s);
+    assert_eq!(
+        d.selected(side).iter().collect::<Vec<_>>(),
+        ["etc"],
+        "the folder left"
+    );
+    // Up at its top: the folder again, the archive selected.
+    let fx = send(&mut s, FmMsg::Up { id, side });
+    assert_eq!(lists(&fx), ["/home/ops"]);
+    listed(&mut s, id, side, "/home/ops", &["backup.zip"]);
+    assert!(fs(&s).remote.archive.is_none());
+    assert_eq!(
+        draft(&mut s).selected(side).iter().collect::<Vec<_>>(),
+        ["backup.zip"]
+    );
+}
+
+#[test]
+fn extraction_plans_asks_about_existing_files_then_runs() {
+    use telepad_core::files::archive::{Decision, Plan, Report};
+    let (mut s, id, ix) = with_archive();
+    let side = Side::Remote;
+    send(
+        &mut s,
+        FmMsg::ArchiveOpened {
+            id,
+            side,
+            path: "/home/ops/backup.zip".into(),
+            then: None,
+            result: Ok(("C:/tmp/0.archive".into(), ix)),
+        },
+    );
+    send(
+        &mut s,
+        FmMsg::Enter {
+            id,
+            side,
+            name: "etc".into(),
+        },
+    );
+    select(&mut s, side, &["conf.d"]);
+    // F5 from inside an archive: extract to the other pane.
+    let fx = send(
+        &mut s,
+        FmMsg::Copy {
+            id,
+            from: side,
+            names: vec!["conf.d".into()],
+        },
+    );
+    let job = fx
+        .iter()
+        .find_map(|e| match e {
+            FmEffect::ArchivePlan { job, .. } => Some(job.clone()),
+            _ => None,
+        })
+        .expect("a plan");
+    assert_eq!(
+        (job.inside.as_str(), job.picked.clone()),
+        ("etc", vec!["conf.d".to_string()])
+    );
+    assert_eq!((job.to, job.dest.as_str()), (Side::Local, "/home/me"));
+    assert!(fs(&s).local.busy.is_some(), "the target pane waits");
+    let plan = Plan {
+        files: vec![],
+        bytes: 10,
+        existing: vec![("conf.d/x".into(), 3, Some(0))],
+        ..Default::default()
+    };
+    send(
+        &mut s,
+        FmMsg::ArchivePlanned {
+            id,
+            result: Ok(plan),
+        },
+    );
+    assert!(fs(&s).local.busy.is_none());
+    assert!(matches!(
+        &fs(&s).dialog.as_ref().unwrap().kind,
+        DialogKind::ArchiveExisting { existing, .. } if existing == &["conf.d/x"]
+    ));
+    let fx = send(
+        &mut s,
+        FmMsg::ArchiveDecide {
+            id,
+            decision: Some(Decision::NewerOnly),
+        },
+    );
+    assert!(matches!(
+        &fx[..],
+        [FmEffect::ArchiveExtract {
+            decision: Decision::NewerOnly,
+            password: None,
+            ..
+        }]
+    ));
+    assert!(fs(&s).dialog.is_none());
+    assert!(fs(&s).local.busy.is_some());
+    let rep = Report {
+        files: 1,
+        skipped: vec![
+            ("evil".into(), "path with ..".into()),
+            ("conf.d/x".into(), "exists".into()),
+        ],
+        ..Default::default()
+    };
+    let fx = send(
+        &mut s,
+        FmMsg::ArchiveDone {
+            id,
+            result: Ok(rep),
+        },
+    );
+    assert_eq!(
+        lists(&fx),
+        ["/home/me"],
+        "the target folder is listed again"
+    );
+    assert!(fs(&s).extraction.is_none() && fs(&s).local.busy.is_none());
+    assert_eq!(fs(&s).op_errors, ["evil: not extracted, path with .."]);
+}
+
+#[test]
+fn an_encrypted_archive_asks_for_a_password_that_is_not_kept() {
+    use telepad_core::files::archive::{Plan, WRONG_PASSWORD};
+    let (mut s, id, ix) = with_archive();
+    let side = Side::Remote;
+    // Extract here without opening: the archive is opened first.
+    select(&mut s, side, &["backup.zip"]);
+    let fx = send(
+        &mut s,
+        FmMsg::ArchiveExtract {
+            id,
+            side,
+            to: ExtractTo::Here,
+        },
+    );
+    assert!(matches!(
+        &fx[..],
+        [FmEffect::ArchiveOpen { then: Some(_), .. }]
+    ));
+    let fx = send(
+        &mut s,
+        FmMsg::ArchiveOpened {
+            id,
+            side,
+            path: "/home/ops/backup.zip".into(),
+            then: Some(ExtractTo::Folder(side, "/home/ops".into())),
+            result: Ok(("C:/tmp/0.archive".into(), ix)),
+        },
+    );
+    assert!(fs(&s).remote.archive.is_none(), "not entered");
+    assert!(
+        matches!(&fx[..], [FmEffect::ArchivePlan { job, .. }] if job.dest == "/home/ops" && job.picked.is_empty())
+    );
+    let plan = Plan {
+        encrypted: true,
+        bytes: 1,
+        ..Default::default()
+    };
+    send(
+        &mut s,
+        FmMsg::ArchivePlanned {
+            id,
+            result: Ok(plan),
+        },
+    );
+    assert!(matches!(
+        &fs(&s).dialog.as_ref().unwrap().kind,
+        DialogKind::ArchivePassword { .. }
+    ));
+    assert!(send(&mut s, FmMsg::Confirm(id)).is_empty(), "nothing typed");
+    *draft(&mut s).archive_password.expose_mut() = "s3cret".into();
+    let fx = send(&mut s, FmMsg::Confirm(id));
+    assert!(
+        matches!(&fx[..], [FmEffect::ArchiveExtract { password: Some(p), .. }] if p.expose() == "s3cret")
+    );
+    assert!(
+        draft(&mut s).archive_password.is_empty(),
+        "not kept in the form"
+    );
+    // A wrong one: asked again, the old one forgotten.
+    send(
+        &mut s,
+        FmMsg::ArchiveDone {
+            id,
+            result: Err(WRONG_PASSWORD.into()),
+        },
+    );
+    let dl = fs(&s).dialog.as_ref().unwrap();
+    assert_eq!(dl.error.as_deref(), Some(WRONG_PASSWORD));
+    assert!(fs(&s).extraction.as_ref().unwrap().password.is_none());
+    send(&mut s, FmMsg::CloseDialog(id));
+    assert!(fs(&s).extraction.is_none());
+}
+
+#[test]
+fn compress_asks_a_name_and_writes_next_to_the_selection() {
+    use telepad_core::files::archive::{Format, Report};
+    let (mut s, id) = opened(Mode::Sftp);
+    let side = Side::Remote;
+    select(&mut s, side, &["logs"]);
+    send(&mut s, FmMsg::CompressAsk { id, side });
+    assert_eq!(draft(&mut s).name, "logs");
+    draft(&mut s).compress_tar = true;
+    let fx = send(&mut s, FmMsg::Confirm(id));
+    assert!(
+        matches!(&fx[..], [FmEffect::Compress { name, format: Format::TarGz, names, dir, .. }]
+        if name == "logs.tar.gz" && names == &["logs"] && dir == "/home/ops")
+    );
+    assert!(fs(&s).remote.busy.is_some());
+    let rep = Report {
+        files: 3,
+        ..Default::default()
+    };
+    let fx = send(
+        &mut s,
+        FmMsg::Compressed {
+            id,
+            side,
+            name: "logs.tar.gz".into(),
+            result: Ok(rep),
+        },
+    );
+    assert_eq!(lists(&fx), ["/home/ops"]);
+    // A name that is taken stays in the dialog; a typed .zip is not doubled.
+    listed(&mut s, id, side, "/home/ops", &["notes.zip", "notes"]);
+    select(&mut s, side, &["notes"]);
+    send(&mut s, FmMsg::CompressAsk { id, side });
+    draft(&mut s).compress_tar = false;
+    draft(&mut s).name = "notes.zip".into();
+    assert!(send(&mut s, FmMsg::Confirm(id)).is_empty());
+    let dl = fs(&s).dialog.as_ref().unwrap();
+    assert_eq!(dl.error.as_deref(), Some("notes.zip already exists"));
+    draft(&mut s).name = "notes-2".into();
+    let fx = send(&mut s, FmMsg::Confirm(id));
+    assert!(matches!(&fx[..], [FmEffect::Compress { name, .. }] if name == "notes-2.zip"));
+}
+
+#[test]
+fn hosts_without_sftp_have_no_archive_work() {
+    let (mut s, id) = opened(Mode::Fallback);
+    let side = Side::Remote;
+    select(&mut s, side, &["notes.txt"]);
+    assert_eq!(
+        archive_blocked(fs(&s), side),
+        Some("Needs SFTP on the host")
+    );
+    assert!(
+        send(
+            &mut s,
+            FmMsg::ArchiveOpen {
+                id,
+                side,
+                name: "notes.txt".into()
+            }
+        )
+        .is_empty()
+    );
+    assert!(send(&mut s, FmMsg::CompressAsk { id, side }).is_empty());
+    assert_eq!(fs(&s).notice.as_deref(), Some("Needs SFTP on the host"));
+    assert_eq!(archive_blocked(fs(&s), Side::Local), None);
+}

@@ -2,6 +2,13 @@
 
 Newest first.
 
+## [2026-12-21] — feat(files): archives — open, extract and compress zip and tar.gz (#258)
+- Core `files/archive.rs`: format by content, index, `entries_at`, `plan` (absolute / `..` / drive paths, links, devices and names this side cannot store refused; 1000:1 per entry, 64 GiB in all, tar.gz ratio), `extract` into any `Remote` through `.telepad-part` with an entry capped at its declared size, `password_ok` (ZipCrypto / AES), `compress` zip / tar.gz from any `Remote` (links left out). New: `tar`; `zip` gains `aes-crypto`.
+- App `archive.rs`: a pane shows an archive read-only (`Pane::archive`), Enter / Up / F5 / drag inside it, Extract here / to the other pane / to…, the existing-files question (Overwrite / Skip / Newer only), the password (per extraction, never kept), Compress…; `Pane::busy` loading screen with Cancel.
+- Runtime: a host's archive copied here over SFTP first (per-window temp folder, removed on close / exit), plan with existing files, extraction and compression on a thread.
+- Verified: fmt, clippy, workspace tests (round trips zip / tar / tar.gz, detection by content, unsafe paths, links, devices, Windows names, bombs by ratio / total / overlong entry, AES password, existing files by decision, dates; update() rules for open / navigate / read-only / extract / password / compress / no SFTP; everything drawn headless); live against the lab: packed from the host over SFTP, extracted back twice (overwrite), byte-identical, link left out, no `.telepad-part` left.
+- Not verified: the real window; the native folder picker of Extract to….
+
 ## [2026-12-21] — feat(files): folder sizes, disk use and checksums (#259)
 - Core: `files/shell.rs` (the read-only `sh` runner shared with search), `files/usage.rs` (tree largest first, 50 files kept per folder, unreadable folders counted; this computer walked, a host by `find -xdev` + `stat`, over SFTP when its `stat` is not GNU / BusyBox), `files/checksum.rs` (SHA-256 + MD5; `sha256sum` / `md5sum` on a host, else read over SFTP). New: `md-5`.
 - App: `Pane::sizes` (Calculate size, until the next listing), `UsageView` (Disk use tab: Scan, into / up, show in the pane), Properties checksums with an expected value; nothing is counted without a click.
