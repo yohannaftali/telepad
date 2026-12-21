@@ -2,6 +2,10 @@
 
 Newest first.
 
+## [2026-12-21] — feat(gui): GPUI Files window (#284)
+- Both panes with tabs, details and icons view, groups, thumbnails, keys, drag and drop (between panes, onto folders, with the right button, from the file manager), transfers, history, shelf, search, disk use, preview, Quick Look, archives and every dialog.
+- Checked: behaviour tests on the real view; upload, preview, icons, delete question and editor on a demo host (Windows).
+
 ## [2026-12-21] — feat(gui): GPUI text editor (#283)
 - Tabs, six shortcut styles, eleven colour schemes, find / replace / go to line, indentation, languages, line endings, encodings, Open / Save as / Insert, changed-on-disk question with diff, side by side compare with scrolling by line. Also for a stack's compose file and the configuration's JSON; Editor colours in the settings menu, both editor rows in Config ▸ Settings.
 - Checked: behaviour tests on the real view, a key file of a demo host in the real window (Windows).
