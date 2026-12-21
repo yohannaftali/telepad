@@ -2,6 +2,9 @@
 
 Newest first.
 
+## [2026-12-21] — Tested and merged: #258 archives
+- Merged in #270; CI green on Windows, macOS and Linux (incl. files-live).
+
 ## [2026-12-21] — feat(files): archives — open, extract and compress zip and tar.gz (#258)
 - Core `files/archive.rs`: format by content, index, `entries_at`, `plan` (absolute / `..` / drive paths, links, devices and names this side cannot store refused; 1000:1 per entry, 64 GiB in all, tar.gz ratio), `extract` into any `Remote` through `.telepad-part` with an entry capped at its declared size, `password_ok` (ZipCrypto / AES), `compress` zip / tar.gz from any `Remote` (links left out). New: `tar`; `zip` gains `aes-crypto`.
 - App `archive.rs`: a pane shows an archive read-only (`Pane::archive`), Enter / Up / F5 / drag inside it, Extract here / to the other pane / to…, the existing-files question (Overwrite / Skip / Newer only), the password (per extraction, never kept), Compress…; `Pane::busy` loading screen with Cancel.
