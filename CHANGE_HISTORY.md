@@ -2,6 +2,10 @@
 
 Newest first.
 
+## [2026-12-22] — 0.11.0 released, #286 and #273 closed
+- All eight packages verified against their SHA-256; a 0.10.0 copy on Windows updated itself to 0.11.0 and opened the same data.
+- Not tried by hand: macOS, Windows 10, Remote Desktop, the installer.
+
 ## [2026-12-22] — #275, #278-#285 tested and merged
 - Pull requests #290-#295; the packaged programs start and draw on Windows, macOS and Linux (x86_64, aarch64) in CI.
 

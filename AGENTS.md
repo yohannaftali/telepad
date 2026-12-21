@@ -481,7 +481,7 @@ the updater sets the execute bit on `telepad-check` (`platform::make_executable`
 | #258 | feat(files): archives — look inside, extract and compress zip and tar.gz | closed | 2026-12-21 |
 | #259 | feat(files): folder sizes, disk use by folder and checksums in Properties | closed | 2026-12-21 |
 | #260 | feat(files): remember view per folder, grouping, and an icon view with thumbnails | closed | 2026-12-21 |
-| #273 | feat(gui): Telepad window with GPUI instead of egui (overview) | open | 2026-12-21 |
+| #273 | feat(gui): Telepad window with GPUI instead of egui (overview) | closed | 2026-12-22 |
 | #274 | refactor(runtime): move the runtime out of the egui crate into telepad-runtime | closed | 2026-12-21 |
 | #275 | feat(gui): trial window with GPUI — shell and Hosts page on the real runtime, go / stop gate | closed | 2026-12-21 |
 | #278 | feat(gui): GPUI inner windows, workspaces and pickers | closed | 2026-12-21 |
@@ -492,4 +492,4 @@ the updater sets the execute bit on `telepad-check` (`platform::make_executable`
 | #283 | feat(gui): GPUI text editor | closed | 2026-12-22 |
 | #284 | feat(gui): GPUI Files window | closed | 2026-12-22 |
 | #285 | feat(gui): GPUI database windows | closed | 2026-12-22 |
-| #286 | feat(gui): the GPUI window becomes telepad, egui goes, release 0.11.0 | in-progress | 2026-12-21 |
+| #286 | feat(gui): the GPUI window becomes telepad, egui goes, release 0.11.0 | closed | 2026-12-22 |
