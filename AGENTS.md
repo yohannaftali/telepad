@@ -38,6 +38,7 @@ telepad-gui ──► telepad-runtime ──► telepad-app ──► telepad-co
 | `crates/telepad-runtime` | Runs the effects, for any window (`trait Window`, #274) | core, app, rfd, arboard; **no GUI toolkit** |
 | `crates/telepad-gui` | egui views → binary `telepad` | core, app, runtime, eframe |
 | `crates/telepad-check` | Headless CLI → binary `telepad-check` | core only |
+| `crates/telepad-gpui` | Trial window with GPUI (#275), not released; **own workspace and `Cargo.lock`** (run cargo inside its folder), see `docs/crates/telepad-gpui.md` | core, app, runtime, gpui-kit |
 
 ### telepad-core
 
@@ -464,4 +465,4 @@ the updater sets the execute bit on `telepad-check` (`platform::make_executable`
 | #260 | feat(files): remember view per folder, grouping, and an icon view with thumbnails | closed | 2026-12-21 |
 | #273 | feat(gui): Telepad window with GPUI instead of egui (overview) | open | 2026-12-21 |
 | #274 | refactor(runtime): move the runtime out of the egui crate into telepad-runtime | closed | 2026-12-21 |
-| #275 | feat(gui): trial window with GPUI — shell and Hosts page on the real runtime, go / stop gate | open | 2026-12-21 |
+| #275 | feat(gui): trial window with GPUI — shell and Hosts page on the real runtime, go / stop gate | in-progress | 2026-12-21 |

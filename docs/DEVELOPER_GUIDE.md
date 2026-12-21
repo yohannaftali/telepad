@@ -34,6 +34,7 @@ it and how to extend it:
 | `telepad-core` | library | everything that touches the outside world or is pure domain logic: ssh, the collection script and its parsers, SQLite stores, the database client, SFTP, the Portainer client, key formats, `platform.rs` | no GUI; OS-specific code only in `platform.rs` | [docs/crates/telepad-core.md](crates/telepad-core.md) |
 | `telepad-app` | library | the state and all behaviour: `State { model, drafts }`, `Msg`, `Effect`, `update()` | no GUI, no I/O, no outside libraries, time is a parameter | [docs/crates/telepad-app.md](crates/telepad-app.md) |
 | `telepad-runtime` | library | the runtime: executes effects, for any window (`trait Window`) | no GUI toolkit; changes no state | [docs/crates/telepad-runtime.md](crates/telepad-runtime.md) |
+| `telepad-gpui` | binary, not released | trial window with GPUI (#275) | own workspace and lock file | [docs/crates/telepad-gpui.md](crates/telepad-gpui.md) |
 | `telepad-gui` | `telepad` | egui views, shared widgets, the table component, the editor | views never do I/O | [docs/crates/telepad-gui.md](crates/telepad-gui.md) |
 | `telepad-check` | `telepad-check` | a headless CLI over `telepad-core`: collect once as text / JSON, update check, Log info, My Computer, Portainers | read-only | [docs/crates/telepad-check.md](crates/telepad-check.md) |
 

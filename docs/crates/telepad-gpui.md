@@ -1,0 +1,46 @@
+# telepad-gpui
+
+`crates/telepad-gpui` — a **trial** of Telepad's window with [GPUI](https://gpui.rs/) through
+[gpui-kit](https://github.com/longbridge/gpui-kit) (#275): the shell and the Hosts page on the real
+model and runtime. It is not in any released package. Results: [study](../studies/gpui.md).
+
+[Back to the developer guide](../DEVELOPER_GUIDE.md#crates) · the window users have:
+[telepad-gui](telepad-gui.md)
+
+## Run
+
+```
+cd crates/telepad-gpui
+cargo run --release                 # same --config, --db, --prefs, --history, --update-db as telepad
+cargo run --release -- --speed      # scrolls 100 000 rows for 5 s and shows the time between frames
+cargo test
+```
+
+It is **not a member of Telepad's workspace** and has its own `Cargo.lock`: gpui 0.3 needs exactly
+`unicode-properties` 0.1.3 and egui 0.37 needs 0.1.4 or newer, so one lock file cannot hold both.
+`cargo run -p telepad-gpui` from the top folder therefore does not work.
+
+It opens the same `telepad.db` as Telepad: do not run both on one database, give the trial a copy.
+
+## Files
+
+| Path | What it does |
+|---|---|
+| `src/main.rs` | Arguments, the X11 fallback, opens the window |
+| `src/core.rs` | `Core`: `State` + `Runtime`. `send(Msg)` is the only way into `update()`; it notifies the views. `GpuiWindow` is the `telepad_runtime::Window` (its calls come from any thread and go through a channel) |
+| `src/shell.rs` | Top bar, sidebar, page, status bar, the delete question; other pages say that they are not part of the trial |
+| `src/hosts.rs` | Hosts table (`TableDelegate`): cells, sorting through `Msg::SortBy`, right-click menu |
+| `src/theme.rs` | Telepad's light and dark colours as gpui-kit's theme |
+| `src/icons.rs`, `src/assets.rs` | Phosphor glyphs, system logos (files of `telepad-gui/assets`) |
+| `src/speed.rs` | The 100 000 row page |
+| `src/tests.rs` | Headless window tests (`#[gpui_kit::test]`): sort, sidebar, delete question, theme, right-click menu |
+
+## Rules
+
+- Views read the model and call `Core::send`; no I/O, no `update()` elsewhere.
+- Never read `Core` inside `Core::update` (GPUI stops the program): the table reads it while drawing,
+  so it is filled from the shell's observer, not from `send`.
+- `platform::x11_when_wayland_has_no_vulkan` (core) runs first in `main`: GPUI opens no Wayland window
+  with software OpenGL alone.
+- CI: `.github/workflows/gpui.yml` tests, builds and starts it on the five release targets
+  (`scripts/try-gpui.py`; pictures and logs are kept as artifacts).
