@@ -10,9 +10,9 @@ use eframe::egui::{self, Color32, RichText};
 use egui_extras::Column;
 use telepad_app::editor::EdMsg;
 use telepad_app::files::{
-    Clip, DialogKind, DropMenu, FileDraft, FileSession, FmMsg, Mode, Move, OpKind, PARENT, Pane,
-    ShelfItem, Side, SortCol, Status, TState, batch_preview, crumbs, history_shown, op_blocked,
-    other, parse_mode, place_key, relocate_blocked,
+    Clip, DialogKind, DropMenu, FileDraft, FileSession, FmMsg, FolderSize, Mode, Move, OpKind,
+    PARENT, Pane, ShelfItem, Side, SortCol, Status, TState, batch_preview, crumbs, history_shown,
+    op_blocked, other, parse_mode, place_key, relocate_blocked,
 };
 use telepad_app::{Drafts, Model, Msg};
 use telepad_core::db::human_size;
@@ -35,6 +35,10 @@ fn send(out: &mut Vec<Msg>, m: FmMsg) {
 
 fn red() -> Color32 {
     usage_color(95.0)
+}
+
+fn amber() -> Color32 {
+    crate::widgets::usage_color(80.0)
 }
 
 fn green() -> Color32 {
@@ -1924,7 +1928,14 @@ fn table(
             let mut v = vec![
                 e.name.clone(),
                 if e.is_dir() {
-                    String::new()
+                    match s.pane(side).sizes.get(&e.name) {
+                        None => String::new(),
+                        Some(FolderSize::Counting) => "…".into(),
+                        Some(FolderSize::Done { bytes, partial }) => {
+                            format!("{}{}", if *partial { "≥ " } else { "" }, human_size(*bytes))
+                        }
+                        Some(FolderSize::Failed(_)) => "?".into(),
+                    }
                 } else {
                     human_size(e.size)
                 },
@@ -2126,6 +2137,20 @@ fn table(
                     .clicked()
                 {
                     send(out, FmMsg::ShelfAdd { id, side });
+                    ui.close();
+                }
+                let folders = rows
+                    .iter()
+                    .any(|e| e.is_dir() && d.selected(side).contains(&e.name));
+                if folders && ui.button(il(icons::GAUGE, "Calculate size")).clicked() {
+                    send(out, FmMsg::CalcSizes { id, side });
+                    ui.close();
+                }
+                if ui
+                    .button(il(icons::DISKS, "Disk use of this folder"))
+                    .clicked()
+                {
+                    send(out, FmMsg::UsageShow { id, side });
                     ui.close();
                 }
                 if rows[row].is_dir()
@@ -2386,11 +2411,12 @@ fn queue(
             );
         }
         ui.separator();
-        let transfers = !d.show_history && !d.show_shelf && !d.show_search;
+        let transfers = !d.show_history && !d.show_shelf && !d.show_search && !d.show_usage;
         if crate::widgets::tab(ui, transfers, "Transfers").clicked() {
             d.show_history = false;
             d.show_shelf = false;
             d.show_search = false;
+            d.show_usage = false;
         }
         if crate::widgets::tab(ui, d.show_history, format!("History ({})", s.history.len()))
             .on_hover_text(
@@ -2401,6 +2427,7 @@ fn queue(
             d.show_history = true;
             d.show_shelf = false;
             d.show_search = false;
+            d.show_usage = false;
         }
         if crate::widgets::tab(ui, d.show_shelf, format!("Shelf ({})", shelf.len()))
             .on_hover_text(
@@ -2411,6 +2438,7 @@ fn queue(
             d.show_shelf = true;
             d.show_history = false;
             d.show_search = false;
+            d.show_usage = false;
         }
         let n = s.search.as_ref().map_or(0, |v| v.hits.len());
         if crate::widgets::tab(ui, d.show_search, format!("Search ({n})"))
@@ -2419,6 +2447,13 @@ fn queue(
         {
             let side = d.active.unwrap_or(Side::Local);
             send(out, FmMsg::SearchShow { id, side });
+        }
+        if crate::widgets::tab(ui, d.show_usage, "Disk use")
+            .on_hover_text("What takes the room below a pane's folder, largest first")
+            .clicked()
+        {
+            let side = d.active.unwrap_or(Side::Local);
+            send(out, FmMsg::UsageShow { id, side });
         }
         if transfers
             && s.transfers.iter().any(|t| t.state.finished())
@@ -2433,6 +2468,10 @@ fn queue(
     }
     if d.show_search {
         search_view(ui, s, d, tables, out, now);
+        return;
+    }
+    if d.show_usage {
+        usage_view(ui, s, tables, out);
         return;
     }
     if d.show_history {
@@ -2956,7 +2995,7 @@ fn dialog(ui: &mut egui::Ui, s: &FileSession, d: &mut FileDraft, out: &mut Vec<M
                 ui.label(RichText::new(format!("{} on {place}", r.dest)).monospace());
                 ok = buttons(ui, dl.busy, "Move", false);
             }
-            DialogKind::Properties { item, path, measure } => {
+            DialogKind::Properties { item, path, measure, sums, summing } => {
                 ui.heading(il(icons::INFO, &item.name));
                 ui.add(egui::Label::new(RichText::new(path).monospace()).wrap());
                 egui::Grid::new(("files-props", id)).num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
@@ -2993,6 +3032,9 @@ fn dialog(ui: &mut egui::Ui, s: &FileSession, d: &mut FileDraft, out: &mut Vec<M
                         ui.end_row();
                     }
                 });
+                if item.kind == Kind::File {
+                    checksums(ui, id, sums.as_ref(), *summing, d, out);
+                }
                 if ui.button("Close").clicked() {
                     send(out, FmMsg::CloseDialog(id));
                 }
@@ -3031,6 +3073,300 @@ fn dialog(ui: &mut egui::Ui, s: &FileSession, d: &mut FileDraft, out: &mut Vec<M
     });
     if modal.should_close() && !dl.busy {
         send(out, FmMsg::CloseDialog(id));
+    }
+}
+
+/// The Disk use tab (#259): what takes the room below a folder.
+fn usage_view(
+    ui: &mut egui::Ui,
+    s: &FileSession,
+    tables: &mut std::collections::BTreeMap<String, telepad_app::grid::TableState>,
+    out: &mut Vec<Msg>,
+) {
+    use crate::table::{self, Col as TCol, Ev, Kind as TKind, Spec};
+    let id = s.id;
+    let Some(v) = &s.usage else {
+        ui.label(RichText::new("Right-click a folder ▸ Disk use of this folder.").weak());
+        return;
+    };
+    let place = where_text(s, v.side);
+    ui.horizontal(|ui| {
+        if v.running {
+            ui.spinner();
+            ui.label(format!("{} items counted", v.items));
+            if ui.button(il(icons::STOP, "Cancel")).clicked() {
+                send(out, FmMsg::UsageCancel(id));
+            }
+        } else {
+            let label = if v.scan.is_some() { "Scan again" } else { "Scan" };
+            if ui
+                .button(il(icons::DISKS, label))
+                .on_hover_text("Counts every file and folder below; links are not followed, other drives / file systems are not entered")
+                .clicked()
+            {
+                send(out, FmMsg::UsageRun(id));
+            }
+        }
+        // Where in the tree: each part goes back up to it.
+        let root_name = v.scan.as_ref().map_or(v.root.as_str(), |sc| sc.root.name.as_str());
+        if ui.link(RichText::new(root_name).monospace()).clicked() {
+            send(out, FmMsg::UsageUp { id, depth: 0 });
+        }
+        for (i, n) in v.at.iter().enumerate() {
+            ui.label("›");
+            if ui.link(RichText::new(n).monospace()).clicked() {
+                send(out, FmMsg::UsageUp { id, depth: i + 1 });
+            }
+        }
+        ui.label(RichText::new(format!("on {place}")).weak());
+    });
+    if let Some(e) = &v.error {
+        ui.colored_label(red(), format!("{} {e}", icons::X_CIRCLE));
+    }
+    let (Some(sc), Some(node)) = (&v.scan, v.shown()) else {
+        if !v.running && v.error.is_none() {
+            ui.label(
+                RichText::new(format!(
+                    "Nothing is counted until you click Scan. Folder: {}",
+                    v.root
+                ))
+                .weak(),
+            );
+        }
+        return;
+    };
+    let mut notes = vec![format!(
+        "{} in {} files and {} folders",
+        human_size(node.bytes),
+        node.files,
+        node.dirs
+    )];
+    if node.denied > 0 {
+        notes.push(format!(
+            "{} folder(s) could not be read: the size is at least this",
+            node.denied
+        ));
+    }
+    if sc.cancelled {
+        notes.push("cancelled: not complete".into());
+    }
+    if sc.timed_out {
+        notes.push("stopped after 5 minutes: not complete".into());
+    }
+    if sc.full {
+        notes.push("stopped at 2 million items: not complete".into());
+    }
+    let warn = node.denied > 0 || sc.cancelled || sc.timed_out || sc.full;
+    let text = RichText::new(notes.join(" · "));
+    ui.label(if warn {
+        text.color(amber())
+    } else {
+        text.weak()
+    });
+    let total = node.bytes.max(1);
+    let cells: Vec<Vec<String>> = node
+        .children
+        .iter()
+        .map(|c| {
+            vec![
+                c.name.clone(),
+                human_size(c.bytes),
+                format!("{:.1} %", c.bytes as f64 * 100.0 / total as f64),
+                if c.is_dir {
+                    c.files.to_string()
+                } else {
+                    String::new()
+                },
+                if c.denied > 0 {
+                    format!("{} not readable", c.denied)
+                } else {
+                    String::new()
+                },
+            ]
+        })
+        .collect();
+    let cols = [
+        TCol::new("Name").initial(240.0),
+        TCol::new("Size"),
+        TCol::new("Share").initial(200.0),
+        TCol::new("Files"),
+        TCol::new("Note").remainder(),
+    ];
+    let spec = Spec::new(("files-usage", id), "Disk use", &cols)
+        .kind(TKind::Fill)
+        .row_h(ROW);
+    let st = table::state_in(tables, format!("files-usage:{id}"));
+    let o = table::show(ui, &spec, st, &cells, |ui, ev| match ev {
+        Ev::Cell { row, col } => {
+            let c = &node.children[row];
+            match col {
+                0 => {
+                    let icon = if c.is_dir { icons::FOLDER } else { icons::INFO };
+                    let t = format!("{icon} {}", c.name);
+                    cell(
+                        ui,
+                        if c.rest {
+                            RichText::new(t).italics().weak()
+                        } else {
+                            RichText::new(t)
+                        },
+                    );
+                }
+                2 => {
+                    let f = c.bytes as f32 / total as f32;
+                    let (r, _) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width() - 4.0, 10.0),
+                        egui::Sense::hover(),
+                    );
+                    ui.painter()
+                        .rect_filled(r, 2.0, ui.visuals().faint_bg_color);
+                    let mut fill = r;
+                    fill.set_width(r.width() * f.clamp(0.0, 1.0));
+                    ui.painter()
+                        .rect_filled(fill, 2.0, ui.visuals().selection.bg_fill);
+                    ui.painter().text(
+                        r.right_center() - egui::vec2(2.0, 0.0),
+                        egui::Align2::RIGHT_CENTER,
+                        &cells[row][2],
+                        egui::FontId::proportional(10.0),
+                        ui.visuals().text_color(),
+                    );
+                }
+                4 => {
+                    ui.colored_label(amber(), &cells[row][4]);
+                }
+                col => table::weak(ui, &cells[row][col]),
+            }
+        }
+        Ev::Menu { row, .. } => {
+            let c = &node.children[row];
+            if c.is_dir
+                && ui
+                    .button(il(icons::FOLDER_OPEN, "Open (what is inside)"))
+                    .clicked()
+            {
+                send(
+                    out,
+                    FmMsg::UsageInto {
+                        id,
+                        name: c.name.clone(),
+                    },
+                );
+                ui.close();
+            }
+            let label = if c.rest {
+                "Show the folder in the pane"
+            } else {
+                "Show in the pane"
+            };
+            if ui.button(il(icons::ARROW_RIGHT, label)).clicked() {
+                send(
+                    out,
+                    FmMsg::UsageGo {
+                        id,
+                        name: c.name.clone(),
+                    },
+                );
+                ui.close();
+            }
+        }
+        _ => {}
+    });
+    if let Some((row, _)) = o.double_clicked {
+        let c = &node.children[row];
+        if c.is_dir {
+            send(
+                out,
+                FmMsg::UsageInto {
+                    id,
+                    name: c.name.clone(),
+                },
+            );
+        } else {
+            send(
+                out,
+                FmMsg::UsageGo {
+                    id,
+                    name: c.name.clone(),
+                },
+            );
+        }
+    }
+    out.extend(o.msgs);
+}
+
+/// The checksum part of Properties (#259): made on a click, Copy, and a
+/// box for the value expected.
+fn checksums(
+    ui: &mut egui::Ui,
+    id: u64,
+    sums: Option<&Result<telepad_core::files::checksum::Sums, String>>,
+    summing: bool,
+    d: &mut FileDraft,
+    out: &mut Vec<Msg>,
+) {
+    ui.separator();
+    match sums {
+        None if summing => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Reading the file for its checksums…");
+            });
+        }
+        None => {
+            if ui
+                .button(il(icons::SHIELD, "Checksums (SHA-256, MD5)"))
+                .on_hover_text(
+                    "Reads the whole file; on a host with sha256sum / md5sum, or over SFTP",
+                )
+                .clicked()
+            {
+                send(out, FmMsg::Checksum(id));
+            }
+        }
+        Some(Err(e)) => {
+            ui.colored_label(red(), format!("{} {e}", icons::X_CIRCLE));
+            if ui.button("Try again").clicked() {
+                send(out, FmMsg::Checksum(id));
+            }
+        }
+        Some(Ok(s)) => {
+            egui::Grid::new(("files-sums", id))
+                .num_columns(3)
+                .spacing([12.0, 4.0])
+                .show(ui, |ui| {
+                    for (label, v) in [("SHA-256", &s.sha256), ("MD5", &s.md5)] {
+                        ui.label(label);
+                        ui.add(egui::Label::new(RichText::new(v).monospace().small()).wrap());
+                        if ui.small_button(il(icons::CLONE, "Copy")).clicked() {
+                            out.push(Msg::CopyText {
+                                text: v.clone(),
+                                notice: format!("{label} copied to clipboard"),
+                            });
+                        }
+                        ui.end_row();
+                    }
+                });
+            ui.label(RichText::new(format!("Made by {}", s.how)).weak().small());
+            ui.horizontal(|ui| {
+                ui.label("Expected");
+                ui.add(
+                    egui::TextEdit::singleline(&mut d.expected_sum)
+                        .hint_text("paste a SHA-256 or MD5")
+                        .desired_width(300.0)
+                        .font(egui::TextStyle::Monospace),
+                );
+                match s.check(&d.expected_sum) {
+                    Some(true) => {
+                        ui.colored_label(green(), format!("{} Match", icons::CHECK_CIRCLE));
+                    }
+                    Some(false) => {
+                        ui.colored_label(red(), format!("{} No match", icons::X_CIRCLE));
+                    }
+                    None => {}
+                }
+            });
+        }
     }
 }
 
@@ -3509,6 +3845,7 @@ mod tests {
                 window(ui, s, d, &shared, tables, true, &mut out, Instant::now());
                 quick_look(ui, s, d, &mut out);
                 drop_menu(ui, s, d, &mut out);
+                dialog(ui, s, d, &mut out);
             });
             // No renderer in a test: drop the font-atlas upload on purpose.
             o.textures_delta.clear();
@@ -3684,6 +4021,86 @@ mod tests {
         assert!(w.frame(vec![]).is_empty(), "nothing while typing on a host");
         let m = w.press(Key::Enter, Modifiers::NONE);
         assert!(matches!(&m[..], [FmMsg::SearchRun(7)]), "{m:?}");
+    }
+
+    #[test]
+    fn sizes_disk_use_and_checksums_are_drawn() {
+        use telepad_core::files::checksum::Sums;
+        use telepad_core::files::usage::{Node, Scan};
+        let mut w = Win::new();
+        w.s.local.sizes.insert(
+            "docs".into(),
+            FolderSize::Done {
+                bytes: 2048,
+                partial: true,
+            },
+        );
+        w.frame(vec![]);
+        w.d.show_usage = true;
+        let mut v = telepad_app::files::UsageView {
+            side: Side::Local,
+            root: "/home/me".into(),
+            ..Default::default()
+        };
+        w.s.usage = Some(v.clone());
+        w.frame(vec![]);
+        v.scan = Some(Scan {
+            root: Node {
+                name: "me".into(),
+                is_dir: true,
+                bytes: 300,
+                denied: 1,
+                children: vec![
+                    Node {
+                        name: "docs".into(),
+                        is_dir: true,
+                        bytes: 200,
+                        files: 3,
+                        denied: 1,
+                        ..Default::default()
+                    },
+                    Node {
+                        name: "4 more files".into(),
+                        bytes: 100,
+                        files: 4,
+                        rest: true,
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            },
+            cancelled: true,
+            ..Default::default()
+        });
+        w.s.usage = Some(v);
+        assert!(w.frame(vec![]).is_empty());
+        w.frame(vec![]);
+        w.d.show_usage = false;
+        w.s.dialog = Some(telepad_app::files::Dialog {
+            side: Side::Local,
+            dir: "/home/me".into(),
+            kind: DialogKind::Properties {
+                item: Entry {
+                    name: "a.txt".into(),
+                    kind: Kind::File,
+                    size: 3,
+                    ..Default::default()
+                },
+                path: "/home/me/a.txt".into(),
+                measure: None,
+                sums: Some(Ok(Sums {
+                    sha256: "a".repeat(64),
+                    md5: "b".repeat(32),
+                    how: "this computer".into(),
+                })),
+                summing: false,
+            },
+            busy: false,
+            error: None,
+        });
+        w.d.expected_sum = "B".repeat(32);
+        w.frame(vec![]);
+        w.frame(vec![]);
     }
 
     #[test]

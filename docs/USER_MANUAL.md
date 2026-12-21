@@ -1735,7 +1735,9 @@ all** and **Invert selection**.
 | New file | **File** | | Creates an empty file. |
 | Rename | **Rename** | F2 | One selected item, in the same folder. An existing name is never replaced. Several items: see [Batch rename](#batch-rename). |
 | Delete | **Delete** | Del | The selected items, folders with everything in them. |
-| Properties | **Properties** | Alt+Enter | One selected item: full path, type, size (for a folder: what is inside), modified time, permissions and owner. |
+| Properties | **Properties** | Alt+Enter | One selected item: full path, type, size (for a folder: what is inside), modified time, permissions and owner. For a file, **Checksums (SHA-256, MD5)** reads it and shows both with **Copy**; paste the value you expect into **Expected** and it says **Match** or **No match** (case, spaces and a `sha256:` prefix do not matter). |
+| Calculate size | right-click menu | | The selected folders' sizes in the Size column (`…` while counting, `≥` when a folder below could not be read), until the list is refreshed. |
+| Disk use | right-click ▸ **Disk use of this folder**, or the **Disk use** tab | | See [Disk use](#disk-use). |
 | Permissions | **Permissions** (host side only) | | See below. |
 | Copy path | **Path** / **Copy path** | Ctrl+Shift+C | The full paths of the selection (one per line), or the folder's path when nothing is selected. |
 
@@ -1836,6 +1838,27 @@ of the panel at the bottom lists each item with its computer and folder; **×** 
 pane's folder, like a paste: files that exist bring the usual question, items that are gone are
 named in the transfer's errors and skipped. The shelf never changes or moves the originals, and it
 is emptied when Telepad closes.
+
+### Disk use
+
+The **Disk use** tab of the panel at the bottom shows what takes the room below a folder. Nothing
+is counted until you click **Scan**; while it runs it shows the items counted so far and
+**Cancel**.
+
+- The table lists the folder's folders and files, largest first, with their size, a bar with
+  their share and the number of files. A folder holding more than 50 files shows the largest 50
+  and sums the rest into one row (*120 more files*).
+- **Double-click** a folder to go into it; the path above the table goes back up. Double-click a
+  file (or **Show in the pane** on the right-click menu) to show it in its pane, selected.
+- **Not complete**: folders that cannot be read are counted and named in the Note column, and the
+  line above the table says the size is *at least* this. Cancel, 5 minutes and 2 million items
+  also end a scan early, and it says so.
+- Links are counted but never followed, and other drives / file systems are not entered (on a
+  host `/proc` and `/sys` are skipped too).
+- **On a host** the scan is one read-only `sh` command at low priority (`find` and `stat`; the
+  folder is passed as data), so it also works on a host without SFTP. A host whose `stat` is not the
+  GNU / BusyBox one (macOS) is scanned over SFTP instead. **Checksums** use `sha256sum` / `md5sum`
+  on the host, else the file is read over SFTP; no `sudo` either way.
 
 ### Search
 

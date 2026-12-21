@@ -47,7 +47,8 @@ library at all in `telepad-app`), and add an entry here in the same PR.
 | [self-replace](#self-replace) | core | replacing the running executable |
 | [zip](#zip) | core | unpacking the release zip; Config page export / import (#226); `.sql.zip` / `.csv.zip` (#244) |
 | [flate2](#flate2) | core | gzip of SQL / CSV exports and database dumps; reading `.gz` files (#244) |
-| [sha2](#sha2) | core | SHA-256 of downloads, key fingerprints, certificate pins |
+| [sha2](#sha2) | core | SHA-256 of downloads, key fingerprints, certificate pins, file checksums |
+| [md-5](#md-5) | core | MD5 of a file in the file window's Properties |
 | [rustls](#rustls) | core | TLS to Portainer with a pinned certificate |
 | [keyring](#keyring) | core | database passwords and Portainer tokens in the OS password store |
 | [mysql](#mysql) / [postgres](#postgres) | core | database browser drivers |
@@ -339,6 +340,18 @@ and `known_hosts` work exactly as in their terminal.
 - **Why:** audited, pure Rust, no OpenSSL.
 - **How:** `Sha256::digest(bytes)`; the update aborts before anything is replaced if the hash
   differs from the release's `.sha256` file.
+
+### md-5
+
+- **What:** the MD5 hash function from RustCrypto (same `digest` 0.11 API as `sha2`).
+- **Who:** `telepad-core`.
+- **Where:** `files/checksum.rs` (#259): Properties ▸ Checksums of a file on this computer or read
+  over SFTP from a host without `md5sum`.
+- **When:** only when the user clicks Checksums.
+- **Why:** many download pages still publish MD5 next to SHA-256; it is shown for comparison only,
+  never used to trust anything.
+- **How:** one pass over the file feeds both `Sha256` and `Md5` (`checksum::Hasher`). It was already
+  in the build through another dependency; #259 made it a direct one.
 
 ### rustls
 

@@ -5,14 +5,13 @@
 //! `/proc` and `/sys`, runs at low priority and is stopped on Cancel or
 //! after [`TIME_LIMIT`].
 
-use std::io::{BufRead, BufReader, Read, Write};
-use std::process::{Command, Stdio};
+use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use super::shell;
 use crate::collector::SshSettings;
 use crate::config::HostEntry;
-use crate::platform;
 
 /// Results kept; the search stops there and says so.
 pub const MAX_HITS: usize = 2000;
@@ -425,7 +424,7 @@ pub fn local(root: &str, q: &Query, cancel: &AtomicBool, found: &mut dyn FnMut(V
     let mut st = Stats::default();
     let mut batch = Vec::new();
     let mut last = Instant::now();
-    let root_dev = device(std::path::Path::new(root));
+    let root_dev = device_of(std::path::Path::new(root));
     let mut stack = vec![std::path::PathBuf::from(root)];
     'walk: while let Some(dir) = stack.pop() {
         let Ok(rd) = std::fs::read_dir(&dir) else {
@@ -513,50 +512,41 @@ pub fn local(root: &str, q: &Query, cancel: &AtomicBool, found: &mut dyn FnMut(V
 }
 
 #[cfg(unix)]
-fn device(p: &std::path::Path) -> Option<u64> {
+pub(crate) fn device_of(p: &std::path::Path) -> Option<u64> {
     use std::os::unix::fs::MetadataExt;
     std::fs::metadata(p).ok().map(|m| m.dev())
 }
 
 #[cfg(not(unix))]
-fn device(_: &std::path::Path) -> Option<u64> {
+pub(crate) fn device_of(_: &std::path::Path) -> Option<u64> {
     None
 }
 
 /// Other file systems, `/proc` and `/sys` are not entered.
-fn skip_dir(p: &std::path::Path, root_dev: Option<u64>) -> bool {
+pub(crate) fn skip_dir(p: &std::path::Path, root_dev: Option<u64>) -> bool {
     if p == std::path::Path::new("/proc") || p == std::path::Path::new("/sys") {
         return true;
     }
-    root_dev.is_some() && device(p) != root_dev
+    root_dev.is_some() && device_of(p) != root_dev
 }
 
 #[cfg(windows)]
-fn reparse(m: &std::fs::Metadata) -> bool {
+pub(crate) fn reparse(m: &std::fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     m.file_attributes() & 0x400 != 0
 }
 
 #[cfg(not(windows))]
-fn reparse(_: &std::fs::Metadata) -> bool {
+pub(crate) fn reparse(_: &std::fs::Metadata) -> bool {
     false
-}
-
-/// A value for the script: one line, in a here-document whose quoted end
-/// marker turns off every expansion, so it is never run.
-fn heredoc(var: &str, value: &str, end: &str) -> Result<String, String> {
-    if value.contains(['\n', '\r', '\0']) {
-        return Err("A search cannot hold a line break".into());
-    }
-    Ok(format!("{var}=$(cat <<'{end}'\n{value}\n{end}\n)\n"))
 }
 
 /// The script for a host: fixed text, the values as data.
 pub fn script(root: &str, q: &Query, end: &str) -> Result<String, String> {
     let mut s = String::from("LC_ALL=C; export LC_ALL\n");
-    s += &heredoc("R", root, end)?;
-    s += &heredoc("N", &q.hint(), end)?;
-    s += &heredoc("C", q.content.as_deref().unwrap_or(""), end)?;
+    s += &shell::heredoc("R", root, end)?;
+    s += &shell::heredoc("N", &q.hint(), end)?;
+    s += &shell::heredoc("C", q.content.as_deref().unwrap_or(""), end)?;
     s += r#"cd -- "$R" 2>/dev/null || { echo "E|cannot open $R"; exit 3; }
 P=""; command -v nice >/dev/null 2>&1 && P="nice -n 10"
 T=""; command -v timeout >/dev/null 2>&1 && T="timeout 120"
@@ -650,89 +640,46 @@ pub fn remote(
     cancel: &AtomicBool,
     found: &mut dyn FnMut(Vec<Hit>),
 ) -> Result<Stats, String> {
-    let end = format!("TPSEARCH_{:x}", std::process::id() ^ 0x5eed);
-    let script = script(root, q, &end)?;
-    let mut cmd = Command::new(&settings.ssh_program);
-    cmd.args(settings.args(host, true))
-        .args(["sh", "-s"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    platform::hide_console(&mut cmd);
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("cannot start {}: {e}", settings.ssh_program.display()))?;
-    if let Some(mut i) = child.stdin.take() {
-        let _ = i.write_all(script.as_bytes());
-    }
-    let err = child.stderr.take();
-    let errors = std::thread::spawn(move || {
-        let mut s = String::new();
-        if let Some(mut e) = err {
-            let _ = e.read_to_string(&mut s);
-        }
-        s
-    });
-    let start = Instant::now();
-    let (tx, rx) = std::sync::mpsc::channel::<String>();
-    if let Some(out) = child.stdout.take() {
-        std::thread::spawn(move || {
-            for line in BufReader::new(out).lines() {
-                let Ok(line) = line else { break };
-                if tx.send(line).is_err() {
-                    break;
-                }
-            }
-        });
-    }
+    let script = script(root, q, &shell::marker("SEARCH"))?;
     let mut st = Stats::default();
-    let mut batch = Vec::new();
+    let batch = std::cell::RefCell::new(Vec::new());
     let mut last = Instant::now();
     let mut fail = None;
-    loop {
-        let stop = cancel.load(Ordering::Relaxed)
-            || st.hits >= MAX_HITS
-            || start.elapsed() > TIME_LIMIT + Duration::from_secs(5);
-        if stop {
-            st.full = st.hits >= MAX_HITS;
-            let _ = child.kill();
-            break;
-        }
-        match rx.recv_timeout(Duration::from_millis(100)) {
-            Ok(line) => {
-                if let Some(e) = line.strip_prefix("E|") {
-                    fail = Some(e.to_string());
-                } else if let Some(h) = parse_line(&line, q, &mut st) {
-                    st.hits += 1;
-                    batch.push(h);
-                }
+    let ran = shell::run(
+        settings,
+        host,
+        &script,
+        cancel,
+        TIME_LIMIT + Duration::from_secs(5),
+        &mut |line| {
+            if let Some(e) = line.strip_prefix("E|") {
+                fail = Some(e.to_string());
+            } else if let Some(h) = parse_line(line, q, &mut st) {
+                st.hits += 1;
+                batch.borrow_mut().push(h);
             }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-        }
-        if !batch.is_empty() && last.elapsed() > Duration::from_millis(200) {
-            found(std::mem::take(&mut batch));
-            last = Instant::now();
-        }
+            st.hits < MAX_HITS
+        },
+        &mut || {
+            if !batch.borrow().is_empty() && last.elapsed() > Duration::from_millis(200) {
+                found(batch.take());
+                last = Instant::now();
+            }
+        },
+    )?;
+    let rest = batch.take();
+    if !rest.is_empty() {
+        found(rest);
     }
-    let status = child.wait().ok();
-    if !batch.is_empty() {
-        found(batch);
-    }
-    let errs = errors.join().unwrap_or_default();
-    st.denied = errs
-        .lines()
-        .filter(|l| l.contains("Permission denied"))
-        .count();
-    st.cancelled = cancel.load(Ordering::Relaxed);
-    st.timed_out = !st.cancelled && !st.full && start.elapsed() > TIME_LIMIT;
+    st.full = ran.stopped;
+    st.denied = ran.denied().count();
+    st.cancelled = ran.cancelled;
+    st.timed_out = ran.timed_out;
     if let Some(e) = fail {
         return Err(e);
     }
-    let ok = status.is_some_and(|s| s.success()) || st.cancelled || st.full || st.timed_out;
-    if !ok && st.hits == 0 && !errs.contains("Permission denied") {
-        let code = status.and_then(|s| s.code());
-        return Err(crate::collector::explain_ssh_error(&errs, code));
+    if !ran.ok() && st.hits == 0 && st.denied == 0 {
+        return Err(ran.explain());
     }
     Ok(st)
 }

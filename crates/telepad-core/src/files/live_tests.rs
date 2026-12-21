@@ -781,3 +781,67 @@ fn search_on_a_host() {
     assert!(gone.unwrap_err().contains("cannot open"));
     lab_sh(&s, &host, "chmod 700 ~/s253/locked; rm -rf ~/s253");
 }
+
+/// Disk use and checksums on a host (#259): the shell route, the SFTP
+/// route, an unreadable folder, a path that looks like code.
+#[test]
+fn disk_use_and_checksums_on_a_host() {
+    use super::{checksum, usage};
+    let Some((s, host, _)) = lab() else {
+        eprintln!("TELEPAD_TEST_SSH not set: skipped");
+        return;
+    };
+    lab_sh(
+        &s,
+        &host,
+        "chmod -R u+rwx ~/u259 2>/dev/null; rm -rf ~/u259; mkdir -p ~/u259/a/b ~/u259/locked ~/u259/'$(id)' \
+         && cd ~/u259 && head -c 3000 /dev/zero > a/x && head -c 1000 /dev/zero > a/b/y \
+         && printf abc > '$(id)/abc' && ln -s / a/root-link && touch locked/z && chmod 000 locked",
+    );
+    let mut c = Sftp::connect(&s, &host).unwrap();
+    let root = sftp::join(&c.realpath(".").unwrap(), "u259");
+    let no = AtomicBool::new(false);
+    let sc = usage::remote(&s, &host, &root, &no, &mut |_| {})
+        .unwrap()
+        .expect("BusyBox stat");
+    let r = &sc.root;
+    let link = r
+        .at(&["a".into()])
+        .unwrap()
+        .children
+        .iter()
+        .find(|c| c.name == "root-link")
+        .unwrap()
+        .bytes;
+    assert_eq!(r.bytes, 4003 + link, "{r:#?}");
+    assert_eq!((r.denied, sc.partial()), (1, true));
+    assert_eq!(r.children[0].name, "a");
+    assert_eq!(r.at(&["a".into(), "b".into()]).unwrap().bytes, 1000);
+    // The same over SFTP.
+    let sc2 = usage::over_sftp(&mut c, &root, &no, &mut |_| {});
+    assert_eq!(
+        (
+            sc2.root.bytes,
+            sc2.root.files,
+            sc2.root.dirs,
+            sc2.root.denied
+        ),
+        (r.bytes, r.files, r.dirs, 1)
+    );
+    // Checksums: sha256sum on the host, and read back over SFTP.
+    let p = sftp::join(&root, "$(id)/abc");
+    let sums = checksum::remote(&s, &host, &p, &no)
+        .unwrap()
+        .expect("BusyBox sha256sum");
+    assert_eq!(
+        sums.sha256,
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    assert_eq!(sums.md5, "900150983cd24fb0d6963f7d28e17f72");
+    let mut h = checksum::Hasher::default();
+    c.download(&p, &mut h, &no, &mut |_| {}).unwrap();
+    assert_eq!(h.finish("sftp").sha256, sums.sha256);
+    let gone = checksum::remote(&s, &host, &sftp::join(&root, "nope"), &no);
+    assert!(gone.unwrap_err().contains("not a file"));
+    lab_sh(&s, &host, "chmod 700 ~/u259/locked; rm -rf ~/u259");
+}

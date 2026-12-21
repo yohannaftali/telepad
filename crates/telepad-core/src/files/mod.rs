@@ -13,6 +13,7 @@
 pub mod batch;
 pub mod between;
 pub mod charset;
+pub mod checksum;
 pub mod compare;
 pub mod edit;
 pub mod fallback;
@@ -22,11 +23,13 @@ pub mod preview;
 pub mod rsync;
 pub mod search;
 pub mod sftp;
+pub mod shell;
 pub mod syntax;
 pub mod text;
 pub mod transfer;
 pub mod trash;
 pub mod undo;
+pub mod usage;
 
 use std::path::{Path, PathBuf};
 
