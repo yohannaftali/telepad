@@ -24,6 +24,7 @@ mod panels;
 mod picker;
 mod portainer;
 mod ports;
+mod preview;
 mod run_info;
 mod security;
 mod sensors;

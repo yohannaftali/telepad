@@ -14,6 +14,8 @@ name = "telepad"
 path = "src/main.rs"
 
 [dependencies]
+# Markdown in the file preview (#252): parsed only, drawn by Telepad.
+pulldown-cmark = { version = "0.13.6", default-features = false }
 telepad-core.workspace = true
 telepad-app.workspace = true
 eframe.workspace = true

@@ -1789,7 +1789,7 @@ fn indent_menu(
 }
 
 /// Coloured layout of the text (spans cached while the text is unchanged).
-fn layout(ui: &egui::Ui, txt: &str, lang: Lang, font: &egui::FontId) -> LayoutJob {
+pub(crate) fn layout(ui: &egui::Ui, txt: &str, lang: Lang, font: &egui::FontId) -> LayoutJob {
     let scheme = editor_theme::current(ui.visuals().dark_mode);
     let plain = scheme.text;
     let mut job = LayoutJob::default();

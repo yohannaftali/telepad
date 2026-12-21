@@ -31,10 +31,12 @@ library at all in `telepad-app`), and add an entry here in the same PR.
 |---|---|---|
 | [eframe / egui](#eframe-and-egui) | gui | the window and every widget |
 | [egui_extras](#egui_extras) | gui | table builder, SVG / image loaders |
+| [pulldown-cmark](#pulldown-cmark) | gui | Markdown in the file preview |
 | [rfd](#rfd) | gui | native open / save file dialogs |
 | [arboard](#arboard) | gui | system clipboard |
 | [rusqlite](#rusqlite) | core | `telepad.db`, `preference.db`, `history.db`, `update.db` |
 | [serde / serde_json](#serde-and-serde_json) | core, check | JSON import / export, `--json`, Portainer API, saved facts |
+| [image / resvg](#image-and-resvg) | core | pictures in the file preview |
 | [trash](#trash) | core | Recycle Bin / Trash of this computer |
 | [toml](#toml) | core | application rules of the Security page (#240) |
 | [thiserror](#thiserror) | core | typed error enums |
@@ -103,6 +105,15 @@ and `known_hosts` work exactly as in their terminal.
   they go through `crate::table` (`show` / `controlled`), which adds sort, the filter row, the
   value dropdown, the pager and exports on top.
 
+### pulldown-cmark
+
+- **What:** a CommonMark (Markdown) parser that gives a stream of events.
+- **Who:** `telepad-gui`, without its HTML feature.
+- **Where:** `views/preview.rs` (`markdown`).
+- **When:** a `.md` file is previewed in a file window (#252).
+- **Why:** Telepad draws the text itself from the events, so a link is only shown with its
+  address and a picture only by its text: nothing is opened or loaded.
+
 ### rfd
 
 - **What:** "Rust File Dialog" — the operating system's native open / save / folder dialogs
@@ -166,6 +177,17 @@ and `known_hosts` work exactly as in their terminal.
 - **How:** feature `derive`. Remote JSON (Portainer, Docker) is read into small structs with
   only the fields we need, so unknown fields are ignored and secrets such as stack `Env`
   values are never even parsed.
+
+### image and resvg
+
+- **What:** `image` decodes PNG, JPEG, GIF, WebP and BMP; `resvg` draws SVG.
+- **Who:** `telepad-core`; the versions eframe / egui_extras already bring into the build.
+- **Where:** `files/preview.rs` only.
+- **When:** a picture is previewed in a file window (#252).
+- **Why:** previews are made on a worker thread, never on the UI thread. The size of a picture is
+  read from its header first, and a picture over 80 million pixels is refused before decoding;
+  SVG is drawn with no resource folder and a link resolver that loads nothing, so a file cannot
+  reach other files or the network. Only the `image` features for these five formats are on.
 
 ### trash
 

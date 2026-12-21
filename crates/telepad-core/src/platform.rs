@@ -281,6 +281,86 @@ fn open_folder_impl(dir: &std::path::Path) -> std::io::Result<()> {
     Command::new("xdg-open").arg(dir).spawn().map(|_| ())
 }
 
+/// Files that run code when opened: Telepad never opens them (#252).
+const RUNS: &[&str] = &[
+    "exe", "com", "bat", "cmd", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "msi",
+    "msp", "scr", "lnk", "url", "hta", "cpl", "jar", "reg", "sh", "bash", "zsh", "command", "app",
+    "py", "pl", "rb", "appimage", "desktop", "run", "bin",
+];
+
+/// Why a local file is not opened with its app, if it is not.
+pub fn open_refused(path: &std::path::Path) -> Option<&'static str> {
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if RUNS.contains(&ext.as_str()) {
+        return Some("Telepad does not open programs or scripts");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if std::fs::metadata(path).is_ok_and(|m| m.permissions().mode() & 0o111 != 0) {
+            return Some("Telepad does not open programs or scripts");
+        }
+    }
+    None
+}
+
+/// Open a local file with its default app (#252); never a program or script.
+pub fn open_file(path: &std::path::Path) -> Result<(), String> {
+    if let Some(why) = open_refused(path) {
+        return Err(why.into());
+    }
+    if !path.is_file() {
+        return Err(format!("{} is not a file", path.display()));
+    }
+    #[cfg(target_os = "windows")]
+    let r = Command::new("explorer.exe").arg(path).spawn();
+    #[cfg(target_os = "macos")]
+    let r = Command::new("open").arg(path).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let r = Command::new("xdg-open").arg(path).spawn();
+    r.map(|_| ())
+        .map_err(|e| format!("cannot open {}: {e}", path.display()))
+}
+
+/// Show a local file or folder selected in the system's file manager (#252).
+pub fn reveal(path: &std::path::Path) -> Result<(), String> {
+    if std::fs::symlink_metadata(path).is_err() {
+        return Err(format!("{} does not exist any more", path.display()));
+    }
+    #[cfg(target_os = "windows")]
+    let r = {
+        // One argument: explorer takes `/select,` and the path together.
+        let mut a = std::ffi::OsString::from("/select,");
+        a.push(path.as_os_str());
+        Command::new("explorer.exe").arg(a).spawn()
+    };
+    #[cfg(target_os = "macos")]
+    let r = Command::new("open").arg("-R").arg(path).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    return open_folder(path);
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    r.map(|_| ())
+        .map_err(|e| format!("cannot show {}: {e}", path.display()))
+}
+
+#[cfg(test)]
+mod open_tests {
+    #[test]
+    fn programs_and_scripts_are_never_opened() {
+        for p in ["a.EXE", "run.ps1", "x.sh", "Setup.msi", "y.lnk"] {
+            assert!(
+                super::open_refused(std::path::Path::new(p)).is_some(),
+                "{p}"
+            );
+        }
+        assert!(super::open_refused(std::path::Path::new("photo.png")).is_none());
+        assert!(super::open_file(std::path::Path::new("missing-file.txt")).is_err());
+    }
+}
+
 /// Per-user data folder for an installed Telepad: `%APPDATA%\Telepad` on Windows,
 /// `~/Library/Application Support/Telepad` on macOS, `$XDG_DATA_HOME/telepad`
 /// (or `~/.local/share/telepad`) elsewhere.

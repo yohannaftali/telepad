@@ -5,6 +5,7 @@
 //! listing, copying, changing, loading and saving.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use telepad_core::config::{HostEntry, LOCAL_ALIAS};
@@ -15,6 +16,7 @@ use telepad_core::files::compare::{Gone, SyncPlan, SyncRequest};
 use telepad_core::files::edit::Stamp;
 use telepad_core::files::ops::{Measure, Report, check_name};
 use telepad_core::files::places::{Favorite, Places};
+use telepad_core::files::preview::{self, Shown};
 use telepad_core::files::transfer::{
     Decision, Direction, Event, Item, Options, Source, TransferMode,
 };
@@ -461,6 +463,34 @@ impl SavedTab {
     }
 }
 
+/// The preview of an item (#252), in the preview pane or Quick Look.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Preview {
+    pub seq: u64,
+    pub side: Side,
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size: u64,
+    pub mtime: Option<i64>,
+    /// Quick Look (Space) is open on it.
+    pub quick: bool,
+    /// Load anyway was asked for.
+    pub full: bool,
+    pub state: PvState,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum PvState {
+    Loading,
+    Ready(Arc<Shown>),
+    Failed(String),
+    /// Not read without Load anyway, and why.
+    TooBig(String),
+    /// No preview for this kind, and why.
+    NoPreview(String),
+}
+
 /// An item put on the shelf (#251), on any computer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShelfItem {
@@ -527,6 +557,9 @@ pub struct FileSession {
     /// Tabs whose listing is on its way, per pane, in the order asked: the
     /// window's worker answers in that order.
     listing: BTreeMap<Side, std::collections::VecDeque<u64>>,
+    /// The preview shown (#252) and the number of the last one asked for.
+    pub preview: Option<Preview>,
+    next_preview: u64,
     /// Tabs of a saved layout, made once connected.
     saved_tabs: Vec<SavedTab>,
 }
@@ -730,6 +763,12 @@ pub struct FileDraft {
     /// Letters typed to jump to a name, and when the last one came.
     pub typed: String,
     pub typed_at: Option<Instant>,
+    /// The preview pane is on (#252), and the item waited for before it is
+    /// read (a short delay while the selection moves).
+    pub show_preview: bool,
+    pub preview_wait: Option<(Side, String, Instant)>,
+    /// Names of each pane as drawn, for Quick Look's arrow keys.
+    pub order: BTreeMap<Side, Vec<String>>,
     /// The Shelf tab of the transfer panel is shown (#251).
     pub show_shelf: bool,
     /// Panes whose path is a text box now, not its clickable parts (#249).
@@ -945,6 +984,30 @@ impl FileDraft {
         self.parent_selected.insert(side);
         self.cursor.insert(side, (PARENT.to_string(), 0));
     }
+    /// The preview pane waits this long after the selection moved (#252).
+    pub const PREVIEW_DELAY: Duration = Duration::from_millis(350);
+
+    /// The item the preview pane should show now, once the selection has
+    /// rested on it for [`Self::PREVIEW_DELAY`].
+    pub fn preview_due(&mut self, target: Option<(Side, String)>, now: Instant) -> Option<String> {
+        let Some((side, name)) = target else {
+            self.preview_wait = None;
+            return None;
+        };
+        match &self.preview_wait {
+            Some((s, n, at)) if *s == side && *n == name => {
+                (now.saturating_duration_since(*at) >= Self::PREVIEW_DELAY).then(|| {
+                    self.preview_wait = None;
+                    name
+                })
+            }
+            _ => {
+                self.preview_wait = Some((side, name, now));
+                None
+            }
+        }
+    }
+
     /// What the pane shows of its tab, taken out for another tab (#251).
     fn take_view(&mut self, side: Side) -> TabView {
         let filter = match side {
@@ -1170,6 +1233,25 @@ pub enum FmMsg {
         tab: u64,
         by: i32,
     },
+    /// Preview an item of a pane (#252); `quick`: in Quick Look.
+    PreviewOpen {
+        id: FmId,
+        side: Side,
+        name: String,
+        quick: bool,
+    },
+    /// Load anyway: past the size limit.
+    PreviewFull(FmId),
+    /// Quick Look closed (Space, Esc).
+    PreviewClose(FmId),
+    Previewed {
+        id: FmId,
+        seq: u64,
+        result: Result<Arc<Shown>, String>,
+    },
+    /// This computer only: open with its app, show in the file manager.
+    PreviewOpenApp(FmId),
+    PreviewReveal(FmId),
     /// The selection onto the shelf (#251).
     ShelfAdd {
         id: FmId,
@@ -1430,6 +1512,22 @@ pub enum FmEffect {
         items: Vec<Item>,
         decisions: HashMap<usize, Decision>,
     },
+    /// Read for a preview → [`FmMsg::Previewed`]; an older one still
+    /// running stops.
+    Preview {
+        id: FmId,
+        seq: u64,
+        side: Side,
+        path: String,
+        name: String,
+        is_dir: bool,
+        limit: u64,
+    },
+    /// Stop reading a preview.
+    PreviewCancel(FmId),
+    /// A local file with its app, or shown in the file manager.
+    OpenFile(String),
+    Reveal(String),
     /// → [`FmMsg::Pasted`]
     ReadClipboard {
         id: FmId,
@@ -2332,6 +2430,89 @@ pub fn update(
                 }
             });
         }
+        FmMsg::PreviewOpen {
+            side, name, quick, ..
+        } => {
+            if s.status != Status::Ready || name == PARENT {
+                return fx;
+            }
+            let path = join(s.local_side(side), &s.pane(side).path, &name);
+            if let Some(p) = s.preview.as_mut()
+                && p.side == side
+                && p.name == name
+                && p.path == path
+            {
+                p.quick |= quick;
+                return fx;
+            }
+            let Some(e) = s
+                .pane(side)
+                .entries
+                .iter()
+                .find(|e| e.name == name)
+                .cloned()
+            else {
+                return fx;
+            };
+            s.next_preview += 1;
+            let mut p = Preview {
+                seq: s.next_preview,
+                side,
+                path,
+                name,
+                is_dir: e.is_dir(),
+                size: e.size,
+                mtime: e.mtime,
+                quick,
+                full: false,
+                state: PvState::Loading,
+            };
+            let kind = preview::kind_of(&p.name);
+            if side == Side::Remote && s.mode == Mode::Fallback {
+                p.state = PvState::Failed("Needs SFTP on the host".into());
+            } else if let (false, preview::Kind::Other(why)) = (p.is_dir, kind) {
+                p.state = PvState::NoPreview(why.into());
+            } else if let Some(why) = preview::too_big(kind, p.size).filter(|_| !p.is_dir) {
+                p.state = PvState::TooBig(why);
+            } else {
+                fx.push(preview_read(s.id, &p));
+            }
+            s.preview = Some(p);
+        }
+        FmMsg::PreviewFull(_) => {
+            if let Some(p) = s.preview.as_mut().filter(|p| !p.full && !p.is_dir) {
+                let part = matches!(&p.state, PvState::Ready(sh) if matches!(**sh, Shown::Text { part: true, .. } | Shown::Markdown { part: true, .. }));
+                if part || matches!(p.state, PvState::TooBig(_)) {
+                    p.full = true;
+                    p.state = PvState::Loading;
+                    fx.push(preview_read(id, p));
+                }
+            }
+        }
+        FmMsg::PreviewClose(_) => {
+            if s.preview.as_ref().is_some_and(|p| p.quick) {
+                s.preview = None;
+                fx.push(FmEffect::PreviewCancel(id));
+            }
+        }
+        FmMsg::Previewed { seq, result, .. } => {
+            if let Some(p) = s.preview.as_mut().filter(|p| p.seq == seq) {
+                p.state = match result {
+                    Ok(v) => PvState::Ready(v),
+                    Err(e) => PvState::Failed(e),
+                };
+            }
+        }
+        FmMsg::PreviewOpenApp(_) | FmMsg::PreviewReveal(_) => {
+            let open = matches!(msg, FmMsg::PreviewOpenApp(_));
+            if let Some(p) = s.preview.as_ref().filter(|p| s.local_side(p.side)) {
+                fx.push(if open {
+                    FmEffect::OpenFile(p.path.clone())
+                } else {
+                    FmEffect::Reveal(p.path.clone())
+                });
+            }
+        }
         FmMsg::ShelfAdd { side, .. } => {
             let alias = place_key(s, side).to_string();
             let local = s.local_side(side);
@@ -2962,6 +3143,18 @@ pub fn update(
         }
     }
     fx
+}
+
+fn preview_read(id: FmId, p: &Preview) -> FmEffect {
+    FmEffect::Preview {
+        id,
+        seq: p.seq,
+        side: p.side,
+        path: p.path.clone(),
+        name: p.name.clone(),
+        is_dir: p.is_dir,
+        limit: preview::limit(preview::kind_of(&p.name), p.size, p.full),
+    }
 }
 
 /// Show another tab of a pane; its folder is listed again.
@@ -3772,6 +3965,7 @@ fn msg_id(m: &FmMsg) -> FmId {
     use FmMsg::*;
     match m {
         Open(_) | Restore { .. } | OpenFile { .. } | PlacesLoaded { .. } => 0,
+        PreviewFull(id) | PreviewClose(id) | PreviewOpenApp(id) | PreviewReveal(id) => *id,
         SaveFavorites(id) | ShelfClear(id) | Undo(id) | Redo(id) | Undone { id, .. } => *id,
         Discard(id) | Background(id) | HistoryClear(id) | HistoryExport(id) => *id,
         HistoryLoaded { id, .. } | HistoryOpenFolder { id, .. } => *id,
@@ -3788,6 +3982,8 @@ fn msg_id(m: &FmMsg) -> FmId {
         | TabClose { id, .. }
         | TabPin { id, .. }
         | TabMove { id, .. }
+        | PreviewOpen { id, .. }
+        | Previewed { id, .. }
         | ShelfAdd { id, .. }
         | ShelfRemove { id, .. }
         | ShelfCopy { id, .. }
