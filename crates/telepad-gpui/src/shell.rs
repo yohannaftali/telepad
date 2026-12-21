@@ -24,7 +24,7 @@ use crate::pages::title;
 use crate::picker::{Kind, Picker};
 use crate::theme::{self, pal};
 use crate::ui::{Act, P};
-use crate::{certs, cluster, dialogs, docker, host, hosts, security, sets};
+use crate::{certs, cluster, dialogs, docker, host, hosts, keys, security, sets, strategy};
 
 pub struct Shell {
     core: Entity<Core>,
@@ -278,7 +278,7 @@ impl Shell {
         let m = p.m;
         let amber: Hsla = rgb(pal(p.cx).amber).into();
         let paused = if m.strategy.paused {
-            Some("All updates paused".to_string())
+            Some(strategy::paused_text(m))
         } else {
             match m.paused_hosts.len() {
                 0 => None,
@@ -560,6 +560,8 @@ fn content(core: &Entity<Core>, win: Win, cx: &App) -> AnyElement {
         Win::Overview => hosts::page(&p),
         Win::Sets(kind) => sets::page(&p, kind),
         Win::SetHosts(id) => sets::hosts_page(&p, id),
+        Win::Keys => keys::page(&p),
+        Win::Strategy => strategy::page(&p),
         Win::Host => host::host_page(&p),
         Win::MyComputer => host::local_page(&p),
         Win::Security => security::page(&p),

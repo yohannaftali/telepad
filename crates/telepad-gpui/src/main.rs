@@ -21,13 +21,16 @@ mod host;
 mod host_editor;
 mod hosts;
 mod icons;
+mod keys;
 mod menu;
+mod mykeys;
 mod pages;
 mod picker;
 mod security;
 mod sets;
 mod shell;
 mod speed;
+mod strategy;
 mod table;
 #[cfg(test)]
 mod tests;

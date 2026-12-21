@@ -79,6 +79,7 @@ pub const SLIDERS: &str = "\u{e434}";
 pub const STOP: &str = "\u{e46c}";
 pub const THERMOMETER: &str = "\u{e5c6}";
 pub const UNDO: &str = "\u{e038}";
+pub const CHECK_CIRCLE: &str = "\u{e184}";
 /// Page icons that are other glyphs.
 pub const PORTAINER: &str = BROWSERS;
 pub const CERTIFICATE: &str = LOCK;

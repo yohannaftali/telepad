@@ -65,6 +65,15 @@ impl Item {
         }
     }
 
+    /// Puts `text` on the clipboard.
+    pub fn copy(glyph: &'static str, name: &str, text: String) -> Self {
+        Self::run(
+            glyph,
+            name,
+            Rc::new(move |cx| cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))),
+        )
+    }
+
     /// A choice that only changes the drafts.
     pub fn edit(p: &P<'_>, text: &str, checked: bool, f: impl Fn(&mut Drafts) + 'static) -> Self {
         let core = p.core.clone();

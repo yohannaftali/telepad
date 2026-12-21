@@ -136,6 +136,7 @@ impl<'a> P<'a> {
             small: false,
             rows: 1,
             commit: false,
+            lazy: false,
             set: Rc::new(move |text, cx| {
                 core.update(cx, |c, cx| {
                     set(&mut c.state.drafts, text);
@@ -275,11 +276,20 @@ pub struct Field {
     rows: usize,
     /// Leaving the field counts as Enter.
     commit: bool,
+    /// Written on Enter or when left, not while typing.
+    lazy: bool,
     set: Set,
     enter: Option<Enter>,
 }
 
 impl Field {
+    /// For numbers: what is typed counts on Enter or when the field is left;
+    /// what the draft makes of it shows then.
+    pub fn lazy(mut self) -> Self {
+        self.lazy = true;
+        self
+    }
+
     /// Several lines high, for text of several lines.
     pub fn rows(mut self, n: usize) -> Self {
         self.rows = n;
@@ -327,6 +337,7 @@ struct FieldState {
     last: String,
     set: Set,
     commit: bool,
+    lazy: bool,
     enter: Option<Enter>,
     _sub: Subscription,
 }
@@ -390,6 +401,7 @@ impl RenderOnce for Field {
         }
         let (value, hint, focus, masked) = (self.value, self.placeholder, self.focus, self.masked);
         let (set, enter, commit) = (self.set, self.enter, self.commit);
+        let lazy = self.lazy;
         let st = window.use_keyed_state(self.id.clone(), cx, |w, cx: &mut Context<FieldState>| {
             let text = value.clone();
             let input = cx.new(|cx| {
@@ -406,7 +418,7 @@ impl RenderOnce for Field {
                     InputEvent::Change => {
                         let text = input.read(cx).value().to_string();
                         // Also comes after `set_value`: nothing was typed then.
-                        if text != s.last {
+                        if text != s.last && !s.lazy {
                             s.last = text.clone();
                             let set = s.set.clone();
                             // After this update: `set` redraws the pages.
@@ -415,6 +427,12 @@ impl RenderOnce for Field {
                     }
                     InputEvent::PressEnter { .. } | InputEvent::Blur => {
                         let left = matches!(e, InputEvent::Blur);
+                        let text = input.read(cx).value().to_string();
+                        if s.lazy && text != s.last {
+                            s.last = text.clone();
+                            let set = s.set.clone();
+                            cx.defer(move |cx| set(text, cx));
+                        }
                         if (!left || s.commit)
                             && let Some(f) = s.enter.clone()
                         {
@@ -430,6 +448,7 @@ impl RenderOnce for Field {
                 set: set.clone(),
                 enter: enter.clone(),
                 commit,
+                lazy,
                 _sub: sub,
             }
         });
