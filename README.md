@@ -207,7 +207,7 @@ and update with the same `cargo install` command instead of the in-app updater.
   never shows a password prompt, it reports "authentication failed" instead.
 - Windows Terminal is recommended for **Open SSH** (otherwise a console window opens).
 - Linux: an X11 or Wayland desktop with fontconfig and `libxkbcommon-x11` (on every common desktop).
-  A graphics card is not needed: without Vulkan Telepad draws through X11 / XWayland with OpenGL,
+  A graphics card is not needed: without Vulkan Telepad draws through X11 / XWayland with OpenGL (Mesa),
   also in software (virtual machines).
 
 ### Requirements on the hosts

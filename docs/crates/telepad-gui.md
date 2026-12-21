@@ -67,7 +67,7 @@ outside libraries: [DEPENDENCIES.md](../DEPENDENCIES.md)
 - Never read `Core` inside `Core::update` (GPUI stops the program): the pickers' lists read it while
   drawing, so they are filled from the shell's observer, not from `send`.
 - `platform::opengl_without_a_graphics_driver` (core) runs first in `main`, before any thread: Linux
-  without hardware Vulkan draws through X11 with OpenGL (`main.rs: vulkan` asks for the devices).
+  without hardware Vulkan draws through X11 with OpenGL (`main.rs: better_with_opengl` asks for the devices).
 - CI starts the window on Windows, macOS and Linux (`scripts/try-window.sh`; pictures and logs are
   kept as artifacts).
 

@@ -28,7 +28,7 @@ ttf-parser.workspace = true
 
 # Asked at start which graphics drivers there are (GPUI brings it anyway).
 [target."cfg(target_os = \"linux\")".dependencies]
-wgpu = { version = "31.0.1", default-features = false, features = ["vulkan"] }
+wgpu = { version = "31.0.1", default-features = false, features = ["gles", "vulkan"] }
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

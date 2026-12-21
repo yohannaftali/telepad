@@ -10,7 +10,7 @@ Newest first.
 ## [2026-12-22] — feat(gui): Telepad's window is GPUI, egui is gone (#286)
 - `crates/telepad-gpui` became `crates/telepad-gui` (binary `telepad`); one workspace and one `Cargo.lock` again; eframe / egui_extras removed. App icon and version info, `--open-ssh`, fonts of PDF exports (Ubuntu, Hack), the screen for a database of a newer Telepad (#180).
 - Found while taking new pictures of every page of the real window and fixed: submenus showed an empty box instead of their icon (menu icons are now pictures made from the icon font); the "Close Telepad?" question lay behind an open dialog; dates in monospace were cut; tables with short columns did not fill the width; the snap layouts were covered by a tooltip.
-- Black window on Ubuntu 22.04 without a graphics driver (Mesa's software Vulkan): Telepad starts again with OpenGL when there is no hardware Vulkan. CI had passed it, as the title bar has colours; it looks inside the window now.
+- Black window on Ubuntu 22.04 without a graphics driver (Mesa's software Vulkan): Telepad starts again with OpenGL when there is no hardware Vulkan. Only when OpenGL is there. A window that cannot open says why and ends the program. CI had passed it, as the title bar has colours; it looks inside the window now.
 - Work-in-progress signs and fans turn in steps on a timer (`turn.rs`): on a computer without a graphics card they took more than a processor core, now about 15 %.
 - Manual, README, developer guide, crate pages and library list rewritten for the GPUI window; all screenshots new (demo lab with Docker, Swarm and Portainer).
 - Every text of the old window's code compared with the new one: no function is missing.

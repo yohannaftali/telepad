@@ -2819,6 +2819,7 @@ also pauses automatic installs until the next start.
 
 | Message | What to check |
 |---|---|
+| `Telepad cannot open its window` (Linux, in the terminal) | Neither OpenGL nor Vulkan was found. Install Mesa (Debian / Ubuntu: `sudo apt install libegl1 libgl1-mesa-dri`); a graphics card is not needed. |
 | `authentication failed` | The key is not accepted or the host wants a password. Try `ssh <alias>` in a terminal; check IdentityFile and the server's `authorized_keys`. A key with a passphrase must be loaded in the ssh agent first (macOS: `ssh-add --apple-use-keychain ~/.ssh/id_ed25519`). |
 | `private key … is readable by other users` | ssh ignores private keys that others can read (common after copying keys from another computer). Run the `chmod 600 <key>` shown in the message, and `chmod 700 ~/.ssh`. |
 | `host key mismatch` | The host's key changed. Verify why, then remove the old line from `~/.ssh/known_hosts`. |

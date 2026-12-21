@@ -93,31 +93,33 @@ fn app_icon() -> Option<Arc<image::RgbaImage>> {
     Some(Arc::new(icon.into_rgba8()))
 }
 
-/// A Vulkan device that is hardware, for GPUI to draw with.
+/// No graphics card with a Vulkan driver, but OpenGL is there.
 #[cfg(target_os = "linux")]
-fn hardware_vulkan() -> bool {
+fn better_with_opengl() -> bool {
     use std::task::{Context, Poll, Waker};
 
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::VULKAN,
-        flags: wgpu::InstanceFlags::default(),
-        backend_options: wgpu::BackendOptions::default(),
-        memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
-        display: None,
-    });
-    let all = std::pin::pin!(instance.enumerate_adapters(wgpu::Backends::VULKAN));
-    match all.poll(&mut Context::from_waker(Waker::noop())) {
-        Poll::Ready(all) => all
-            .iter()
-            .any(|a| a.get_info().device_type != wgpu::DeviceType::Cpu),
-        // Not outside a browser.
-        Poll::Pending => true,
-    }
+    let devices = |backend: wgpu::Backends| {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: backend,
+            flags: wgpu::InstanceFlags::default(),
+            backend_options: wgpu::BackendOptions::default(),
+            memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
+            display: None,
+        });
+        let all = std::pin::pin!(instance.enumerate_adapters(backend));
+        match all.poll(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(all) => all,
+            // Not outside a browser.
+            Poll::Pending => Vec::new(),
+        }
+    };
+    let hardware = |a: &wgpu::Adapter| a.get_info().device_type != wgpu::DeviceType::Cpu;
+    !devices(wgpu::Backends::VULKAN).iter().any(hardware) && !devices(wgpu::Backends::GL).is_empty()
 }
 
 #[cfg(not(target_os = "linux"))]
-fn hardware_vulkan() -> bool {
-    true
+fn better_with_opengl() -> bool {
+    false
 }
 
 fn main() {
@@ -128,7 +130,7 @@ fn main() {
         std::process::exit(i32::from(done.is_err()));
     }
     // Before any thread starts: may replace this process.
-    telepad_core::platform::opengl_without_a_graphics_driver(hardware_vulkan);
+    telepad_core::platform::opengl_without_a_graphics_driver(better_with_opengl);
     application().with_assets(assets::Assets).run(move |cx| {
         init(cx);
         if let Err(e) = assets::add_fonts(cx) {
@@ -151,14 +153,23 @@ fn main() {
             icon: app_icon(),
             ..Default::default()
         };
-        open_window(options, cx, move |w, cx| {
+        let window = open_window(options, cx, move |w, cx| {
             let core = core::Core::start(&args, cx);
             w.on_next_frame(move |_, _| {
                 println!("first frame after {} ms", started.elapsed().as_millis());
             });
             cx.new(|cx| shell::Shell::new(core, w, cx))
+        });
+        cx.spawn(async move |_| {
+            // Without a window nobody could end the program.
+            if let Err(e) = window.await {
+                eprintln!("Telepad cannot open its window: {e:#}");
+                #[cfg(target_os = "linux")]
+                eprintln!("It needs OpenGL (libEGL, Mesa) or Vulkan, on X11 or Wayland.");
+                std::process::exit(1);
+            }
         })
-        .detach_and_log_err(cx);
+        .detach();
         cx.activate(true);
     });
 }

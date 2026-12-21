@@ -976,10 +976,10 @@ pub fn draws_in_software() -> bool {
 /// software Vulkan draw a black one (Ubuntu 22.04). The same systems, mostly
 /// virtual machines, draw well through X11 (XWayland) with OpenGL, also in
 /// software: start this program again that way. Call it first in `main`;
-/// `hardware` (is there a Vulkan device that is one?) is only asked on Linux.
-pub fn opengl_without_a_graphics_driver(hardware: impl FnOnce() -> bool) {
+/// `better` (no hardware Vulkan, but OpenGL?) is only asked on Linux.
+pub fn opengl_without_a_graphics_driver(better: impl FnOnce() -> bool) {
     #[cfg(not(target_os = "linux"))]
-    let _ = hardware;
+    let _ = better;
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::process::CommandExt;
@@ -987,7 +987,7 @@ pub fn opengl_without_a_graphics_driver(hardware: impl FnOnce() -> bool) {
         let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
         // Drivers named by hand are what the user wants; the program started
         // again below has them named too, so it goes on.
-        if DRIVERS.into_iter().any(set) || !set("DISPLAY") || hardware() {
+        if DRIVERS.into_iter().any(set) || !set("DISPLAY") || !better() {
             return;
         }
         let Ok(exe) = std::env::current_exe() else {
