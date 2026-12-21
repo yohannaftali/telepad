@@ -5,6 +5,7 @@ Newest first.
 ## [2026-12-21] — feat(files): bring file explorer features inspired by Arke to the Files window (overview)
 - Issue #248 (overview) and #249-#260 created on GitHub, from a study of Arke 0.14.1's documentation
 - Arke is AGPL-3.0: ideas only, no code or assets
+- Owner decisions: #253 search on a host only after Search / Enter, on this computer while typing; #254 move / copy directly on this computer, on a host only over SFTP; #258 archives on a host read through this computer, with a loading screen while working
 - Scope: files (file window)
 - Labels: enhancement
 
