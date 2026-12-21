@@ -1221,7 +1221,21 @@ impl Runtime {
                                 msg: EdMsg::Browsed(result),
                             }));
                         } else {
+                            let shown = result.as_ref().ok().map(|(p, _)| p.clone());
                             send(fm(FmMsg::Listed { id, side, result }));
+                            // After the list, which never waits for it (#250).
+                            if let Some(path) = shown {
+                                let space = match (on(side), sftp.as_mut()) {
+                                    (Side::Local, _) => cf::local_space(&path),
+                                    (Side::Remote, c) => c.and_then(|c| c.space(&path)),
+                                };
+                                send(fm(FmMsg::Space {
+                                    id,
+                                    side,
+                                    path,
+                                    space,
+                                }));
+                            }
                         }
                     }
                 });

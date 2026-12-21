@@ -49,6 +49,18 @@ fn sftp_list_transfer_plan_and_operations() {
     let mut c = Sftp::connect(&s, &host).unwrap();
     let home = c.realpath(".").unwrap();
     assert!(home.starts_with('/'), "{home}");
+    // Free space (#250), as `df` says it; a missing folder has none.
+    let sp = c.space(&home).expect("OpenSSH announces statvfs");
+    lab_sh(
+        &s,
+        &host,
+        &format!(
+            "test \"$(df -Pk ~ | awk 'NR==2 {{print $2}}')\" = {}",
+            sp.total / 1024
+        ),
+    );
+    assert!(sp.free > 0 && sp.free <= sp.total);
+    assert_eq!(c.space("/no/such/folder"), None);
     let base = sftp::join(&home, "telepad live ünï 'test'");
     let _ = c.rmdir(&base);
     c.mkdir(&base, Some(0o755)).unwrap();

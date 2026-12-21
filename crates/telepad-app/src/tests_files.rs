@@ -1303,3 +1303,148 @@ fn a_folder_link_shows_the_folder_it_opened() {
     assert_eq!(fs(&s).local.path, "/home/me/real-site");
     assert_eq!(draft(&mut s).local_path, "/home/me/real-site");
 }
+
+/// Rows of the pane, as the view gives them to the keys (#250).
+const ROWS: [&str; 6] = ["..", "alpha", "beta", "Bravo", "carl", "delta"];
+
+fn picked(d: &FileDraft) -> Vec<&str> {
+    d.selected(Side::Local).iter().map(String::as_str).collect()
+}
+
+fn at(d: &FileDraft) -> &str {
+    d.cursor.get(&Side::Local).map_or("", |(n, _)| n)
+}
+
+#[test]
+fn keys_move_the_cursor_and_select() {
+    let l = Side::Local;
+    let mut d = FileDraft::default();
+    // The first key goes to the first row; `..` is highlighted, not selected.
+    d.move_cursor(l, &ROWS, Move::Down, false, false);
+    assert_eq!((at(&d), picked(&d)), ("..", vec![]));
+    assert!(d.parent_selected.contains(&l));
+    d.move_cursor(l, &ROWS, Move::Down, false, false);
+    assert_eq!((at(&d), picked(&d)), ("alpha", vec!["alpha"]));
+    assert!(d.parent_selected.is_empty());
+    assert_eq!(d.scroll_to, Some(l));
+    // Shift extends from there and shrinks again.
+    d.move_cursor(l, &ROWS, Move::Down, false, true);
+    d.move_cursor(l, &ROWS, Move::Down, false, true);
+    assert_eq!(picked(&d), ["Bravo", "alpha", "beta"]);
+    d.move_cursor(l, &ROWS, Move::Up, false, true);
+    assert_eq!(picked(&d), ["alpha", "beta"]);
+    // Up over the anchor to `..`: never part of the selection.
+    d.move_cursor(l, &ROWS, Move::Home, false, true);
+    assert_eq!((at(&d), picked(&d)), ("..", vec!["alpha"]));
+    // Ctrl moves only the cursor; Ctrl+Space takes rows in and out.
+    d.move_cursor(l, &ROWS, Move::End, true, false);
+    assert_eq!((at(&d), picked(&d)), ("delta", vec!["alpha"]));
+    d.toggle_cursor(l);
+    assert_eq!(picked(&d), ["alpha", "delta"]);
+    d.toggle_cursor(l);
+    assert_eq!(picked(&d), ["alpha"]);
+    d.invert(l, &ROWS);
+    assert_eq!(picked(&d), ["Bravo", "beta", "carl", "delta"]);
+    d.select_all(l, &ROWS);
+    assert_eq!(picked(&d).len(), 5);
+    // Pages, and the ends.
+    d.page_rows.insert(l, 3);
+    d.move_cursor(l, &ROWS, Move::Home, false, false);
+    d.move_cursor(l, &ROWS, Move::PageDown, false, false);
+    assert_eq!(at(&d), "Bravo");
+    d.move_cursor(l, &ROWS, Move::PageDown, false, false);
+    d.move_cursor(l, &ROWS, Move::Down, false, false);
+    assert_eq!(at(&d), "delta");
+    d.move_cursor(l, &ROWS, Move::PageUp, false, false);
+    assert_eq!(at(&d), "beta");
+    // The row is gone (deleted): Down takes the one in its place.
+    let left = ["..", "alpha", "Bravo", "carl"];
+    d.move_cursor(l, &left, Move::Down, false, false);
+    assert_eq!(at(&d), "Bravo");
+    // Nothing shown: nothing happens.
+    d.move_cursor(l, &[], Move::Down, false, false);
+    assert_eq!(at(&d), "Bravo");
+}
+
+#[test]
+fn typing_letters_jumps_to_the_name() {
+    let l = Side::Local;
+    let mut d = FileDraft::default();
+    let t0 = Instant::now();
+    let ms = |n| t0 + std::time::Duration::from_millis(n);
+    d.type_to(l, &ROWS, "b", t0);
+    assert_eq!(picked(&d), ["beta"]);
+    // The same letter again: the next one; and round to the first.
+    d.type_to(l, &ROWS, "b", ms(200));
+    assert_eq!(at(&d), "Bravo");
+    d.type_to(l, &ROWS, "b", ms(400));
+    assert_eq!(at(&d), "beta");
+    // More letters narrow it down; after a pause a new name starts.
+    d.type_to(l, &ROWS, "B", ms(2000));
+    d.type_to(l, &ROWS, "r", ms(2200));
+    assert_eq!(at(&d), "Bravo");
+    d.type_to(l, &ROWS, "d", ms(4000));
+    assert_eq!(at(&d), "delta");
+    // No such name, a space alone, or a dot (never `..`): it stays.
+    for (n, x) in [(6000, "z"), (8000, " "), (10_000, ".")] {
+        d.type_to(l, &ROWS, x, ms(n));
+        assert_eq!(at(&d), "delta");
+    }
+    let spaced = ["my file", "myfile"];
+    d.type_to(l, &spaced, "my", ms(12_000));
+    d.type_to(l, &spaced, " ", ms(12_100));
+    assert_eq!(at(&d), "my file");
+}
+
+#[test]
+fn up_puts_the_cursor_on_the_folder_left() {
+    let (mut s, id) = opened(Mode::Sftp);
+    assert_eq!(draft(&mut s).active, Some(Side::Local), "keys work at once");
+    let side = Side::Remote;
+    send(&mut s, FmMsg::Up { id, side });
+    let home = vec![entry("ann", true, 0, 1), entry("ops", true, 0, 1)];
+    let result = Ok(("/home".to_string(), home));
+    send(&mut s, FmMsg::Listed { id, side, result });
+    let d = draft(&mut s);
+    assert_eq!(d.selected(side).iter().collect::<Vec<_>>(), ["ops"]);
+    assert_eq!(d.open_target(side).as_deref(), Some("ops"));
+    // Another folder: no cursor, nothing selected.
+    let name = "ann".to_string();
+    send(&mut s, FmMsg::Enter { id, side, name });
+    let d = draft(&mut s);
+    assert_eq!((d.open_target(side), d.selected(side).len()), (None, 0));
+}
+
+#[test]
+fn status_row_counts_and_keeps_the_space_of_its_folder() {
+    let (mut s, id) = opened(Mode::Sftp);
+    let side = Side::Local;
+    let text = |s: &State, sel: &[&str]| {
+        let sel = sel.iter().map(|n| n.to_string()).collect();
+        fs(s).local.status_text(2, &sel)
+    };
+    assert_eq!(text(&s, &[]), "2 of 3 items");
+    assert_eq!(text(&s, &["notes.txt"]), "2 of 3 items · 1 selected, 5 B");
+    assert_eq!(
+        text(&s, &["notes.txt", "site"]),
+        "2 of 3 items · 2 selected, 5 B (1 folder not counted)"
+    );
+    assert_eq!(
+        text(&s, &["site"]),
+        "2 of 3 items · 1 selected (1 folder not counted)"
+    );
+    let space = Some(telepad_core::files::Space { free: 1, total: 2 });
+    let msg = |path: &str| FmMsg::Space {
+        id,
+        side,
+        path: path.into(),
+        space,
+    };
+    send(&mut s, msg("/elsewhere"));
+    assert_eq!(fs(&s).local.space, None, "an answer for a folder left");
+    send(&mut s, msg("/home/me"));
+    assert_eq!(fs(&s).local.space, space);
+    let result = Ok(("/mnt".to_string(), vec![]));
+    send(&mut s, FmMsg::Listed { id, side, result });
+    assert_eq!(fs(&s).local.space, None, "another folder: not known yet");
+}

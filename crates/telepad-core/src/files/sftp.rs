@@ -30,6 +30,11 @@ const REALPATH: u8 = 16;
 const STAT: u8 = 17;
 const RENAME: u8 = 18;
 
+const EXTENDED: u8 = 200;
+const EXTENDED_REPLY: u8 = 201;
+/// OpenSSH's free space request (#250), announced in its VERSION reply.
+const STATVFS: &str = "statvfs@openssh.com";
+
 const STATUS: u8 = 101;
 const HANDLE: u8 = 102;
 const DATA: u8 = 103;
@@ -178,6 +183,35 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// Whether a VERSION reply (version, then name / data pairs) names `ext`.
+fn has_extension(body: &[u8], ext: &str) -> bool {
+    let mut r = Reader { b: body };
+    if r.u32().is_err() {
+        return false;
+    }
+    while let (Ok(name), Ok(_)) = (r.string(), r.bytes()) {
+        if name == ext {
+            return true;
+        }
+    }
+    false
+}
+
+/// `f_bsize, f_frsize, f_blocks, f_bfree, f_bavail, …` (OpenSSH PROTOCOL).
+fn parse_statvfs(body: &[u8]) -> Option<super::Space> {
+    let mut r = Reader { b: body };
+    let mut v = [0u64; 5];
+    for x in &mut v {
+        *x = r.u64().ok()?;
+    }
+    let [_, unit, blocks, _, avail] = v;
+    let total = blocks.saturating_mul(unit);
+    (total > 0).then_some(super::Space {
+        free: avail.saturating_mul(unit),
+        total,
+    })
+}
+
 /// A server reply: type, request id, body after the id.
 struct Reply {
     kind: u8,
@@ -241,6 +275,8 @@ pub struct Sftp {
     output: ChildStdout,
     next: u32,
     stderr: Arc<Mutex<String>>,
+    /// The server answers [`STATVFS`].
+    statvfs: bool,
 }
 
 impl Drop for Sftp {
@@ -286,11 +322,13 @@ impl Sftp {
             output,
             next: 1,
             stderr,
+            statvfs: false,
         };
         let mut init = Vec::new();
         put_u32(&mut init, 3);
-        if let Err(e) = s.send_raw(INIT, &init).and_then(|()| s.read_packet()) {
-            return Err(s.explain(&e));
+        match s.send_raw(INIT, &init).and_then(|()| s.read_packet()) {
+            Ok(r) => s.statvfs = has_extension(&r.body, STATVFS),
+            Err(e) => return Err(s.explain(&e)),
         }
         Ok(s)
     }
@@ -430,6 +468,22 @@ impl Sftp {
 
     pub fn lstat(&mut self, path: &str) -> Result<Attrs, String> {
         self.expect_attrs(LSTAT, path)
+    }
+
+    /// Room on the file system of `path`; `None` when the server cannot say.
+    pub fn space(&mut self, path: &str) -> Option<super::Space> {
+        if !self.statvfs {
+            return None;
+        }
+        let r = self
+            .call(EXTENDED, |b| {
+                put_str(b, STATVFS.as_bytes());
+                put_str(b, path.as_bytes());
+            })
+            .ok()?;
+        (r.kind == EXTENDED_REPLY)
+            .then(|| parse_statvfs(&r.body))
+            .flatten()
     }
 
     /// The entries of a folder (without `.` and `..`); links show the type
@@ -789,5 +843,26 @@ mod tests {
             "No such file or folder: No such file"
         );
         assert_eq!(status_text(3, ""), "Permission denied");
+    }
+
+    #[test]
+    fn free_space_extension_is_found_and_read() {
+        let mut v = Vec::new();
+        put_u32(&mut v, 3);
+        for x in ["posix-rename@openssh.com", "1", "statvfs@openssh.com", "2"] {
+            put_str(&mut v, x.as_bytes());
+        }
+        assert!(has_extension(&v, STATVFS));
+        assert!(!has_extension(&v, "2"), "a name, not its data");
+        assert!(!has_extension(&v[..4], STATVFS));
+        assert!(!has_extension(&[], STATVFS));
+        let mut b = Vec::new();
+        for x in [4096u64, 1024, 1000, 300, 250, 9, 9, 9, 1, 0, 255] {
+            put_u64(&mut b, x);
+        }
+        let sp = parse_statvfs(&b).unwrap();
+        // For the login user (f_bavail), in f_frsize units.
+        assert_eq!((sp.free, sp.total), (250 * 1024, 1000 * 1024));
+        assert_eq!(parse_statvfs(&b[..30]), None);
     }
 }

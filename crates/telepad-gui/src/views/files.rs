@@ -1,7 +1,7 @@
 //! File windows (#62–#64): WinSCP-style, this computer on the left and the
 //! host on the right, transfer queue at the bottom; edit / new / rename /
 //! delete / permissions / properties from each pane's toolbar, right-click
-//! menu and keys (F4, F7, F2, Del). One inner window of the workspace per
+//! menu and keys ([`list_keys`], #250). One inner window of the workspace per
 //! host (#77), plus its editor window ([`super::text_editor`]).
 
 use std::time::Instant;
@@ -10,8 +10,8 @@ use eframe::egui::{self, Color32, RichText};
 use egui_extras::Column;
 use telepad_app::editor::EdMsg;
 use telepad_app::files::{
-    DialogKind, FileDraft, FileSession, FmMsg, Mode, OpKind, Pane, Side, SortCol, Status, TState,
-    history_shown, op_blocked, other, parse_mode,
+    DialogKind, FileDraft, FileSession, FmMsg, Mode, Move, OpKind, PARENT, Pane, Side, SortCol,
+    Status, TState, history_shown, op_blocked, other, parse_mode,
 };
 use telepad_app::{Drafts, Model, Msg};
 use telepad_core::db::human_size;
@@ -66,7 +66,7 @@ pub fn close_guard(ctx: &egui::Context, m: &Model, d: &Drafts, out: &mut Vec<Msg
 }
 
 /// One host's file window: an inner window of the workspace. `focused` =
-/// it is the top window, so its keys (F2, F4, F5, F7, Del) are live.
+/// it is the top window, so its keys are live.
 pub fn files_page(
     ui: &mut egui::Ui,
     m: &Model,
@@ -198,31 +198,7 @@ fn window(
             ui.spinner();
             return;
         }
-        // Keys act on the pane clicked last, never while typing in a field
-        // or while a dialog is open.
-        let typing = ui.ctx().egui_wants_keyboard_input();
-        if focused
-            && !typing
-            && s.dialog.is_none()
-            && s.ask.is_none()
-            && let Some(side) = d.active
-        {
-            let key = |k| ui.input(|i| i.key_pressed(k));
-            let op = if key(egui::Key::F4) {
-                Some(OpKind::Edit)
-            } else if key(egui::Key::F7) {
-                Some(OpKind::NewFolder)
-            } else if key(egui::Key::F2) {
-                Some(OpKind::Rename)
-            } else if key(egui::Key::Delete) {
-                Some(OpKind::Delete)
-            } else {
-                None
-            };
-            if let Some(op) = op {
-                send(out, FmMsg::Ask { id, side, op });
-            }
-        }
+        let keys = keys_for(ui.ctx(), s, d, focused).map(|side| (side, now));
         if let Some(n) = &s.notice {
             ui.horizontal_wrapped(|ui| {
                 ui.label(format!("{} {n}", icons::INFO));
@@ -254,42 +230,187 @@ fn window(
                     }
                 });
         }
-        if focused
-            && ui.input(|i| i.key_pressed(egui::Key::F5))
-            && let Some(side) = d.active
-        {
-            let names: Vec<String> = d.selected(side).iter().cloned().collect();
-            send(
-                out,
-                FmMsg::Copy {
-                    id,
-                    from: side,
-                    names,
-                },
-            );
-        }
         // Compare directories (#131): one map for both panes, by name.
         let marks = d.compare.then(|| {
             let ci = cfg!(windows) || s.host.is_local();
             telepad_core::files::compare::compare(&s.local.entries, &s.remote.entries, ci)
         });
         ui.columns(2, |cols| {
-            pane(&mut cols[0], s, d, tables, Side::Local, marks.as_ref(), out);
-            pane(
-                &mut cols[1],
-                s,
-                d,
-                tables,
-                Side::Remote,
-                marks.as_ref(),
-                out,
-            );
+            for (col, side) in cols.iter_mut().zip([Side::Local, Side::Remote]) {
+                let keys = keys.filter(|(k, _)| *k == side).map(|(_, now)| now);
+                pane(col, s, d, tables, side, marks.as_ref(), keys, out);
+            }
         });
     });
 }
 
 type Marks = std::collections::BTreeMap<String, Diff>;
 
+/// The file list of a pane as a focusable widget (#250): while it has the
+/// focus, egui leaves Tab and the arrow keys to it.
+fn list_id(id: u64, side: Side) -> egui::Id {
+    egui::Id::unique(("files-list", id, side))
+}
+
+/// The pane whose list takes this frame's keys. Never while typing in a
+/// field or while a dialog or menu is open.
+fn keys_for(ctx: &egui::Context, s: &FileSession, d: &FileDraft, focused: bool) -> Option<Side> {
+    let side = d.active?;
+    let dialog = s.dialog.is_some() || s.ask.is_some() || s.sync.is_some() || d.show_opts;
+    let lists = [Side::Local, Side::Remote].map(|x| list_id(s.id, x));
+    let (focus, modal) = ctx.memory(|m| (m.focused(), m.top_modal_layer().is_some()));
+    let other = focus.is_some_and(|f| !lists.contains(&f));
+    // What had the focus the frame before, and whether this window was on top.
+    let key = egui::Id::unique(("files-focus", s.id));
+    let before = ctx.data(|m| m.get_temp::<(Option<egui::Id>, bool)>(key));
+    let blocked = dialog || modal || egui::Popup::is_any_open(ctx);
+    ctx.data_mut(|m| m.insert_temp(key, (focus, focused && !blocked)));
+    if !focused || blocked {
+        return None;
+    }
+    // Coming to the front, the list takes the focus from what opened the
+    // window (a sidebar button), not from a field just clicked in it.
+    let opened = before.is_none_or(|(last, was_top)| !was_top && focus == last);
+    if other && !opened {
+        return None;
+    }
+    let list = list_id(s.id, side);
+    if focus != Some(list) {
+        ctx.memory_mut(|m| m.request_focus(list));
+    }
+    // Escape or Enter already left the field when this runs: no more than that.
+    let left_field = before
+        .and_then(|(last, _)| last)
+        .is_some_and(|f| !lists.contains(&f));
+    (!other && !left_field).then_some(side)
+}
+
+/// This frame's keys on a pane's list (#250). `order`: the rows shown, with
+/// `..` when there is one.
+#[allow(clippy::too_many_arguments)]
+fn list_keys(
+    ui: &egui::Ui,
+    s: &FileSession,
+    d: &mut FileDraft,
+    side: Side,
+    order: &[&str],
+    filters: &mut [String],
+    now: Instant,
+    out: &mut Vec<Msg>,
+) {
+    use egui::{Event, Key};
+    let id = s.id;
+    let (events, held) = ui.input(|i| (i.events.clone(), i.modifiers));
+    for e in events {
+        let (key, m, repeat) = match e {
+            Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                repeat,
+                ..
+            } => (key, modifiers, repeat),
+            // AltGr arrives as Ctrl+Alt.
+            Event::Text(t) if (held.ctrl || held.command) == held.alt => {
+                d.type_to(side, order, &t, now);
+                continue;
+            }
+            _ => continue,
+        };
+        let ctrl = m.ctrl || m.command;
+        let step = match key {
+            Key::ArrowUp => Some(Move::Up),
+            Key::ArrowDown => Some(Move::Down),
+            Key::PageUp => Some(Move::PageUp),
+            Key::PageDown => Some(Move::PageDown),
+            Key::Home => Some(Move::Home),
+            Key::End => Some(Move::End),
+            _ => None,
+        };
+        if let Some(step) = step.filter(|_| !m.alt) {
+            d.move_cursor(side, order, step, ctrl, m.shift);
+            continue;
+        }
+        let ask = |op, out: &mut Vec<Msg>| {
+            // As the toolbar buttons: a blocked operation does nothing.
+            if op_blocked(s, d.selected(side).len(), side, op).is_none() {
+                send(out, FmMsg::Ask { id, side, op });
+            }
+        };
+        match (key, ctrl, m.alt, m.shift) {
+            // Not while held down: one press opens one folder.
+            (Key::Enter, false, false, false) if !repeat => match d.open_target(side).as_deref() {
+                Some(PARENT) => send(out, FmMsg::Up { id, side }),
+                Some(n) => {
+                    if let Some(e) = s.pane(side).entries.iter().find(|e| e.name == n) {
+                        open_entry(s, side, e, out);
+                    }
+                }
+                None => {}
+            },
+            (Key::Backspace, false, false, false) | (Key::ArrowUp, false, true, false) => {
+                send(out, FmMsg::Up { id, side });
+            }
+            (Key::Tab, false, false, _) => {
+                d.active = Some(other(side));
+                ui.memory_mut(|m| m.request_focus(list_id(id, other(side))));
+            }
+            (Key::Escape, false, false, false) => {
+                let text = match side {
+                    Side::Local => &mut d.local_filter,
+                    Side::Remote => &mut d.remote_filter,
+                };
+                if text.is_empty() && filters.iter().all(String::is_empty) {
+                    d.clear_selection(side);
+                } else {
+                    text.clear();
+                    filters.iter_mut().for_each(String::clear);
+                }
+            }
+            (Key::Space, true, false, false) => d.toggle_cursor(side),
+            (Key::A, true, false, false) => d.select_all(side, order),
+            (Key::F, true, false, false) => {
+                ui.memory_mut(|m| m.request_focus(list_id(id, side).with("filter")));
+            }
+            (Key::C, true, false, true) => send(out, FmMsg::CopyPath { id, side }),
+            (Key::R, true, false, false) | (Key::F6, false, false, false) => {
+                send(out, FmMsg::Refresh { id, side });
+            }
+            (Key::F5, false, false, false) if !repeat => {
+                let names = d.selected(side).iter().cloned().collect();
+                send(
+                    out,
+                    FmMsg::Copy {
+                        id,
+                        from: side,
+                        names,
+                    },
+                );
+            }
+            (Key::N, true, false, true) | (Key::F7, false, false, false) => {
+                ask(OpKind::NewFolder, out);
+            }
+            (Key::Enter, false, true, false) => ask(OpKind::Properties, out),
+            (Key::F4, false, false, false) => ask(OpKind::Edit, out),
+            (Key::F2, false, false, false) => ask(OpKind::Rename, out),
+            (Key::Delete, false, false, false) => ask(OpKind::Delete, out),
+            _ => {}
+        }
+    }
+}
+
+/// Enter or double-click: a folder opens in the pane, a file in the editor.
+fn open_entry(s: &FileSession, side: Side, e: &Entry, out: &mut Vec<Msg>) {
+    let (id, name) = (s.id, e.name.clone());
+    if e.is_dir() {
+        send(out, FmMsg::Enter { id, side, name });
+    } else if e.kind != Kind::Other {
+        let msg = EdMsg::Open { side, name };
+        send(out, FmMsg::Editor { id, msg });
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn pane(
     ui: &mut egui::Ui,
     s: &FileSession,
@@ -297,6 +418,7 @@ fn pane(
     tables: &mut std::collections::BTreeMap<String, telepad_app::grid::TableState>,
     side: Side,
     marks: Option<&Marks>,
+    keys: Option<Instant>,
     out: &mut Vec<Msg>,
 ) {
     // A narrow window: the table scrolls inside its own half, never over the other.
@@ -310,13 +432,14 @@ fn pane(
             Side::Remote if s.host.is_local() => (icons::DESKTOP, "This computer".to_string()),
             Side::Remote => (icons::DISKS, s.host.alias.clone()),
         };
-        ui.label(RichText::new(il(icon, &title)).strong());
+        let mut t = RichText::new(il(icon, &title)).strong();
+        // The pane the keys act on.
+        if d.active == Some(side) {
+            t = t.color(ui.visuals().hyperlink_color);
+        }
+        ui.label(t);
         if p.loading {
             ui.spinner();
-        }
-        let n = d.selected(side).len();
-        if n > 0 {
-            ui.label(RichText::new(format!("{n} selected")).weak());
         }
     });
     ui.horizontal(|ui| {
@@ -351,6 +474,9 @@ fn pane(
                 .desired_width(w)
                 .font(egui::TextStyle::Monospace),
         );
+        if r.gained_focus() {
+            d.active = Some(side);
+        }
         if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
             send(
                 out,
@@ -365,11 +491,19 @@ fn pane(
             Side::Local => &mut d.local_filter,
             Side::Remote => &mut d.remote_filter,
         };
-        ui.add(
+        let r = ui.add(
             egui::TextEdit::singleline(filter)
+                .id(list_id(id, side).with("filter"))
                 .hint_text(format!("{} filter", icons::SEARCH))
                 .desired_width(130.0),
         );
+        if r.gained_focus() {
+            d.active = Some(side);
+        }
+        // On to the rows found.
+        if r.has_focus() && ui.input(|i| i.key_pressed(egui::Key::ArrowDown)) {
+            r.surrender_focus();
+        }
     });
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
@@ -398,8 +532,29 @@ fn pane(
     let frame = egui::Frame::new()
         .inner_margin(2.0)
         .fill(ui.visuals().extreme_bg_color);
-    let (_, dropped) = ui.dnd_drop_zone::<DragFiles, ()>(frame, |ui| {
-        table(ui, s, d, tables, side, &rows, has_up, marks, out);
+    // Room for the status row under the list (#250).
+    let status_h = ui.text_style_height(&egui::TextStyle::Body) + 2.0 * ui.spacing().item_spacing.y;
+    let list = egui::vec2(
+        ui.available_width(),
+        (ui.available_height() - status_h).max(3.0 * ROW),
+    );
+    let mut shown = 0;
+    let dropped = ui
+        .allocate_ui(list, |ui| {
+            ui.dnd_drop_zone::<DragFiles, ()>(frame, |ui| {
+                shown = table(ui, s, d, tables, side, &rows, has_up, marks, keys, out);
+            })
+            .1
+        })
+        .inner;
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(p.status_text(shown, d.selected(side))).weak());
+        if let Some(sp) = p.space {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let t = format!("{} free of {}", human_size(sp.free), human_size(sp.total));
+                ui.add(egui::Label::new(RichText::new(t).weak()).truncate());
+            });
+        }
     });
     if let Some(drag) = dropped
         && drag.window == id
@@ -429,8 +584,9 @@ fn table(
     rows: &[Entry],
     has_up: bool,
     marks: Option<&Marks>,
+    keys: Option<Instant>,
     out: &mut Vec<Msg>,
-) {
+) -> usize {
     use crate::table::{self, Col as TCol, Controlled, Ev, Kind as TKind, Spec};
     let id = s.id;
     let p: &Pane = s.pane(side);
@@ -485,6 +641,46 @@ fn table(
         .filter(|&i| telepad_app::grid::row_matches(&cells[i], &st.filters))
         .collect();
     let order: Vec<&str> = shown.iter().map(|&i| rows[i].name.as_str()).collect();
+    // As drawn, for the keys: with the `..` row.
+    let drawn: Vec<&str> = has_up
+        .then_some(PARENT)
+        .into_iter()
+        .chain(order.iter().copied())
+        .collect();
+    let list = ui.interact(
+        ui.max_rect(),
+        list_id(id, side),
+        egui::Sense::focusable_noninteractive(),
+    );
+    list.widget_info(|| {
+        let at = d.cursor.get(&side).map_or("", |(n, _)| n.as_str());
+        egui::WidgetInfo::labeled(egui::Role::List, true, format!("Files {} {at}", p.path))
+    });
+    if list.has_focus() {
+        ui.memory_mut(|m| {
+            m.set_focus_lock_filter(
+                list.id,
+                egui::EventFilter {
+                    tab: true,
+                    horizontal_arrows: true,
+                    vertical_arrows: true,
+                    escape: true,
+                },
+            );
+        });
+    }
+    if let Some(now) = keys {
+        list_keys(ui, s, d, side, &drawn, &mut st.filters, now, out);
+    }
+    let at = d.cursor.get_mut(&side).and_then(|(n, was)| {
+        let i = drawn.iter().position(|x| x == n)?;
+        *was = i;
+        Some(i)
+    });
+    let scroll = at.filter(|_| d.scroll_to == Some(side));
+    if scroll.is_some() {
+        d.scroll_to = None;
+    }
     let src: Vec<usize> = has_up
         .then_some(UP)
         .into_iter()
@@ -525,6 +721,7 @@ fn table(
         .kind(TKind::Fill)
         .row_h(ROW)
         .drag()
+        .scroll_to(scroll)
         .selected_set(&is_sel);
     let mut filters = std::mem::take(&mut st.filters);
     let o = table::controlled(
@@ -606,6 +803,15 @@ fn table(
                 }
                 ui.separator();
                 toolbar_menu(ui, s, d, side, out);
+                ui.separator();
+                if ui.button("Select all").clicked() {
+                    d.select_all(side, &order);
+                    ui.close();
+                }
+                if ui.button("Invert selection").clicked() {
+                    d.invert(side, &order);
+                    ui.close();
+                }
             }
             _ => {}
         },
@@ -627,6 +833,20 @@ fn table(
         out.push(table::export_msg(&title, &cols, &cells, &shown, fmt));
     }
     out.extend(o.msgs);
+    d.page_rows
+        .insert(side, o.rows.len().saturating_sub(2).max(1));
+    // The row the keys are on.
+    if d.active == Some(side)
+        && let Some(r) = at.and_then(|i| src.get(i))
+        && let Some((_, resp)) = o.rows.iter().find(|(x, _)| x == r)
+    {
+        ui.painter().rect_stroke(
+            resp.rect,
+            2.0,
+            egui::Stroke::new(1.0, ui.visuals().strong_text_color()),
+            egui::StrokeKind::Inside,
+        );
+    }
     // One response per row: click (select), double-click (open), drag
     // (copy), right-click (menu).
     for (r, resp) in &o.rows {
@@ -669,28 +889,8 @@ fn table(
             d.active = Some(side);
         }
         if resp.double_clicked() {
-            if e.is_dir() {
-                send(
-                    out,
-                    FmMsg::Enter {
-                        id,
-                        side,
-                        name: e.name.clone(),
-                    },
-                );
-            } else if e.kind != Kind::Other {
-                d.active = Some(side);
-                send(
-                    out,
-                    FmMsg::Editor {
-                        id,
-                        msg: EdMsg::Open {
-                            side,
-                            name: e.name.clone(),
-                        },
-                    },
-                );
-            }
+            d.active = Some(side);
+            open_entry(s, side, e, out);
         } else if resp.clicked() {
             d.active = Some(side);
             let (ctrl, shift) = resp
@@ -699,6 +899,7 @@ fn table(
             d.click_row(side, &e.name, &order, ctrl, shift);
         }
     }
+    shown.len()
 }
 
 /// Text in a file-list cell: not selectable and not clickable itself, so the
@@ -1687,5 +1888,240 @@ fn options_dialog(ui: &mut egui::Ui, s: &FileSession, d: &mut FileDraft, out: &m
     });
     if modal.should_close() {
         send(out, FmMsg::OptionsClose(id));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Event, Key, Modifiers};
+
+    /// A file window drawn without a screen, fed with real key events.
+    struct Win {
+        ctx: egui::Context,
+        s: FileSession,
+        d: FileDraft,
+        tables: std::collections::BTreeMap<String, telepad_app::grid::TableState>,
+    }
+
+    impl Win {
+        fn new() -> Self {
+            let entry = |name: &str, kind| Entry {
+                name: name.into(),
+                kind,
+                size: 5,
+                ..Default::default()
+            };
+            let mut s = FileSession::default();
+            s.id = 7;
+            s.status = Status::Ready;
+            for (p, path) in [(&mut s.local, "/home/me"), (&mut s.remote, "/srv")] {
+                p.path = path.into();
+                p.entries = vec![entry("docs", Kind::Dir), entry("a.txt", Kind::File)];
+                p.entries
+                    .extend((0..200).map(|i| entry(&format!("f{i:03}"), Kind::File)));
+            }
+            let mut d = FileDraft::default();
+            d.active = Some(Side::Local);
+            let mut w = Win {
+                ctx: egui::Context::default(),
+                s,
+                d,
+                tables: Default::default(),
+            };
+            w.frame(vec![]);
+            w.frame(vec![]);
+            w
+        }
+
+        fn frame(&mut self, events: Vec<Event>) -> Vec<FmMsg> {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1200.0, 800.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut out = Vec::new();
+            let Win { ctx, s, d, tables } = self;
+            let mut o = ctx.run_ui(input, |ui| {
+                window(ui, s, d, tables, true, &mut out, Instant::now());
+            });
+            // No renderer in a test: drop the font-atlas upload on purpose.
+            o.textures_delta.clear();
+            out.into_iter()
+                .filter_map(|m| match m {
+                    Msg::Files(m) => Some(m),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        fn press(&mut self, key: Key, modifiers: Modifiers) -> Vec<FmMsg> {
+            let e = Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            };
+            let out = self.frame(vec![Event::ModifiersChanged(modifiers), e]);
+            self.frame(vec![Event::ModifiersChanged(Modifiers::NONE)]);
+            out
+        }
+
+        fn picked(&self, side: Side) -> Vec<&str> {
+            self.d.selected(side).iter().map(String::as_str).collect()
+        }
+    }
+
+    #[test]
+    fn the_file_list_works_from_the_keyboard() {
+        let (none, ctrl) = (Modifiers::NONE, Modifiers::COMMAND);
+        let mut w = Win::new();
+        // `..`, then the folder, which Enter opens.
+        w.press(Key::ArrowDown, none);
+        w.press(Key::ArrowDown, none);
+        assert_eq!(w.picked(Side::Local), ["docs"]);
+        let m = w.press(Key::Enter, none);
+        assert!(matches!(&m[..], [FmMsg::Enter { name, .. }] if name == "docs"));
+        w.press(Key::ArrowDown, Modifiers::SHIFT);
+        assert_eq!(w.picked(Side::Local), ["a.txt", "docs"]);
+        // Tab: the other pane, and back; egui's own focus does not move.
+        w.press(Key::Tab, none);
+        assert_eq!(w.d.active, Some(Side::Remote));
+        w.press(Key::End, none);
+        assert_eq!(w.picked(Side::Remote), ["f199"]);
+        assert_eq!(
+            w.picked(Side::Local).len(),
+            2,
+            "the other pane keeps its own"
+        );
+        w.press(Key::Tab, none);
+        assert_eq!(w.d.active, Some(Side::Local));
+        // Letters.
+        w.frame(vec![Event::Text("f".into())]);
+        w.frame(vec![Event::Text("1".into())]);
+        w.frame(vec![Event::Text("5".into())]);
+        assert_eq!(w.picked(Side::Local), ["f150"]);
+        for (key, m) in [(Key::Backspace, none), (Key::ArrowUp, Modifiers::ALT)] {
+            assert!(matches!(&w.press(key, m)[..], [FmMsg::Up { .. }]));
+        }
+        for (key, m) in [(Key::F6, none), (Key::R, ctrl)] {
+            assert!(matches!(&w.press(key, m)[..], [FmMsg::Refresh { .. }]));
+        }
+        let m = w.press(Key::F5, none);
+        assert!(matches!(&m[..], [FmMsg::Copy { names, .. }] if names == &["f150"]));
+        let m = w.press(Key::C, ctrl | Modifiers::SHIFT);
+        assert!(matches!(&m[..], [FmMsg::CopyPath { .. }]));
+        for (key, m, want) in [
+            (Key::N, ctrl | Modifiers::SHIFT, OpKind::NewFolder),
+            (Key::F7, none, OpKind::NewFolder),
+            (Key::Enter, Modifiers::ALT, OpKind::Properties),
+            (Key::F2, none, OpKind::Rename),
+            (Key::F4, none, OpKind::Edit),
+            (Key::Delete, none, OpKind::Delete),
+        ] {
+            let m = w.press(key, m);
+            assert!(
+                matches!(&m[..], [FmMsg::Ask { op, .. }] if *op == want),
+                "{key:?}"
+            );
+        }
+        w.press(Key::A, ctrl);
+        assert_eq!(w.picked(Side::Local).len(), 202);
+    }
+
+    #[test]
+    fn the_row_of_the_cursor_is_scrolled_into_view() {
+        let mut w = Win::new();
+        let shows = |w: &Win, name: &str| {
+            // Rows drawn last frame, by the cursor outline's own rule.
+            let n = w.d.page_rows[&Side::Local];
+            (n, w.d.cursor[&Side::Local].0 == name)
+        };
+        w.press(Key::End, Modifiers::NONE);
+        let (rows, on) = shows(&w, "f199");
+        assert!(on && rows > 5 && rows < 60, "{rows} rows a page");
+        assert_eq!(w.d.scroll_to, None, "scrolled");
+        w.press(Key::PageUp, Modifiers::NONE);
+        let up = 199 - rows;
+        assert!(shows(&w, &format!("f{up:03}")).1);
+    }
+
+    #[test]
+    fn the_list_takes_the_focus_when_its_window_opens() {
+        let focus = |w: &Win| w.ctx.memory(|m| m.focused());
+        let list = Some(list_id(7, Side::Local));
+        let mut w = Win::new();
+        assert_eq!(focus(&w), list);
+        // Behind another window whose button has the focus, then on top.
+        let button = |w: &mut Win, top: bool| {
+            let Win { ctx, s, d, tables } = w;
+            let mut id = egui::Id::NULL;
+            let mut o = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let b = ui.button("Files");
+                id = b.id;
+                if !top {
+                    b.request_focus();
+                }
+                window(ui, s, d, tables, top, &mut vec![], Instant::now());
+            });
+            o.textures_delta.clear();
+            Some(id)
+        };
+        for _ in 0..3 {
+            let b = button(&mut w, false);
+            assert_eq!(focus(&w), b);
+        }
+        button(&mut w, true);
+        assert_eq!(focus(&w), list);
+        // The same for a window just opened.
+        w.ctx.data_mut(|m| {
+            m.remove::<(Option<egui::Id>, bool)>(egui::Id::unique(("files-focus", 7u64)));
+        });
+        let b = button(&mut w, true);
+        w.ctx.memory_mut(|m| m.request_focus(b.unwrap()));
+        w.ctx.data_mut(|m| {
+            m.remove::<(Option<egui::Id>, bool)>(egui::Id::unique(("files-focus", 7u64)));
+        });
+        button(&mut w, true);
+        assert_eq!(focus(&w), list);
+        // Brought to the front by a click in its filter: that keeps it.
+        button(&mut w, false);
+        let filter = list_id(7, Side::Local).with("filter");
+        w.ctx.memory_mut(|m| m.request_focus(filter));
+        button(&mut w, true);
+        assert_eq!(focus(&w), Some(filter));
+    }
+
+    #[test]
+    fn keys_stay_out_of_text_fields_and_dialogs() {
+        let (none, ctrl) = (Modifiers::NONE, Modifiers::COMMAND);
+        let mut w = Win::new();
+        w.press(Key::End, none);
+        // Ctrl+F: typing goes to the filter, keys do nothing to the list.
+        w.press(Key::F, ctrl);
+        w.frame(vec![Event::Text("a.t".into())]);
+        w.frame(vec![]);
+        assert_eq!(w.d.local_filter, "a.t");
+        assert!(w.press(Key::Delete, none).is_empty());
+        assert!(w.press(Key::Backspace, none).is_empty());
+        assert_eq!(w.d.local_filter, "a.");
+        assert_eq!(w.picked(Side::Local), ["f199"]);
+        // Escape leaves the field, clears the filter, then the selection.
+        w.press(Key::Escape, none);
+        assert_eq!(w.d.local_filter, "a.");
+        w.press(Key::Escape, none);
+        assert_eq!(w.d.local_filter, "");
+        assert_eq!(w.picked(Side::Local), ["f199"]);
+        w.press(Key::Escape, none);
+        assert!(w.picked(Side::Local).is_empty());
+        // A dialog is open: nothing, also not for Enter in it.
+        w.press(Key::Home, none);
+        w.d.show_opts = true;
+        assert!(w.press(Key::Enter, none).is_empty());
+        assert!(w.press(Key::F7, none).is_empty());
     }
 }

@@ -187,6 +187,11 @@ more here than in a small egui app.
   tables) need ids that stay the same. Telepad builds them from what the thing is, e.g.
   `egui::Id::unique(("pt-choose", …))` or `Spec::new(("kube-nodes", key), …)`. Two windows
   that show the same page kind must differ in their id (a session id is part of it).
+- **Keyboard focus** (#250). A list that is used with the arrow keys and Tab has to hold
+  egui's focus, or egui moves the focus to the next button instead. The file panes do it with
+  a focusable widget behind the table (`views/files.rs`: `list_id`, `keys_for`, `list_keys`)
+  and `set_focus_lock_filter`. `keys_for` decides when the keys are live: top window, no
+  dialog, modal or menu, no text field with the focus.
 - **Temp data.** Small view-only state that is not worth a draft (an open dropdown, the
   editor's find bar for an embedded editor, the last indentation choice) lives in egui's
   temp memory: `ui.data(|m| m.get_temp(id))` / `ui.data_mut(|m| m.insert_temp(id, v))`. It

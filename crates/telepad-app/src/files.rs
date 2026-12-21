@@ -5,14 +5,15 @@
 //! listing, copying, changing, loading and saving.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use telepad_core::config::HostEntry;
+use telepad_core::db::human_size;
 use telepad_core::files::compare::{Gone, SyncPlan, SyncRequest};
 use telepad_core::files::edit::Stamp;
 use telepad_core::files::ops::{Measure, Report, check_name};
 use telepad_core::files::transfer::{Decision, Direction, Event, Item, Options, Source};
-use telepad_core::files::{Entry, Kind, local_join, local_parent, sftp};
+use telepad_core::files::{Entry, Kind, Space, local_join, local_parent, sftp};
 
 use telepad_core::history::{Entry as LogEntry, Kind as LogKind, Outcome};
 
@@ -56,9 +57,39 @@ pub struct Pane {
     pub error: Option<String>,
     pub sort: SortCol,
     pub descending: bool,
+    /// Room on the drive / file system shown (#250), when it can be read.
+    pub space: Option<Space>,
 }
 
 impl Pane {
+    /// Status row (#250): how many items, and what is selected.
+    pub fn status_text(&self, shown: usize, selected: &BTreeSet<String>) -> String {
+        let items = |n: usize| format!("{n} item{}", if n == 1 { "" } else { "s" });
+        let mut t = if shown == self.entries.len() {
+            items(shown)
+        } else {
+            format!("{shown} of {}", items(self.entries.len()))
+        };
+        let sel: Vec<&Entry> = self
+            .entries
+            .iter()
+            .filter(|e| selected.contains(&e.name))
+            .collect();
+        if sel.is_empty() {
+            return t;
+        }
+        t.push_str(&format!(" · {} selected", sel.len()));
+        let folders = sel.iter().filter(|e| e.is_dir()).count();
+        if folders < sel.len() {
+            let bytes = sel.iter().filter(|e| !e.is_dir()).map(|e| e.size).sum();
+            t.push_str(&format!(", {}", human_size(bytes)));
+        }
+        if folders > 0 {
+            let s = if folders == 1 { "" } else { "s" };
+            t.push_str(&format!(" ({folders} folder{s} not counted)"));
+        }
+        t
+    }
     /// Entries in display order: folders first, then the chosen sort.
     pub fn sorted(&self, show_hidden: bool, filter: &str) -> Vec<&Entry> {
         let f = filter.trim().to_lowercase();
@@ -351,6 +382,23 @@ impl FileSession {
     }
 }
 
+/// Name of the parent folder's row in a pane.
+pub const PARENT: &str = "..";
+
+/// Letters typed within this time belong to one name (#250).
+const TYPE_PAUSE: Duration = Duration::from_millis(1000);
+
+/// Where a key moves a pane's cursor (#250).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Move {
+    Up,
+    Down,
+    PageUp,
+    PageDown,
+    Home,
+    End,
+}
+
 /// Text the window binds to.
 #[derive(Debug, Clone, Default)]
 pub struct FileDraft {
@@ -386,6 +434,18 @@ pub struct FileDraft {
     pub parent_selected: BTreeSet<Side>,
     /// Row clicked last per pane: Shift+click selects from it (#130).
     pub anchor: BTreeMap<Side, String>,
+    /// Row the keyboard is on per pane (#250): its name (`..` = the parent
+    /// row) and where it was drawn, for when that name is gone.
+    pub cursor: BTreeMap<Side, (String, usize)>,
+    /// The cursor moved: the pane scrolls it into view.
+    pub scroll_to: Option<Side>,
+    /// Rows a pane shows at a time (Page Up / Page Down).
+    pub page_rows: BTreeMap<Side, usize>,
+    /// Letters typed to jump to a name, and when the last one came.
+    pub typed: String,
+    pub typed_at: Option<Instant>,
+    /// Folder just left with Up: the cursor goes on it once listed.
+    came_from: BTreeMap<Side, String>,
     /// Compare directories (#131) is on, and identical entries are hidden.
     pub compare: bool,
     pub hide_same: bool,
@@ -415,6 +475,141 @@ impl FileDraft {
         self.selected_mut(side).clear();
         self.parent_selected.remove(&side);
         self.anchor.remove(&side);
+        self.cursor.remove(&side);
+        self.came_from.remove(&side);
+        self.typed.clear();
+    }
+    /// Select only `name` and put the cursor on it.
+    fn select_one(&mut self, side: Side, name: &str) {
+        self.clear_selection(side);
+        self.selected_mut(side).insert(name.to_string());
+        self.anchor.insert(side, name.to_string());
+        self.cursor.insert(side, (name.to_string(), 0));
+        self.scroll_to = Some(side);
+    }
+    /// Move the cursor (#250). `order`: the rows shown, with `..` when there
+    /// is one. Plain = select only that row, `shift` = the rows from the
+    /// anchor to it, `ctrl` = the selection stays.
+    pub fn move_cursor(&mut self, side: Side, order: &[&str], to: Move, ctrl: bool, shift: bool) {
+        let Some(last) = order.len().checked_sub(1) else {
+            return;
+        };
+        let page = self.page_rows.get(&side).copied().unwrap_or(10).max(1);
+        let at = self.cursor_at(side, order);
+        let i = match (to, at) {
+            (Move::Home, _) => 0,
+            (Move::End, _) => last,
+            (_, None) => 0,
+            // The row the cursor was on is gone (deleted): the one in its place.
+            (Move::Down, Some((i, false))) => i,
+            (Move::Down, Some((i, true))) => (i + 1).min(last),
+            (Move::Up, Some((i, _))) => i.saturating_sub(1),
+            (Move::PageDown, Some((i, _))) => (i + page).min(last),
+            (Move::PageUp, Some((i, _))) => i.saturating_sub(page),
+        };
+        self.put_cursor(side, order, i, ctrl, shift);
+    }
+    /// Index of the cursor in `order`, and whether its row is still there.
+    fn cursor_at(&self, side: Side, order: &[&str]) -> Option<(usize, bool)> {
+        let (name, was) = self.cursor.get(&side)?;
+        match order.iter().position(|n| n == name) {
+            Some(i) => Some((i, true)),
+            None => Some(((*was).min(order.len().checked_sub(1)?), false)),
+        }
+    }
+    fn put_cursor(&mut self, side: Side, order: &[&str], i: usize, ctrl: bool, shift: bool) {
+        let Some(&name) = order.get(i) else {
+            return;
+        };
+        if shift {
+            let from = self
+                .anchor
+                .get(&side)
+                .and_then(|a| order.iter().position(|n| n == a))
+                .or_else(|| self.cursor_at(side, order).map(|(i, _)| i))
+                .unwrap_or(i);
+            let rows = &order[from.min(i)..=from.max(i)];
+            self.parent_selected.remove(&side);
+            self.anchor.insert(side, order[from].to_string());
+            let sel = self.selected_mut(side);
+            if !ctrl {
+                sel.clear();
+            }
+            sel.extend(rows.iter().filter(|n| **n != PARENT).map(|n| n.to_string()));
+        } else if !ctrl {
+            if name == PARENT {
+                self.click_parent(side);
+            } else {
+                self.click_row(side, name, &[], false, false);
+            }
+            self.anchor.insert(side, name.to_string());
+        }
+        self.cursor.insert(side, (name.to_string(), i));
+        self.scroll_to = Some(side);
+    }
+    /// Ctrl+Space: the row under the cursor in or out of the selection.
+    pub fn toggle_cursor(&mut self, side: Side) {
+        if let Some((name, i)) = self.cursor.get(&side).cloned()
+            && name != PARENT
+        {
+            self.click_row(side, &name, &[], true, false);
+            self.cursor.insert(side, (name, i));
+        }
+    }
+    /// Every row shown (never `..`).
+    pub fn select_all(&mut self, side: Side, order: &[&str]) {
+        self.parent_selected.remove(&side);
+        *self.selected_mut(side) = names_of(order);
+    }
+    /// The rows shown that are not selected.
+    pub fn invert(&mut self, side: Side, order: &[&str]) {
+        self.parent_selected.remove(&side);
+        let sel = self.selected_mut(side);
+        *sel = names_of(order).difference(sel).cloned().collect();
+    }
+    /// Letters typed in the list: jump to the next name that starts with
+    /// them. The same letter again goes on to the next such name.
+    pub fn type_to(&mut self, side: Side, order: &[&str], text: &str, now: Instant) {
+        if self
+            .typed_at
+            .is_none_or(|t| now.saturating_duration_since(t) > TYPE_PAUSE)
+        {
+            self.typed.clear();
+        }
+        // A space only inside a name being typed.
+        if self.typed.is_empty() && text.trim().is_empty() {
+            return;
+        }
+        self.typed.push_str(&text.to_lowercase());
+        self.typed_at = Some(now);
+        let n = order.len();
+        let at = self.cursor_at(side, order).map(|(i, _)| i);
+        let find = |start: usize, what: &str| {
+            (0..n)
+                .map(|k| (start + k) % n)
+                .find(|&i| order[i] != PARENT && order[i].to_lowercase().starts_with(what))
+        };
+        let next = at.map_or(0, |i| i + 1);
+        let one = self.typed.chars().next().unwrap_or(' ').to_string();
+        let same = self.typed.chars().all(|c| one.starts_with(c));
+        let hit = if self.typed.chars().count() == 1 {
+            find(next, &self.typed)
+        } else {
+            find(at.unwrap_or(0), &self.typed).or_else(|| same.then(|| find(next, &one)).flatten())
+        };
+        if let Some(i) = hit {
+            self.put_cursor(side, order, i, false, false);
+        }
+    }
+    /// What Enter opens: the row under the cursor, else the one selected.
+    pub fn open_target(&self, side: Side) -> Option<String> {
+        self.cursor
+            .get(&side)
+            .map(|(n, _)| n.clone())
+            .or_else(|| match self.selected(side) {
+                s if s.len() == 1 => s.first().cloned(),
+                _ => None,
+            })
     }
     /// A click on a row (#130): plain = only this row, Ctrl = toggle it,
     /// Shift = the rows from the last clicked one to this (in `order`).
@@ -425,6 +620,8 @@ impl FileDraft {
             .get(&side)
             .and_then(|a| order.iter().position(|n| n == a));
         let to = order.iter().position(|n| *n == name);
+        self.cursor
+            .insert(side, (name.to_string(), to.unwrap_or(0)));
         let sel = self.selected_mut(side);
         match (shift, from, to) {
             (true, Some(a), Some(b)) => {
@@ -452,12 +649,36 @@ impl FileDraft {
     pub fn click_parent(&mut self, side: Side) {
         self.clear_selection(side);
         self.parent_selected.insert(side);
+        self.cursor.insert(side, (PARENT.to_string(), 0));
     }
     fn path_mut(&mut self, side: Side) -> &mut String {
         match side {
             Side::Local => &mut self.local_path,
             Side::Remote => &mut self.remote_path,
         }
+    }
+}
+
+fn names_of(order: &[&str]) -> BTreeSet<String> {
+    order
+        .iter()
+        .filter(|n| **n != PARENT)
+        .map(|n| n.to_string())
+        .collect()
+}
+
+/// Last part of a folder's path.
+fn folder_name(local: bool, path: &str) -> Option<String> {
+    if local {
+        std::path::Path::new(path)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+    } else {
+        path.trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .filter(|n| !n.is_empty())
+            .map(str::to_string)
     }
 }
 
@@ -521,6 +742,13 @@ pub enum FmMsg {
         id: FmId,
         side: Side,
         result: Result<(String, Vec<Entry>), String>,
+    },
+    /// Room on the file system of a listed folder (#250).
+    Space {
+        id: FmId,
+        side: Side,
+        path: String,
+        space: Option<Space>,
     },
     Sort {
         id: FmId,
@@ -1124,6 +1352,8 @@ pub fn update(
                 s.mode = mode;
                 s.error = None;
                 s.remote_home = home.clone();
+                // The keys work from the start (#250).
+                d.active.get_or_insert(Side::Local);
                 let (l, r) = s
                     .start_paths
                     .take()
@@ -1178,7 +1408,9 @@ pub fn update(
         }
         FmMsg::Up { side, .. } => {
             if let Some(p) = parent(s.local_side(side), &s.pane(side).path) {
+                let left = folder_name(s.local_side(side), &s.pane(side).path);
                 d.clear_selection(side);
+                d.came_from.extend(left.map(|n| (side, n)));
                 list(&mut fx, s, d, side, p);
             }
         }
@@ -1199,6 +1431,9 @@ pub fn update(
             p.loading = false;
             match result {
                 Ok((path, entries)) => {
+                    if p.path != path {
+                        p.space = None;
+                    }
                     p.path = path.clone();
                     p.entries = entries;
                     p.error = None;
@@ -1206,6 +1441,12 @@ pub fn update(
                     let names: BTreeSet<String> =
                         p.entries.iter().map(|e| e.name.clone()).collect();
                     d.selected_mut(side).retain(|n| names.contains(n));
+                    if let Some(n) = d.came_from.remove(&side)
+                        && names.contains(&n)
+                        && d.selected(side).is_empty()
+                    {
+                        d.select_one(side, &n);
+                    }
                 }
                 Err(e) if p.path.is_empty() => {
                     // A folder saved in the workspace is gone (#99): the home
@@ -1229,6 +1470,14 @@ pub fn update(
                     p.error = Some(e);
                     *d.path_mut(side) = p.path.clone();
                 }
+            }
+        }
+        FmMsg::Space {
+            side, path, space, ..
+        } => {
+            let p = s.pane_mut(side);
+            if p.path == path {
+                p.space = space;
             }
         }
         FmMsg::Sort { side, col, .. } => {
@@ -1506,10 +1755,9 @@ pub fn update(
                 Ok((report, select)) => {
                     s.dialog = None;
                     s.op_errors = report.errors;
-                    let sel = d.selected_mut(side);
-                    sel.clear();
+                    d.selected_mut(side).clear();
                     if let Some(n) = select {
-                        sel.insert(n);
+                        d.select_one(side, &n);
                     }
                     list(&mut fx, s, d, side, path);
                 }
@@ -2061,6 +2309,7 @@ fn msg_id(m: &FmMsg) -> FmId {
         | Home { id, .. }
         | Refresh { id, .. }
         | Listed { id, .. }
+        | Space { id, .. }
         | Sort { id, .. }
         | Copy { id, .. }
         | Planned { id, .. }
