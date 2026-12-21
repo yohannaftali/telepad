@@ -9,7 +9,8 @@ Newest first.
 - Fixed on the way: a second transfer's question or start dropped the question that was open, which left the first transfer waiting for ever.
 - Measured in the lab, 200 files of 2 kB, one / four connections: 0.71 s / 0.27 s on the same PC, 62.3 s / 16.2 s with 20 ms of delay each way.
 - Verified: fmt, clippy, workspace tests (queue order, questions, pause and speed, retry rules, moves, notification, everything drawn headless, a move with a corrupted copy keeps the original); live against the lab: parts continued in both directions, Keep both, one and four connections give the same files, a changed copy named; through the runtime: pause in the middle of 120 MB, Verify of text and binary, Retry after a folder that could not be written.
-- Not verified: the real window; the notification itself on screen; macOS / Linux GUI.
+- Real window (Windows, a lab host with 40 ms round trip): two 143 MiB copies queue, the question list with Keep both, total and time left, Pause all / Resume all. It showed that a waiting copy had no Cancel; added.
+- Not verified: macOS / Linux GUI.
 
 ## [2026-12-21] — Tested and merged: #258 archives
 - Merged in #270; CI green on Windows, macOS and Linux (incl. files-live).

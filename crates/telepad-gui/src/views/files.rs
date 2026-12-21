@@ -2700,7 +2700,7 @@ fn queue(
                     if !state.is_empty() {
                         ui.colored_label(color, state);
                     }
-                    if matches!(t.state, TState::Planning | TState::Running | TState::Asking | TState::Previewed(_))
+                    if matches!(t.state, TState::Planning | TState::Queued | TState::Running | TState::Asking | TState::Previewed(_))
                         && ui.small_button(il(icons::STOP, "Cancel")).clicked()
                     {
                         send(out, FmMsg::Cancel { id, transfer: t.id });
