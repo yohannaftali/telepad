@@ -463,5 +463,5 @@ the updater sets the execute bit on `telepad-check` (`platform::make_executable`
 | #259 | feat(files): folder sizes, disk use by folder and checksums in Properties | closed | 2026-12-21 |
 | #260 | feat(files): remember view per folder, grouping, and an icon view with thumbnails | closed | 2026-12-21 |
 | #273 | feat(gui): Telepad window with GPUI instead of egui (overview) | open | 2026-12-21 |
-| #274 | refactor(runtime): move the runtime out of the egui crate into telepad-runtime | ready-for-review | 2026-12-21 |
+| #274 | refactor(runtime): move the runtime out of the egui crate into telepad-runtime | closed | 2026-12-21 |
 | #275 | feat(gui): trial window with GPUI — shell and Hosts page on the real runtime, go / stop gate | open | 2026-12-21 |
