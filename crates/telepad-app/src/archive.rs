@@ -41,6 +41,7 @@ fn show(s: &mut FileSession, d: &mut FileDraft, side: Side, inside: String) {
         return;
     };
     p.entries = archive::entries_at(&a.index, &inside);
+    p.rev += 1;
     a.inside = inside;
     d.clear_selection(side);
 }

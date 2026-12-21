@@ -107,6 +107,7 @@ struct FileWorker {
     /// Previews (#252), on their own thread and connection, so a long
     /// listing or copy never waits behind them, nor they behind it.
     preview: Option<PreviewWorker>,
+    thumbs: Option<ThumbWorker>,
     /// Stops the search running in this window (#253).
     search: Option<Arc<AtomicBool>>,
     /// Stop the disk use scan, the folder sizes and the checksum (#259).
@@ -166,6 +167,96 @@ fn scan_usage(
     let mut c = Sftp::connect(ssh, host)
         .map_err(|e| format!("this host's stat cannot be used and SFTP failed: {e}"))?;
     Ok(usage::over_sftp(&mut c, root, cancel, progress))
+}
+
+/// Makes thumbnails in the background (#260), with an SFTP connection of its
+/// own for a host.
+struct ThumbWorker {
+    /// Still to do, and whether the window is gone.
+    want: Arc<(std::sync::Mutex<ThumbQueue>, std::sync::Condvar)>,
+}
+
+#[derive(Default)]
+struct ThumbQueue {
+    items: std::collections::VecDeque<telepad_app::files::ThumbItem>,
+    stop: bool,
+}
+
+impl Drop for ThumbWorker {
+    fn drop(&mut self) {
+        if let Ok(mut q) = self.want.0.lock() {
+            q.stop = true;
+            q.items.clear();
+        }
+        self.want.1.notify_all();
+    }
+}
+
+impl ThumbWorker {
+    fn start(
+        id: FmId,
+        ssh: SshSettings,
+        host: telepad_core::config::HostEntry,
+        tx: Sender<Msg>,
+        ctx: egui::Context,
+    ) -> Self {
+        use telepad_core::files::{sftp::Sftp, view};
+        let want: Arc<(std::sync::Mutex<ThumbQueue>, std::sync::Condvar)> = Default::default();
+        let w = want.clone();
+        thread::spawn(move || {
+            let mut sftp: Option<Sftp> = None;
+            loop {
+                let item = {
+                    let Ok(mut q) = w.0.lock() else { return };
+                    loop {
+                        if q.stop {
+                            return;
+                        }
+                        if let Some(i) = q.items.pop_front() {
+                            break i;
+                        }
+                        q = match w.1.wait(q) {
+                            Ok(q) => q,
+                            Err(_) => return,
+                        };
+                    }
+                };
+                let local = item.side == Side::Local || host.is_local();
+                let made = (|| {
+                    let mut bytes = Vec::new();
+                    if local {
+                        use std::io::Read;
+                        std::fs::File::open(&item.path)
+                            .and_then(|f| f.take(view::thumb_limit(true)).read_to_end(&mut bytes))
+                            .ok()?;
+                    } else {
+                        if sftp.is_none() {
+                            sftp = Some(Sftp::connect(&ssh, &host).ok()?);
+                        }
+                        // A file that grew since it was listed stops here.
+                        let (stop, mut n) = (AtomicBool::new(false), 0);
+                        let c = sftp.as_mut()?;
+                        let r = c.download(&item.path, &mut bytes, &stop, &mut |x| {
+                            n += x;
+                            stop.store(n > view::thumb_limit(false), Ordering::Relaxed);
+                        });
+                        if r.is_err() {
+                            sftp = None;
+                            return None;
+                        }
+                    }
+                    view::thumb(&item.name, &bytes).ok().map(Arc::new)
+                })();
+                let _ = tx.send(Msg::Files(FmMsg::Thumb {
+                    id,
+                    item,
+                    image: made,
+                }));
+                ctx.request_repaint();
+            }
+        });
+        Self { want }
+    }
 }
 
 struct PreviewWorker {
@@ -1434,6 +1525,19 @@ impl Runtime {
                 });
                 None
             }
+            FmEffect::Thumbs { id, items } => {
+                let ssh = self.ssh.clone()?;
+                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                let w = self.files.get_mut(&id)?;
+                let host = w.host.clone();
+                let t =
+                    (w.thumbs).get_or_insert_with(|| ThumbWorker::start(id, ssh, host, tx, ctx));
+                if let Ok(mut q) = t.want.0.lock() {
+                    q.items = items.into();
+                }
+                t.want.1.notify_all();
+                None
+            }
             FmEffect::Sizes {
                 id,
                 side,
@@ -1826,6 +1930,7 @@ impl Runtime {
                         stop: stop.clone(),
                         host: host.clone(),
                         preview: None,
+                        thumbs: None,
                         search: None,
                         usage: None,
                         sizes: None,
@@ -3966,10 +4071,16 @@ mod tests {
         rt: Runtime,
         st: State,
         dir: std::path::PathBuf,
+        /// One live test at a time: together they pass the 10 logins sshd
+        /// allows to be under way (MaxStartups).
+        _turn: std::sync::MutexGuard<'static, ()>,
     }
+
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     impl Rig {
         fn new(config: &str, name: &str) -> Self {
+            let turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
             let dir =
                 std::env::temp_dir().join(format!("telepad-rig-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
@@ -3985,7 +4096,12 @@ mod tests {
                 p("h.db").as_deref(),
                 p("u.db").as_deref(),
             );
-            Rig { rt, st, dir }
+            Rig {
+                rt,
+                st,
+                dir,
+                _turn: turn,
+            }
         }
 
         fn send(&mut self, m: FmMsg) {
@@ -4278,6 +4394,45 @@ mod tests {
         let dir = r.dir.clone();
         drop(r);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Thumbnails of a host's pictures (#260), a broken one among them.
+    #[test]
+    fn live_thumbnails() {
+        let Ok(v) = std::env::var("TELEPAD_TEST_SSH") else {
+            eprintln!("TELEPAD_TEST_SSH not set: skipped");
+            return;
+        };
+        let mut it = v.split('|');
+        let (config, one) = (it.next().unwrap(), it.next().unwrap());
+        let mut r = Rig::new(config, "thumbs");
+        let program = r.rt.ssh.clone().unwrap().ssh_program;
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="80"/>"#;
+        let st = std::process::Command::new(&program)
+            .args(["-F", config, "-n", "-o", "BatchMode=yes", one])
+            .arg(format!("rm -rf ~/t260; mkdir ~/t260 && cd ~/t260 && echo '{svg}' > a.svg && echo no > b.png"))
+            .status()
+            .unwrap();
+        assert!(st.success());
+        let id = r.open(one);
+        let side = Side::Remote;
+        let dir = format!("{}/t260", r.st.model.files[0].remote_home);
+        r.go(id, side, &dir);
+        r.send(FmMsg::ThumbsOn { id, side, on: true });
+        let names = ["a.svg", "b.png"].map(String::from).into();
+        r.send(FmMsg::ThumbsWant { id, side, names });
+        r.wait("both", |s| s.model.files[0].thumbs.asked[&side].is_empty());
+        let f = &r.st.model.files[0];
+        let get = |n: &str| {
+            let e = f.remote.entries.iter().find(|e| e.name == n).unwrap();
+            f.thumbs.get(side, &format!("{dir}/{n}"), e).unwrap()
+        };
+        assert_eq!(get("a.svg").map(|t| (t.width, t.height)), Some((160, 40)));
+        assert!(
+            get("b.png").is_none(),
+            "broken: no picture, not asked again"
+        );
+        let _ = std::fs::remove_dir_all(&r.dir);
     }
 
     /// #256 through the runtime: pause in the middle of a file, Verify of

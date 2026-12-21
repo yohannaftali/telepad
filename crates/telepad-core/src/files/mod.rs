@@ -31,6 +31,7 @@ pub mod transfer;
 pub mod trash;
 pub mod undo;
 pub mod usage;
+pub mod view;
 
 use std::path::{Path, PathBuf};
 

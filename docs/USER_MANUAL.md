@@ -1853,6 +1853,31 @@ pane's folder, like a paste: files that exist bring the usual question, items th
 named in the transfer's errors and skipped. The shelf never changes or moves the originals, and it
 is emptied when Telepad closes.
 
+### View: details, icons, groups
+
+**View** in a pane's toolbar chooses how its folder is shown:
+
+- **Show as**: **Details** (the table) or **Icons**. In the icons view the size is set in the menu
+  or with Ctrl + mouse wheel, and the arrow keys go in all four directions; everything else
+  (selecting, dragging, right-click, keys) works as in the table. It has no column filters; the
+  **filter** box above the list works in both.
+- **Groups**: by **Type** (folders, documents, pictures, code …), **Date modified** (today,
+  yesterday, last 7 days …) or **Size**. A click on a group's title folds it in or out.
+- **Columns** (details): Size, Modified, Permissions and, on a host, Owner. **Sort by** (icons); the
+  table is sorted by a click on a column's title.
+- **Thumbnails of pictures** (icons): PNG, JPEG, GIF, WebP, BMP and SVG, made in the background
+  only for what is on screen. On this computer they are on, for pictures up to 32 MiB. For a host
+  they are off until you switch them on, for that host only: each picture up to 4 MiB is read over
+  SFTP. A host without SFTP has none (*Needs SFTP on the host*), nor has the inside of an archive.
+
+Each kind of file has its own icon: documents, pictures, audio, video, archives, code and settings,
+scripts, databases, keys and certificates, programs.
+
+View, icon size, sort, groups and columns are **remembered for the folder**. A folder without a view of
+its own takes that of the nearest folder above it, so a choice made in `/srv` holds for everything
+below. **Reset to default** clears it for the folder and those below. Telepad remembers 200 folders per
+computer; the ones changed longest ago are forgotten first.
+
 ### Archives
 
 Zip, tar and tar.gz files (recognised by their content, whatever their name) can be opened like a
@@ -1991,6 +2016,8 @@ open, they do nothing to the files. On macOS use Cmd for Ctrl.
 | letters | Jump to the next name that starts with them; the same letter again goes to the next one |
 | Enter | Open the folder, or the file in the editor |
 | Backspace, Alt+Up | Up one folder; the folder you left is selected |
+| Left / Right | In the icons view: the file beside it |
+| Ctrl+mouse wheel | In the icons view: larger / smaller icons |
 | Alt+Left / Alt+Right | Back / forward |
 | Ctrl+L | Type a path |
 | Ctrl+F | Type in the filter; Down or Enter goes back to the list |

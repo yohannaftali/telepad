@@ -22,10 +22,12 @@ pub struct Places {
     pub favorites: Vec<Favorite>,
     /// Newest first.
     pub recent: Vec<String>,
+    /// How its folders are shown (#260).
+    pub views: super::view::Views,
 }
 
 /// Windows paths differ only in case for the same folder.
-fn same(a: &str, b: &str) -> bool {
+pub(crate) fn same(a: &str, b: &str) -> bool {
     a == b || (cfg!(windows) && a.contains('\\') && a.to_lowercase() == b.to_lowercase())
 }
 

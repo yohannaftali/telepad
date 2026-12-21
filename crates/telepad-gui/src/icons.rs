@@ -22,6 +22,18 @@ pub const MENU: &str = "\u{e2f0}";
 pub const GRIP: &str = "\u{eae2}";
 /// key: public keys window.
 pub const KEY: &str = "\u{e2d6}";
+// Kinds of files (#260).
+pub const FILE: &str = "\u{e230}";
+pub const FILE_TEXT: &str = "\u{e23a}";
+pub const FILE_CODE: &str = "\u{e914}";
+pub const FILE_IMAGE: &str = "\u{ea24}";
+pub const FILE_AUDIO: &str = "\u{ea20}";
+pub const FILE_VIDEO: &str = "\u{ea22}";
+pub const FILE_ARCHIVE: &str = "\u{eb2a}";
+pub const FILE_DASHED: &str = "\u{e704}";
+pub const SCROLL: &str = "\u{eb7a}";
+pub const LINK: &str = "\u{e2e2}";
+pub const SLIDERS: &str = "\u{e434}";
 pub const CHECK_CIRCLE: &str = "\u{e184}";
 pub const X_CIRCLE: &str = "\u{e4f8}";
 pub const SEARCH: &str = "\u{e30c}";
@@ -425,6 +437,17 @@ mod tests {
             MENU,
             GRIP,
             KEY,
+            FILE,
+            FILE_TEXT,
+            FILE_CODE,
+            FILE_IMAGE,
+            FILE_AUDIO,
+            FILE_VIDEO,
+            FILE_ARCHIVE,
+            FILE_DASHED,
+            SCROLL,
+            LINK,
+            SLIDERS,
             CHECK_CIRCLE,
             X_CIRCLE,
             SEARCH,

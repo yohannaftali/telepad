@@ -10,10 +10,9 @@ use eframe::egui::{self, Color32, RichText};
 use egui_extras::Column;
 use telepad_app::editor::EdMsg;
 use telepad_app::files::{
-    Clip, DialogKind, DropMenu, ExtractTo, FileDraft, FileSession, FmMsg, FolderSize, Mode, Move,
-    OpKind, PARENT, Pane, ShelfItem, Side, SortCol, Status, TState, batch_preview, crumbs,
-    history_shown, op_blocked, other, parse_mode, pause_blocked, place_key, relocate_blocked,
-    retry_blocked,
+    Clip, DialogKind, DropMenu, ExtractTo, FileDraft, FileSession, FmMsg, Mode, Move, OpKind,
+    PARENT, Pane, ShelfItem, Side, SortCol, Status, TState, batch_preview, crumbs, history_shown,
+    op_blocked, other, parse_mode, pause_blocked, place_key, relocate_blocked, retry_blocked,
 };
 use telepad_app::{Drafts, Model, Msg};
 use telepad_core::db::human_size;
@@ -22,9 +21,11 @@ use telepad_core::files::ops::Measure;
 use telepad_core::files::places::Places;
 use telepad_core::files::transfer::{Decision, Direction};
 use telepad_core::files::transfer::{Options as TransferOptions, TransferMode};
+use telepad_core::files::view::Mode as ViewMode;
 use telepad_core::files::{Entry, Kind, perm_text, time_text};
 use telepad_core::history::{Entry as HistEntry, Kind as HistKind, Outcome};
 
+use super::file_view::{self, UP};
 use crate::icons::{self, label as il};
 use crate::widgets::{Act, act_button, act_small, act_text, usage_color};
 
@@ -582,6 +583,9 @@ fn list_keys(
             Key::PageDown => Some(Move::PageDown),
             Key::Home => Some(Move::Home),
             Key::End => Some(Move::End),
+            // Only the icons view has files side by side.
+            Key::ArrowLeft if d.line.contains_key(&side) => Some(Move::Left),
+            Key::ArrowRight if d.line.contains_key(&side) => Some(Move::Right),
             _ => None,
         };
         if let Some(step) = step.filter(|_| !m.alt) {
@@ -1782,6 +1786,7 @@ fn pane(
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         toolbar(ui, s, d, side, out);
+        file_view::menu(ui, s, side, shared.places, out);
     });
     if let Some(e) = &p.error {
         ui.horizontal_wrapped(|ui| {
@@ -1799,16 +1804,6 @@ fn pane(
         Side::Local => d.local_filter.clone(),
         Side::Remote => d.remote_filter.clone(),
     };
-    let ci = cfg!(windows) || s.host.is_local();
-    let rows: Vec<Entry> = p
-        .sorted(d.show_hidden, &filter)
-        .into_iter()
-        .filter(|e| {
-            !(d.hide_same
-                && marks.is_some_and(|m| m.get(&compare::key(&e.name, ci)) == Some(&Diff::Same)))
-        })
-        .cloned()
-        .collect();
     let has_up = p.archive.is_some()
         || (p.path != "/"
             && !(side == Side::Local && telepad_core::files::local_parent(&p.path).is_none()));
@@ -1842,17 +1837,7 @@ fn pane(
             ui.set_clip_rect(list_rect.intersect(ui.clip_rect()));
             ui.dnd_drop_zone::<DragFiles, ()>(frame, |ui| {
                 shown = table(
-                    ui,
-                    s,
-                    d,
-                    shared.clip,
-                    tables,
-                    side,
-                    &rows,
-                    has_up,
-                    marks,
-                    keys,
-                    out,
+                    ui, s, d, shared, tables, side, &filter, has_up, marks, keys, out,
                 );
             })
             .1
@@ -2052,18 +2037,15 @@ fn archive_menu(
     }
 }
 
-/// The parent folder ("..") row.
-const UP: usize = usize::MAX;
-
 #[allow(clippy::too_many_arguments)]
 fn table(
     ui: &mut egui::Ui,
     s: &FileSession,
     d: &mut FileDraft,
-    clip: Option<&Clip>,
+    shared: &Shared,
     tables: &mut std::collections::BTreeMap<String, telepad_app::grid::TableState>,
     side: Side,
-    rows: &[Entry],
+    filter: &str,
     has_up: bool,
     marks: Option<&Marks>,
     keys: Option<Instant>,
@@ -2074,70 +2056,66 @@ fn table(
     let p: &Pane = s.pane(side);
     let ci = cfg!(windows) || s.host.is_local();
     let remote = side == Side::Remote && !s.host.is_local();
-    let mut sorts = vec![
-        (SortCol::Name, "Name"),
-        (SortCol::Size, "Size"),
-        (SortCol::Modified, "Modified (UTC)"),
-        (SortCol::Permissions, "Permissions"),
-    ];
-    if remote {
-        sorts.push((SortCol::Owner, "Owner"));
-    }
-    let mut cols: Vec<TCol> = vec![
-        TCol::new("Name").width(Column::initial(190.0).at_least(100.0).clip(true)),
-        TCol::new("Size").width(Column::initial(70.0).clip(true)),
-        TCol::new("Modified (UTC)").width(Column::initial(108.0).clip(true)),
-    ];
-    // The last column fills the pane, so a click anywhere on a row hits it (#130).
-    if remote {
-        cols.push(TCol::new("Permissions").width(Column::initial(76.0).clip(true)));
-        cols.push(TCol::new("Owner").width(Column::remainder().at_least(60.0).clip(true)));
-    } else {
-        cols.push(TCol::new("Permissions").width(Column::remainder().at_least(76.0).clip(true)));
-    }
-    let cells: Vec<Vec<String>> = rows
-        .iter()
-        .map(|e| {
-            let mut v = vec![
-                e.name.clone(),
-                if e.is_dir() {
-                    match s.pane(side).sizes.get(&e.name) {
-                        None => String::new(),
-                        Some(FolderSize::Counting) => "…".into(),
-                        Some(FolderSize::Done { bytes, partial }) => {
-                            format!("{}{}", if *partial { "≥ " } else { "" }, human_size(*bytes))
-                        }
-                        Some(FolderSize::Failed(_)) => "?".into(),
-                    }
-                } else {
-                    human_size(e.size)
-                },
-                time_text(e.mtime),
-                perm_text(e.perm),
-            ];
-            if remote {
-                v.push(e.owner.clone());
-            }
-            v
+    let icons = p.look.mode == ViewMode::Icons;
+    let cols_on: Vec<SortCol> = [
+        SortCol::Name,
+        SortCol::Size,
+        SortCol::Modified,
+        SortCol::Permissions,
+        SortCol::Owner,
+    ]
+    .into_iter()
+    .filter(|c| (*c != SortCol::Owner || remote) && !p.look.hidden.contains(c))
+    .collect();
+    let cols: Vec<TCol> = (cols_on.iter().enumerate())
+        .map(|(i, c)| {
+            // The last column fills the pane, so a click anywhere on a row
+            // hits it (#130).
+            let (w, least) = match c {
+                SortCol::Name => (190.0, 100.0),
+                SortCol::Size => (70.0, 30.0),
+                SortCol::Modified => (108.0, 30.0),
+                SortCol::Permissions => (76.0, 30.0),
+                SortCol::Owner => (60.0, 60.0),
+            };
+            let col = if i + 1 == cols_on.len() {
+                Column::remainder().at_least(w)
+            } else {
+                Column::initial(w).at_least(least)
+            };
+            TCol::new(c.title()).width(col.clip(true))
         })
         .collect();
     let key = format!("files:{id}:{side:?}:{}", s.shown_tab_id(side));
     let st = tables.entry(key).or_default();
-    if st.filters.len() < cols.len() {
-        st.filters.resize(cols.len(), String::new());
+    if st.filters.len() != cols.len() {
+        // Other columns than before: their boxes start empty.
+        st.filters = vec![String::new(); cols.len()];
     }
-    let shown: Vec<usize> = (0..rows.len())
-        .filter(|&i| telepad_app::grid::row_matches(&cells[i], &st.filters))
-        .collect();
-    let order: Vec<&str> = shown.iter().map(|&i| rows[i].name.as_str()).collect();
+    let no_filters = vec![String::new(); cols.len()];
+    let hide = marks.filter(|_| d.hide_same);
+    let same =
+        |e: &Entry| hide.is_some_and(|m| m.get(&compare::key(&e.name, ci)) == Some(&Diff::Same));
+    let key = file_view::BaseKey {
+        path: p.path.clone(),
+        rev: p.rev,
+        at: (p.entries.as_ptr() as usize, p.entries.len()),
+        hidden: d.show_hidden,
+        filter: filter.to_string(),
+        look: p.look.clone(),
+        cols: cols_on.clone(),
+        frame: hide.map_or(0, |_| ui.ctx().cumulative_frame_nr()),
+    };
+    // The icons view has no boxes to see the filters in.
+    let boxes = if icons { &no_filters } else { &st.filters };
+    let (all, fresh) = file_view::prepare(ui, s, d, side, key, boxes, has_up, &|e| !same(e));
+    let (rows, cells) = (&all.base.rows, &all.base.cells);
     // As drawn, for the keys: with the `..` row.
-    let drawn: Vec<&str> = has_up
-        .then_some(PARENT)
-        .into_iter()
-        .chain(order.iter().copied())
-        .collect();
-    d.order
-        .insert(side, drawn.iter().map(|n| n.to_string()).collect());
+    if fresh || !d.order.contains_key(&side) {
+        d.order.insert(side, all.drawn.clone());
+    }
+    let drawn: Vec<&str> = all.drawn.iter().map(String::as_str).collect();
+    let order = &drawn[usize::from(has_up).min(drawn.len())..];
     let list = ui.interact(
         ui.max_rect(),
         list_id(id, side),
@@ -2166,28 +2144,18 @@ fn table(
     let at = d.cursor.get_mut(&side).and_then(|(n, was)| {
         let i = drawn.iter().position(|x| x == n)?;
         *was = i;
-        Some(i)
+        all.at.get(i).copied()
     });
     let scroll = at.filter(|_| d.scroll_to == Some(side));
     if scroll.is_some() {
         d.scroll_to = None;
     }
-    let src: Vec<usize> = has_up
-        .then_some(UP)
-        .into_iter()
-        .chain(shown.iter().copied())
-        .collect();
-    let text = |r: usize, c: usize| {
-        if r == UP {
-            String::new()
-        } else {
-            cells[r][c].clone()
-        }
-    };
-    let sort = sorts.iter().position(|(c, _)| *c == p.sort).map(|i| {
+    let src = &all.src;
+    let text = |r: usize, c: usize| (cells.get(r)).map_or_else(String::new, |v| v[c].clone());
+    let sort = cols_on.iter().position(|c| *c == p.look.sort).map(|i| {
         (
             i,
-            if p.descending {
+            if p.look.descending {
                 telepad_app::grid::Dir::Desc
             } else {
                 telepad_app::grid::Dir::Asc
@@ -2205,7 +2173,7 @@ fn table(
         if r == UP {
             parent_sel
         } else {
-            selected_names.contains(&rows[r].name)
+            (rows.get(r)).is_some_and(|e| selected_names.contains(&e.name))
         }
     };
     let spec = Spec::new(("files-table", id, side), &title, &cols)
@@ -2215,7 +2183,8 @@ fn table(
         .scroll_to(scroll)
         .selected_set(&is_sel);
     // Cut items look faded until they are pasted.
-    let cut: std::collections::HashSet<&str> = clip
+    let cut: std::collections::HashSet<&str> = shared
+        .clip
         .filter(|c| c.cut && c.alias == place_key(s, side))
         .map(|c| c.sources.iter().map(|(p, _)| p.as_str()).collect())
         .unwrap_or_default();
@@ -2223,182 +2192,116 @@ fn table(
         !cut.is_empty()
             && cut.contains(telepad_app::files::join(s.local_side(side), &p.path, &e.name).as_str())
     };
-    let mut filters = std::mem::take(&mut st.filters);
-    let o = table::controlled(
-        ui,
-        &spec,
-        Controlled {
-            sort,
-            filters: Some(&mut filters[..]),
-            rows: &src,
-            text: &text,
-            all: None,
-        },
-        &mut |ui, ev| match ev {
-            Ev::Cell { row: UP, col } => {
-                if col == 0 {
-                    cell(ui, format!("{} ..", icons::FOLDER));
-                }
-            }
-            Ev::Cell { row, col } => {
-                let e = &rows[row];
-                match col {
-                    0 => {
-                        let icon = match (e.is_dir(), e.kind) {
-                            (true, _) => icons::FOLDER,
-                            (false, Kind::Link) => icons::ARROW_RIGHT,
-                            _ => icons::INFO,
-                        };
-                        let mark = marks.and_then(|m| m.get(&compare::key(&e.name, ci)));
-                        let mut t = RichText::new(format!("{icon} {}", e.name));
-                        if e.hidden || is_cut(e) {
-                            t = t.weak();
-                        }
-                        match mark {
-                            Some(m) => {
-                                let (dot, colour) = mark_style(*m, side);
-                                cell(ui, RichText::new(dot).color(colour));
-                                let r = ui.add(
-                                    egui::Label::new(t.color(colour))
-                                        .truncate()
-                                        .selectable(false),
-                                );
-                                r.on_hover_text(m.title());
-                            }
-                            None => cell(ui, t),
-                        }
-                    }
-                    1 => cell(ui, cells[row][1].as_str()),
-                    2 | 3 => cell(ui, RichText::new(&cells[row][col]).monospace().small()),
-                    _ => cell(ui, e.owner.as_str()),
-                }
-            }
-            Ev::Menu { row, .. } if row != UP => {
-                let (copy, label) = match (side, s.host.is_local()) {
-                    (Side::Local, false) => (Side::Local, "Upload"),
-                    (Side::Remote, false) => (Side::Remote, "Download"),
-                    (Side::Local, true) => (Side::Local, "Copy to the right"),
-                    (Side::Remote, true) => (Side::Remote, "Copy to the left"),
-                };
-                if ui
-                    .button(il(
-                        if copy == Side::Local {
-                            icons::ARROW_RIGHT
-                        } else {
-                            icons::ARROW_LEFT
-                        },
-                        label,
-                    ))
-                    .clicked()
-                {
-                    send(
-                        out,
-                        FmMsg::Copy {
-                            id,
-                            from: side,
-                            names: selected_names.iter().cloned().collect(),
-                        },
-                    );
-                    ui.close();
-                }
-                ui.separator();
-                toolbar_menu(ui, s, d, side, out);
-                ui.separator();
-                clip_menu(ui, s, side, out);
-                if ui
-                    .button(il(icons::FOLDERS, "Add to shelf (Ctrl+Shift+A)"))
-                    .clicked()
-                {
-                    send(out, FmMsg::ShelfAdd { id, side });
-                    ui.close();
-                }
-                let folders = rows
-                    .iter()
-                    .any(|e| e.is_dir() && d.selected(side).contains(&e.name));
-                if folders && ui.button(il(icons::GAUGE, "Calculate size")).clicked() {
-                    send(out, FmMsg::CalcSizes { id, side });
-                    ui.close();
-                }
-                archive_menu(ui, s, d, side, &rows[row], out);
-                if ui
-                    .button(il(icons::DISKS, "Disk use of this folder"))
-                    .clicked()
-                {
-                    send(out, FmMsg::UsageShow { id, side });
-                    ui.close();
-                }
-                if rows[row].is_dir()
-                    && ui
-                        .button(il(icons::BROWSERS, "Open in new tab (Ctrl+Enter)"))
-                        .clicked()
-                {
-                    let path = Some(folder_path(s, side, &rows[row].name));
-                    send(
-                        out,
-                        FmMsg::TabNew {
-                            id,
-                            side,
-                            path,
-                            show: true,
-                        },
-                    );
-                    ui.close();
-                }
-                if ui.button(il(icons::PLUS, "New tab (Ctrl+T)")).clicked() {
-                    let path = None;
-                    send(
-                        out,
-                        FmMsg::TabNew {
-                            id,
-                            side,
-                            path,
-                            show: true,
-                        },
-                    );
-                    ui.close();
-                }
-                if rows[row].is_dir() && ui.button(il(icons::STAR, "Add to favorites")).clicked() {
-                    let name = &rows[row].name;
-                    let path = telepad_app::files::join(s.local_side(side), &p.path, name);
-                    send(out, FmMsg::AddFavorite { id, side, path });
-                    ui.close();
-                }
-                ui.separator();
-                if ui.button("Select all").clicked() {
-                    d.select_all(side, &order);
-                    ui.close();
-                }
-                if ui.button("Invert selection").clicked() {
-                    d.invert(side, &order);
-                    ui.close();
-                }
-            }
-            _ => {}
-        },
-    );
-    st.filters = filters;
-    if let Some(c) = o.sort
-        && let Some((col, _)) = sorts.get(c)
-    {
-        send(
+    let hits = if icons {
+        // As the names in the details view: cut and hidden ones faded,
+        // compared ones in the colour of their mark.
+        let weak = ui.visuals().weak_text_color();
+        let colour = |e: &Entry| {
+            let mark = marks.and_then(|m| m.get(&compare::key(&e.name, ci)));
+            mark.map(|m| mark_style(*m, side).1)
+                .or_else(|| (e.hidden || is_cut(e)).then_some(weak))
+        };
+        file_view::icons_view(
+            ui,
+            s,
+            d,
+            shared.places,
+            side,
+            &all,
+            scroll,
+            &is_sel,
+            &colour,
+            &mut |ui, row, d, out| row_menu(ui, s, d, side, rows, row, order, out),
             out,
-            FmMsg::Sort {
-                id,
-                side,
-                col: *col,
+        )
+    } else {
+        let mut filters = std::mem::take(&mut st.filters);
+        let o = table::controlled(
+            ui,
+            &spec,
+            Controlled {
+                sort,
+                filters: Some(&mut filters[..]),
+                rows: src,
+                text: &text,
+                all: None,
+            },
+            &mut |ui, ev| match ev {
+                Ev::Cell { row: UP, col } => {
+                    if col == 0 {
+                        cell(ui, format!("{} ..", icons::FOLDER));
+                    }
+                }
+                Ev::Cell { row, col } if file_view::head(row).is_some() => {
+                    if let Some(g) = file_view::head(row).filter(|_| col == 0) {
+                        cell(ui, file_view::group_text(&all.groups[g]));
+                    }
+                }
+                Ev::Cell { row, col } => {
+                    let e = &rows[row];
+                    match col {
+                        0 => {
+                            let icon = file_view::icon(e);
+                            let mark = marks.and_then(|m| m.get(&compare::key(&e.name, ci)));
+                            let mut t = RichText::new(format!("{icon} {}", e.name));
+                            if e.hidden || is_cut(e) {
+                                t = t.weak();
+                            }
+                            match mark {
+                                Some(m) => {
+                                    let (dot, colour) = mark_style(*m, side);
+                                    cell(ui, RichText::new(dot).color(colour));
+                                    let r = ui.add(
+                                        egui::Label::new(t.color(colour))
+                                            .truncate()
+                                            .selectable(false),
+                                    );
+                                    r.on_hover_text(m.title());
+                                }
+                                None => cell(ui, t),
+                            }
+                        }
+                        _ => match cols_on[col] {
+                            SortCol::Modified | SortCol::Permissions => {
+                                cell(ui, RichText::new(&cells[row][col]).monospace().small())
+                            }
+                            _ => cell(ui, cells[row][col].as_str()),
+                        },
+                    }
+                }
+                Ev::Menu { row, .. } if row < rows.len() => {
+                    row_menu(ui, s, d, side, rows, row, order, out);
+                }
+                _ => {}
             },
         );
-    }
-    if let Some(fmt) = o.export {
-        out.push(table::export_msg(&title, &cols, &cells, &shown, fmt));
-    }
-    out.extend(o.msgs);
-    d.page_rows
-        .insert(side, o.rows.len().saturating_sub(2).max(1));
+        st.filters = filters;
+        if let Some(c) = o.sort
+            && let Some(col) = cols_on.get(c)
+        {
+            send(
+                out,
+                FmMsg::Sort {
+                    id,
+                    side,
+                    col: *col,
+                },
+            );
+        }
+        if let Some(fmt) = o.export {
+            out.push(table::export_msg(&title, &cols, cells, &all.shown, fmt));
+        }
+        out.extend(o.msgs);
+        let page = o.rows.len().saturating_sub(2).max(1);
+        d.line.remove(&side);
+        (o.rows, page)
+    };
+    let (hits, page) = hits;
+    d.page_rows.insert(side, page);
     // The row the keys are on.
     if d.active == Some(side)
         && let Some(r) = at.and_then(|i| src.get(i))
-        && let Some((_, resp)) = o.rows.iter().find(|(x, _)| x == r)
+        && let Some((_, resp)) = hits.iter().find(|(x, _)| x == r)
     {
         ui.painter().rect_stroke(
             resp.rect,
@@ -2409,7 +2312,14 @@ fn table(
     }
     // One response per row: click (select), double-click (open), drag
     // (copy), right-click (menu).
-    for (r, resp) in &o.rows {
+    for (r, resp) in &hits {
+        if let Some(g) = file_view::head(*r) {
+            if resp.clicked() {
+                d.active = Some(side);
+                file_view::fold(d, side, &all.groups[g]);
+            }
+            continue;
+        }
         // Onto a folder: into it.
         let folder = match *r {
             UP => Some(PARENT),
@@ -2507,10 +2417,123 @@ fn table(
             let (ctrl, shift) = resp
                 .ctx
                 .input(|i| (i.modifiers.command || i.modifiers.ctrl, i.modifiers.shift));
-            d.click_row(side, &e.name, &order, ctrl, shift);
+            d.click_row(side, &e.name, order, ctrl, shift);
         }
     }
-    shown.len()
+    all.shown.len()
+}
+
+/// The right-click menu of a file, in the details and the icons view.
+#[allow(clippy::too_many_arguments)]
+fn row_menu(
+    ui: &mut egui::Ui,
+    s: &FileSession,
+    d: &mut FileDraft,
+    side: Side,
+    rows: &[Entry],
+    row: usize,
+    order: &[&str],
+    out: &mut Vec<Msg>,
+) {
+    let id = s.id;
+    let (copy, label) = match (side, s.host.is_local()) {
+        (Side::Local, false) => (Side::Local, "Upload"),
+        (Side::Remote, false) => (Side::Remote, "Download"),
+        (Side::Local, true) => (Side::Local, "Copy to the right"),
+        (Side::Remote, true) => (Side::Remote, "Copy to the left"),
+    };
+    if ui
+        .button(il(
+            if copy == Side::Local {
+                icons::ARROW_RIGHT
+            } else {
+                icons::ARROW_LEFT
+            },
+            label,
+        ))
+        .clicked()
+    {
+        send(
+            out,
+            FmMsg::Copy {
+                id,
+                from: side,
+                names: d.selected(side).iter().cloned().collect(),
+            },
+        );
+        ui.close();
+    }
+    ui.separator();
+    toolbar_menu(ui, s, d, side, out);
+    ui.separator();
+    clip_menu(ui, s, side, out);
+    if ui
+        .button(il(icons::FOLDERS, "Add to shelf (Ctrl+Shift+A)"))
+        .clicked()
+    {
+        send(out, FmMsg::ShelfAdd { id, side });
+        ui.close();
+    }
+    let folders = rows
+        .iter()
+        .any(|e| e.is_dir() && d.selected(side).contains(&e.name));
+    if folders && ui.button(il(icons::GAUGE, "Calculate size")).clicked() {
+        send(out, FmMsg::CalcSizes { id, side });
+        ui.close();
+    }
+    archive_menu(ui, s, d, side, &rows[row], out);
+    if ui
+        .button(il(icons::DISKS, "Disk use of this folder"))
+        .clicked()
+    {
+        send(out, FmMsg::UsageShow { id, side });
+        ui.close();
+    }
+    if rows[row].is_dir()
+        && ui
+            .button(il(icons::BROWSERS, "Open in new tab (Ctrl+Enter)"))
+            .clicked()
+    {
+        let path = Some(folder_path(s, side, &rows[row].name));
+        send(
+            out,
+            FmMsg::TabNew {
+                id,
+                side,
+                path,
+                show: true,
+            },
+        );
+        ui.close();
+    }
+    if ui.button(il(icons::PLUS, "New tab (Ctrl+T)")).clicked() {
+        let path = None;
+        send(
+            out,
+            FmMsg::TabNew {
+                id,
+                side,
+                path,
+                show: true,
+            },
+        );
+        ui.close();
+    }
+    if rows[row].is_dir() && ui.button(il(icons::STAR, "Add to favorites")).clicked() {
+        let name = &rows[row].name;
+        let path = telepad_app::files::join(s.local_side(side), &s.pane(side).path, name);
+        send(out, FmMsg::AddFavorite { id, side, path });
+        ui.close();
+    }
+    ui.separator();
+    if ui.button("Select all").clicked() {
+        d.select_all(side, order);
+        ui.close();
+    }
+    if ui.button("Invert selection").clicked() {
+        d.invert(side, order);
+        ui.close();
+    }
 }
 
 /// Text in a file-list cell: not selectable and not clickable itself, so the
@@ -4165,6 +4188,7 @@ fn options_dialog(ui: &mut egui::Ui, s: &FileSession, d: &mut FileDraft, out: &m
 mod tests {
     use super::*;
     use egui::{Event, Key, Modifiers};
+    use telepad_app::files::FolderSize;
 
     /// A file window drawn without a screen, fed with real key events.
     struct Win {
@@ -4172,6 +4196,7 @@ mod tests {
         s: FileSession,
         d: FileDraft,
         tables: std::collections::BTreeMap<String, telepad_app::grid::TableState>,
+        places: std::collections::BTreeMap<String, Places>,
     }
 
     impl Win {
@@ -4200,6 +4225,7 @@ mod tests {
                 s,
                 d,
                 tables: Default::default(),
+                places: Default::default(),
             };
             w.frame(vec![]);
             w.frame(vec![]);
@@ -4216,10 +4242,15 @@ mod tests {
                 ..Default::default()
             };
             let mut out = Vec::new();
-            let Win { ctx, s, d, tables } = self;
-            let places = Default::default();
+            let Win {
+                ctx,
+                s,
+                d,
+                tables,
+                places,
+            } = self;
             let shared = Shared {
-                places: &places,
+                places,
                 clip: None,
                 shelf: &[],
             };
@@ -4611,6 +4642,200 @@ mod tests {
         );
     }
 
+    fn icons_window() -> Win {
+        let mut w = Win::new();
+        w.s.local.look.mode = ViewMode::Icons;
+        w.frame(vec![]);
+        w.frame(vec![]);
+        w
+    }
+
+    #[test]
+    fn the_icons_view_is_used_with_keys_wheel_and_mouse() {
+        let none = Modifiers::NONE;
+        let mut w = icons_window();
+        let line = w.d.line[&Side::Local];
+        assert!((3..8).contains(&line), "{line} icons in a line");
+        w.press(Key::Home, none);
+        w.press(Key::ArrowRight, none);
+        assert_eq!(w.picked(Side::Local), ["docs"]);
+        w.press(Key::ArrowDown, none);
+        w.press(Key::ArrowLeft, none);
+        // `..`, docs, a.txt, f000, f001 …
+        let at = w.d.order[&Side::Local]
+            .iter()
+            .position(|n| *n == w.picked(Side::Local)[0]);
+        assert_eq!(at, Some(line));
+        w.press(Key::End, none);
+        assert_eq!(w.picked(Side::Local), ["f199"]);
+        w.frame(vec![]);
+        assert_eq!(w.d.scroll_to, None);
+        // In the details view the same keys do nothing to the files.
+        w.press(Key::Tab, none);
+        w.press(Key::Home, none);
+        w.press(Key::ArrowRight, none);
+        assert!(w.picked(Side::Remote).is_empty());
+        // Ctrl + wheel over the left pane: one step larger.
+        let over = Event::PointerMoved(egui::pos2(300.0, 400.0));
+        w.frame(vec![over]);
+        // egui spreads it over a few frames.
+        let mut m = w.frame(vec![Event::Zoom(1.2)]);
+        (0..30).for_each(|_| m.extend(w.frame(vec![])));
+        let look = m.iter().find_map(|m| match m {
+            FmMsg::Look { look, .. } => Some(look.icon),
+            _ => None,
+        });
+        assert_eq!(look, Some(112), "{m:?}");
+        // A double-click opens.
+        let click = |pressed| Event::PointerButton {
+            pos: egui::pos2(300.0, 400.0),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        w.press(Key::Tab, none);
+        let mut got = vec![];
+        for _ in 0..2 {
+            got.extend(w.frame(vec![click(true)]));
+            got.extend(w.frame(vec![click(false)]));
+        }
+        assert_eq!(w.picked(Side::Local).len(), 1);
+        assert!(matches!(&got[..], [FmMsg::Editor { .. }]), "{got:?}");
+    }
+
+    #[test]
+    fn groups_fold_and_the_keys_pass_over_their_titles() {
+        use telepad_core::files::view::GroupBy;
+        for mode in [ViewMode::Details, ViewMode::Icons] {
+            let mut w = Win::new();
+            w.s.local.look.mode = mode;
+            w.s.local.look.group = GroupBy::Type;
+            w.frame(vec![]);
+            let first = |w: &Win| w.d.order[&Side::Local][..3].to_vec();
+            assert_eq!(first(&w), ["..", "docs", "a.txt"], "folders, documents");
+            assert_eq!(w.d.order[&Side::Local].len(), 203, "no titles among them");
+            w.press(Key::End, Modifiers::NONE);
+            assert_eq!(w.picked(Side::Local), ["f199"]);
+            w.d.folded.insert((Side::Local, "Documents".into()));
+            w.frame(vec![]);
+            assert_eq!(first(&w), ["..", "docs", "f000"]);
+            w.d.folded.insert((Side::Remote, "Folders".into()));
+            w.frame(vec![]);
+            assert_eq!(first(&w), ["..", "docs", "f000"], "the other pane's own");
+        }
+    }
+
+    #[test]
+    fn hidden_columns_and_file_kinds() {
+        let mut w = Win::new();
+        w.s.local.look.hidden = SortCol::HIDEABLE.into();
+        w.frame(vec![]);
+        w.frame(vec![]);
+        let st = w
+            .tables
+            .iter()
+            .find(|(k, _)| k.contains("Local"))
+            .unwrap()
+            .1;
+        assert_eq!(st.filters.len(), 1, "only the name is left");
+        let e = |name: &str| Entry {
+            name: name.into(),
+            kind: Kind::File,
+            ..Default::default()
+        };
+        let kinds = [
+            "a.rs", "a.zip", "a.png", "a.pdf", "a.sqlite", "a.pem", "a.sh", "a.xyz",
+        ];
+        let icons: std::collections::HashSet<_> =
+            kinds.iter().map(|n| file_view::icon(&e(n))).collect();
+        assert_eq!(icons.len(), kinds.len(), "each kind has its own");
+    }
+
+    #[test]
+    fn thumbnails_are_asked_for_what_is_on_screen_once() {
+        use telepad_app::files::ThumbItem;
+        let mut w = icons_window();
+        for i in 0..200 {
+            w.s.local.entries[i + 2].name = format!("p{i:03}.png");
+        }
+        w.s.local.rev += 1;
+        let ask = |m: Vec<FmMsg>| {
+            m.into_iter().find_map(|m| match m {
+                FmMsg::ThumbsWant { names, .. } => Some(names),
+                _ => None,
+            })
+        };
+        let names = ask(w.frame(vec![])).unwrap();
+        assert!(
+            names.contains("p000.png") && names.len() < 80,
+            "{}",
+            names.len()
+        );
+        let item = |n: &String| ThumbItem {
+            side: Side::Local,
+            path: telepad_app::files::join(true, "/home/me", n),
+            name: n.clone(),
+            stamp: (5, None),
+        };
+        w.s.thumbs
+            .asked
+            .insert(Side::Local, names.iter().map(item).collect());
+        assert_eq!(ask(w.frame(vec![])), None, "asked already");
+        w.press(Key::End, Modifiers::NONE);
+        // It scrolls there over a few frames.
+        let last = (0..60).filter_map(|_| ask(w.frame(vec![]))).last();
+        let more = last.unwrap();
+        assert!(more.contains("p199.png") && !more.contains("p000.png"));
+        // Off: nothing is asked.
+        let p = w.places.entry(place_key(&w.s, Side::Local).to_string());
+        p.or_default().views.thumbs = Some(false);
+        w.s.thumbs.asked.clear();
+        assert_eq!(ask(w.frame(vec![])), None);
+    }
+
+    /// `cargo test --release -p telepad-gui hundred_thousand -- --ignored --nocapture`
+    #[test]
+    #[ignore = "measures the time of a frame"]
+    fn a_hundred_thousand_files_scroll() {
+        for mode in [ViewMode::Details, ViewMode::Icons] {
+            let mut w = Win::new();
+            w.s.local.look.mode = mode;
+            w.s.local.entries = (0..100_000)
+                .map(|i| Entry {
+                    name: format!("File {:05}.log", (i * 7919) % 100_000),
+                    kind: Kind::File,
+                    size: i * 37,
+                    mtime: Some(1_700_000_000 + i as i64),
+                    perm: Some(0o644),
+                    ..Default::default()
+                })
+                .collect();
+            w.s.local.rev += 1;
+            let t = Instant::now();
+            w.frame(vec![]);
+            let first = t.elapsed();
+            let at = egui::pos2(300.0, 400.0);
+            let mut times = vec![];
+            for _ in 0..200 {
+                let wheel = Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    source: egui::MouseWheelSource::Wheel,
+                    delta: egui::vec2(0.0, -400.0),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: Modifiers::NONE,
+                };
+                let t = Instant::now();
+                w.frame(vec![Event::PointerMoved(at), wheel]);
+                times.push(t.elapsed());
+            }
+            times.sort();
+            eprintln!(
+                "{mode:?}: first {first:?}, scrolling {:?} typical, {:?} worst",
+                times[100], times[199]
+            );
+        }
+    }
+
     #[test]
     fn the_row_of_the_cursor_is_scrolled_into_view() {
         let mut w = Win::new();
@@ -4636,7 +4861,9 @@ mod tests {
         assert_eq!(focus(&w), list);
         // Behind another window whose button has the focus, then on top.
         let button = |w: &mut Win, top: bool| {
-            let Win { ctx, s, d, tables } = w;
+            let Win {
+                ctx, s, d, tables, ..
+            } = w;
             let places = Default::default();
             let shared = Shared {
                 places: &places,
@@ -4987,7 +5214,9 @@ mod tests {
         let frame = |w: &mut Win, events: Vec<Event>| {
             let mut out = Vec::new();
             let mut texts = Vec::new();
-            let Win { ctx, s, d, tables } = w;
+            let Win {
+                ctx, s, d, tables, ..
+            } = w;
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
