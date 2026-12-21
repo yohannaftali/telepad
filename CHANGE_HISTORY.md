@@ -2,6 +2,13 @@
 
 Newest first.
 
+## [2026-12-21] — feat(files): folder sizes, disk use and checksums (#259)
+- Core: `files/shell.rs` (the read-only `sh` runner shared with search), `files/usage.rs` (tree largest first, 50 files kept per folder, unreadable folders counted; this computer walked, a host by `find -xdev` + `stat`, over SFTP when its `stat` is not GNU / BusyBox), `files/checksum.rs` (SHA-256 + MD5; `sha256sum` / `md5sum` on a host, else read over SFTP). New: `md-5`.
+- App: `Pane::sizes` (Calculate size, until the next listing), `UsageView` (Disk use tab: Scan, into / up, show in the pane), Properties checksums with an expected value; nothing is counted without a click.
+- GUI: right-click Calculate size / Disk use of this folder, Disk use tab with bars, Checksums part of Properties.
+- Verified: fmt, clippy, workspace tests (tree sums and order, the rest row, host lines and denied paths, local scan, known digests, expected box, update() rules, all drawn headless); live against the BusyBox lab (shell and SFTP scans agree, locked folder counted, `sha256sum` and SFTP read-back agree, a `$(id)` path stays data).
+- Not verified: the real window; macOS hosts (the SFTP route is covered by the lab test).
+
 ## [2026-12-21] — Tested and merged: #253 search
 - Merged in #268; CI green on Windows, macOS and Linux (incl. files-live).
 

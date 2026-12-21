@@ -5772,6 +5772,7 @@ dependencies = [
  "hmac 0.12.1",
  "image",
  "keyring",
+ "md-5 0.11.0",
  "miniz_oxide 0.8.9",
  "mysql",
  "p12-keystore",

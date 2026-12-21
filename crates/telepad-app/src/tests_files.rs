@@ -2866,3 +2866,245 @@ fn this_computer_searches_after_a_pause_in_the_typing() {
     assert!(d.search_due(t + FileDraft::SEARCH_DELAY * 2 + FileDraft::SEARCH_DELAY / 2));
     assert!(!d.search_due(t + FileDraft::SEARCH_DELAY * 3), "once");
 }
+
+#[test]
+fn calculate_size_counts_selected_folders_until_the_next_listing() {
+    use telepad_core::files::usage::Node;
+    let (mut s, id) = opened(Mode::Sftp);
+    let side = Side::Remote;
+    select(&mut s, side, &["logs", "notes.txt"]);
+    let fx = send(&mut s, FmMsg::CalcSizes { id, side });
+    let asked: Vec<_> = fx
+        .iter()
+        .filter_map(|e| match e {
+            FmEffect::Sizes { dir, names, .. } => Some((dir.clone(), names.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        asked,
+        [("/home/ops".to_string(), vec!["logs".to_string()])],
+        "folders only"
+    );
+    assert_eq!(fs(&s).remote.sizes.get("logs"), Some(&FolderSize::Counting));
+    assert!(
+        send(&mut s, FmMsg::CalcSizes { id, side }).is_empty(),
+        "not twice at once"
+    );
+    let node = Node {
+        bytes: 4096,
+        denied: 1,
+        ..Default::default()
+    };
+    // A late answer for another folder is dropped.
+    let done = |dir: &str, node: Node| FmMsg::SizeDone {
+        id,
+        side,
+        dir: dir.into(),
+        name: "logs".into(),
+        result: Ok(node),
+        partial: false,
+    };
+    send(&mut s, done("/elsewhere", node.clone()));
+    assert_eq!(fs(&s).remote.sizes.get("logs"), Some(&FolderSize::Counting));
+    send(&mut s, done("/home/ops", node));
+    assert_eq!(
+        fs(&s).remote.sizes.get("logs"),
+        Some(&FolderSize::Done {
+            bytes: 4096,
+            partial: true
+        }),
+        "a folder that could not be read makes it partial"
+    );
+    listed(&mut s, id, side, "/home/ops", &["logs"]);
+    assert!(fs(&s).remote.sizes.is_empty(), "a refresh forgets them");
+}
+
+#[test]
+fn disk_use_runs_on_a_click_and_walks_its_tree() {
+    use telepad_core::files::usage::{Node, Scan};
+    let (mut s, id) = opened(Mode::Sftp);
+    let side = Side::Remote;
+    assert!(
+        send(&mut s, FmMsg::UsageShow { id, side }).is_empty(),
+        "nothing runs on show"
+    );
+    assert!(draft(&mut s).show_usage);
+    let fx = send(&mut s, FmMsg::UsageRun(id));
+    assert!(matches!(&fx[..], [FmEffect::Usage { seq: 1, root, .. }] if root == "/home/ops"));
+    assert!(
+        send(&mut s, FmMsg::UsageRun(id)).is_empty(),
+        "one at a time"
+    );
+    send(
+        &mut s,
+        FmMsg::UsageProgress {
+            id,
+            seq: 1,
+            items: 50,
+        },
+    );
+    assert_eq!(fs(&s).usage.as_ref().unwrap().items, 50);
+    assert!(matches!(
+        &send(&mut s, FmMsg::UsageCancel(id))[..],
+        [FmEffect::UsageCancel(_)]
+    ));
+    let leaf = |name: &str, bytes| Node {
+        name: name.into(),
+        bytes,
+        files: 1,
+        ..Default::default()
+    };
+    let deep = Node {
+        name: "app".into(),
+        is_dir: true,
+        bytes: 900,
+        children: vec![leaf("big.log", 900)],
+        ..Default::default()
+    };
+    let root = Node {
+        name: "ops".into(),
+        is_dir: true,
+        bytes: 1000,
+        children: vec![
+            Node {
+                name: "var".into(),
+                is_dir: true,
+                bytes: 900,
+                children: vec![deep],
+                ..Default::default()
+            },
+            leaf("a.txt", 100),
+        ],
+        ..Default::default()
+    };
+    let scan = Scan {
+        root,
+        ..Default::default()
+    };
+    send(
+        &mut s,
+        FmMsg::UsageDone {
+            id,
+            seq: 1,
+            result: Ok(scan),
+        },
+    );
+    send(
+        &mut s,
+        FmMsg::UsageInto {
+            id,
+            name: "a.txt".into(),
+        },
+    );
+    assert!(
+        fs(&s).usage.as_ref().unwrap().at.is_empty(),
+        "a file is not entered"
+    );
+    send(
+        &mut s,
+        FmMsg::UsageInto {
+            id,
+            name: "var".into(),
+        },
+    );
+    send(
+        &mut s,
+        FmMsg::UsageInto {
+            id,
+            name: "app".into(),
+        },
+    );
+    assert_eq!(fs(&s).usage.as_ref().unwrap().shown().unwrap().name, "app");
+    // To the item in the pane, selected once listed.
+    let fx = send(
+        &mut s,
+        FmMsg::UsageGo {
+            id,
+            name: "big.log".into(),
+        },
+    );
+    assert_eq!(lists(&fx), ["/home/ops/var/app"]);
+    send(&mut s, FmMsg::UsageUp { id, depth: 1 });
+    assert_eq!(fs(&s).usage.as_ref().unwrap().at, ["var"]);
+    // Shown again for the same folder keeps the result.
+    send(&mut s, FmMsg::UsageShow { id, side });
+    assert!(fs(&s).usage.as_ref().unwrap().scan.is_some());
+}
+
+#[test]
+fn checksums_are_made_on_a_click_and_stop_with_the_dialog() {
+    use telepad_core::files::checksum::Sums;
+    let (mut s, id) = opened(Mode::Sftp);
+    let side = Side::Remote;
+    select(&mut s, side, &["notes.txt"]);
+    send(
+        &mut s,
+        FmMsg::Ask {
+            id,
+            side,
+            op: OpKind::Properties,
+        },
+    );
+    let fx = send(&mut s, FmMsg::Checksum(id));
+    assert!(matches!(&fx[..], [FmEffect::Checksum { path, .. }] if path == "/home/ops/notes.txt"));
+    assert!(
+        send(&mut s, FmMsg::Checksum(id)).is_empty(),
+        "already reading"
+    );
+    let sums = Sums {
+        sha256: "a".repeat(64),
+        md5: "b".repeat(32),
+        how: "x".into(),
+    };
+    send(
+        &mut s,
+        FmMsg::Checksummed {
+            id,
+            path: "/other".into(),
+            result: Ok(sums.clone()),
+        },
+    );
+    let summing = |s: &State| match &s.model.files[0].dialog.as_ref().unwrap().kind {
+        DialogKind::Properties { summing, sums, .. } => (*summing, sums.clone()),
+        _ => unreachable!(),
+    };
+    assert!(summing(&s).0, "another file's answer is not this one");
+    // Closing while it reads stops it.
+    let fx = send(&mut s, FmMsg::CloseDialog(id));
+    assert!(matches!(&fx[..], [FmEffect::ChecksumCancel(_)]));
+    send(
+        &mut s,
+        FmMsg::Ask {
+            id,
+            side,
+            op: OpKind::Properties,
+        },
+    );
+    send(&mut s, FmMsg::Checksum(id));
+    send(
+        &mut s,
+        FmMsg::Checksummed {
+            id,
+            path: "/home/ops/notes.txt".into(),
+            result: Ok(sums.clone()),
+        },
+    );
+    assert_eq!(summing(&s), (false, Some(Ok(sums))));
+    assert!(send(&mut s, FmMsg::CloseDialog(id)).is_empty());
+    // Folders have no checksum.
+    select(&mut s, side, &["logs"]);
+    send(
+        &mut s,
+        FmMsg::Ask {
+            id,
+            side,
+            op: OpKind::Properties,
+        },
+    );
+    assert!(
+        !send(&mut s, FmMsg::Checksum(id))
+            .iter()
+            .any(|e| matches!(e, FmEffect::Checksum { .. }))
+    );
+}

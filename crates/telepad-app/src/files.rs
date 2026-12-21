@@ -23,6 +23,7 @@ use telepad_core::files::transfer::{
 };
 use telepad_core::files::undo::Change;
 use telepad_core::files::{Entry, Kind, Space, local_join, local_parent, sftp, trash};
+use telepad_core::files::{checksum, usage};
 
 use telepad_core::history::{Entry as LogEntry, Kind as LogKind, Outcome as LogOutcome};
 
@@ -88,6 +89,21 @@ pub struct Pane {
     pub gone: Option<String>,
     /// Room on the drive / file system shown (#250), when it can be read.
     pub space: Option<Space>,
+    /// Folder sizes asked for with Calculate size (#259), until the next
+    /// listing.
+    pub sizes: BTreeMap<String, FolderSize>,
+}
+
+/// A folder's size in the Size column (#259).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FolderSize {
+    Counting,
+    /// `partial`: some folders below could not be read, or it stopped.
+    Done {
+        bytes: u64,
+        partial: bool,
+    },
+    Failed(String),
 }
 
 impl Pane {
@@ -323,6 +339,9 @@ pub enum DialogKind {
         item: Entry,
         path: String,
         measure: Option<Result<Measure, String>>,
+        /// SHA-256 / MD5, made only on a click (#259).
+        sums: Option<Result<checksum::Sums, String>>,
+        summing: bool,
     },
     Permissions {
         items: Vec<Entry>,
@@ -493,6 +512,28 @@ pub enum PvState {
     NoPreview(String),
 }
 
+/// Disk use below a folder (#259): the scan, and where in it the view is.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct UsageView {
+    pub seq: u64,
+    pub side: Side,
+    pub root: String,
+    pub running: bool,
+    /// Items counted so far.
+    pub items: u64,
+    pub scan: Option<usage::Scan>,
+    pub error: Option<String>,
+    /// Folder names from the root to the one shown.
+    pub at: Vec<String>,
+}
+
+impl UsageView {
+    /// The folder shown, when it has been scanned.
+    pub fn shown(&self) -> Option<&usage::Node> {
+        self.scan.as_ref()?.root.at(&self.at)
+    }
+}
+
 /// A search below a pane's folder (#253) and what it found.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SearchView {
@@ -575,6 +616,9 @@ pub struct FileSession {
     listing: BTreeMap<Side, std::collections::VecDeque<u64>>,
     /// The search of the Search tab (#253).
     pub search: Option<SearchView>,
+    /// The Disk use tab (#259).
+    pub usage: Option<UsageView>,
+    next_usage: u64,
     next_search: u64,
     /// The preview shown (#252) and the number of the last one asked for.
     pub preview: Option<Preview>,
@@ -791,6 +835,10 @@ pub struct FileDraft {
     /// The Search tab is shown (#253), its text, and on this computer the
     /// text waited for while it is typed.
     pub show_search: bool,
+    /// The Disk use tab is shown (#259).
+    pub show_usage: bool,
+    /// The value pasted in Properties to compare the checksums with.
+    pub expected_sum: String,
     pub search_text: String,
     pub search_wait: Option<(String, Instant)>,
     /// The search box takes the keys when it is next drawn.
@@ -1303,6 +1351,58 @@ pub enum FmMsg {
     PreviewOpenApp(FmId),
     PreviewReveal(FmId),
     /// Open the Search tab for a pane's folder (#253).
+    /// Calculate size of the selected folders (#259).
+    CalcSizes {
+        id: FmId,
+        side: Side,
+    },
+    SizeDone {
+        id: FmId,
+        side: Side,
+        dir: String,
+        name: String,
+        result: Result<usage::Node, String>,
+        partial: bool,
+    },
+    /// The Disk use tab for a pane's folder; nothing runs until Scan.
+    UsageShow {
+        id: FmId,
+        side: Side,
+    },
+    UsageRun(FmId),
+    UsageCancel(FmId),
+    UsageProgress {
+        id: FmId,
+        seq: u64,
+        items: u64,
+    },
+    UsageDone {
+        id: FmId,
+        seq: u64,
+        result: Result<usage::Scan, String>,
+    },
+    /// Into a folder of the one shown; `None`: up to the root's level
+    /// `depth`.
+    UsageInto {
+        id: FmId,
+        name: String,
+    },
+    UsageUp {
+        id: FmId,
+        depth: usize,
+    },
+    /// Show an item of the one shown in its pane, selected.
+    UsageGo {
+        id: FmId,
+        name: String,
+    },
+    /// Checksums of the file in Properties.
+    Checksum(FmId),
+    Checksummed {
+        id: FmId,
+        path: String,
+        result: Result<checksum::Sums, String>,
+    },
     SearchShow {
         id: FmId,
         side: Side,
@@ -1600,6 +1700,29 @@ pub enum FmEffect {
     },
     /// Search → [`FmMsg::SearchFound`]…, [`FmMsg::SearchDone`]; a search
     /// still running in this window stops.
+    /// Sizes of folders in `dir` → one [`FmMsg::SizeDone`] each.
+    Sizes {
+        id: FmId,
+        side: Side,
+        dir: String,
+        names: Vec<String>,
+    },
+    /// Disk use below `root` → [`FmMsg::UsageProgress`]…, [`FmMsg::UsageDone`];
+    /// a scan still running in this window stops.
+    Usage {
+        id: FmId,
+        seq: u64,
+        side: Side,
+        root: String,
+    },
+    UsageCancel(FmId),
+    /// → [`FmMsg::Checksummed`].
+    Checksum {
+        id: FmId,
+        side: Side,
+        path: String,
+    },
+    ChecksumCancel(FmId),
     Search {
         id: FmId,
         seq: u64,
@@ -2275,6 +2398,7 @@ pub fn update(
                     });
                     p.went_to(nav, &path);
                     p.entries = entries;
+                    p.sizes.clear();
                     p.error = None;
                     *d.path_mut(side) = path.clone();
                     let names: BTreeSet<String> =
@@ -2533,8 +2657,193 @@ pub fn update(
                 }
             });
         }
+        FmMsg::CalcSizes { side, .. } => {
+            if s.status != Status::Ready {
+                return fx;
+            }
+            let p = s.pane_mut(side);
+            let names: Vec<String> = selected_entries_of(p, d.selected(side))
+                .into_iter()
+                .filter(|e| e.kind == Kind::Dir)
+                .map(|e| e.name)
+                .filter(|n| p.sizes.get(n) != Some(&FolderSize::Counting))
+                .collect();
+            if names.is_empty() {
+                return fx;
+            }
+            for n in &names {
+                p.sizes.insert(n.clone(), FolderSize::Counting);
+            }
+            fx.push(FmEffect::Sizes {
+                id,
+                side,
+                dir: p.path.clone(),
+                names,
+            });
+        }
+        FmMsg::SizeDone {
+            side,
+            dir,
+            name,
+            result,
+            partial,
+            ..
+        } => {
+            let p = s.pane_mut(side);
+            if p.path == dir && p.sizes.contains_key(&name) {
+                let v = match result {
+                    Ok(n) => FolderSize::Done {
+                        bytes: n.bytes,
+                        partial: partial || n.denied > 0,
+                    },
+                    Err(e) => FolderSize::Failed(e),
+                };
+                p.sizes.insert(name, v);
+            }
+        }
+        FmMsg::UsageShow { side, .. } => {
+            d.show_usage = true;
+            d.show_search = false;
+            d.show_history = false;
+            d.show_shelf = false;
+            let root = s.pane(side).path.clone();
+            let running = s.usage.as_ref().is_some_and(|v| v.running);
+            let same = s
+                .usage
+                .as_ref()
+                .is_some_and(|v| v.side == side && v.root == root);
+            if !running && !same && !root.is_empty() {
+                s.usage = Some(UsageView {
+                    side,
+                    root,
+                    ..Default::default()
+                });
+            }
+        }
+        FmMsg::UsageRun(_) => {
+            if s.status != Status::Ready {
+                return fx;
+            }
+            let Some(v) = s.usage.as_mut() else {
+                return fx;
+            };
+            if v.running {
+                return fx;
+            }
+            s.next_usage += 1;
+            v.seq = s.next_usage;
+            v.running = true;
+            v.items = 0;
+            v.scan = None;
+            v.error = None;
+            v.at.clear();
+            fx.push(FmEffect::Usage {
+                id,
+                seq: v.seq,
+                side: v.side,
+                root: v.root.clone(),
+            });
+        }
+        FmMsg::UsageCancel(_) => {
+            if s.usage.as_ref().is_some_and(|v| v.running) {
+                fx.push(FmEffect::UsageCancel(id));
+            }
+        }
+        FmMsg::UsageProgress { seq, items, .. } => {
+            if let Some(v) = s.usage.as_mut().filter(|v| v.seq == seq && v.running) {
+                v.items = items;
+            }
+        }
+        FmMsg::UsageDone { seq, result, .. } => {
+            if let Some(v) = s.usage.as_mut().filter(|v| v.seq == seq) {
+                v.running = false;
+                match result {
+                    Ok(sc) => {
+                        v.items = sc.root.files + sc.root.dirs;
+                        v.scan = Some(sc);
+                    }
+                    Err(e) => v.error = Some(e),
+                }
+            }
+        }
+        FmMsg::UsageInto { name, .. } => {
+            if let Some(v) = s.usage.as_mut() {
+                let mut at = v.at.clone();
+                at.push(name);
+                if v.scan.as_ref().and_then(|sc| sc.root.at(&at)).is_some() {
+                    v.at = at;
+                }
+            }
+        }
+        FmMsg::UsageUp { depth, .. } => {
+            if let Some(v) = s.usage.as_mut() {
+                v.at.truncate(depth);
+            }
+        }
+        FmMsg::UsageGo { name, .. } => {
+            let Some(v) = s.usage.as_ref() else {
+                return fx;
+            };
+            let side = v.side;
+            let local = s.local_side(side);
+            let mut dir = v.root.clone();
+            for n in &v.at {
+                dir = join(local, &dir, n);
+            }
+            let is_rest = v
+                .shown()
+                .and_then(|n| n.children.iter().find(|c| c.name == name))
+                .is_none_or(|c| c.rest);
+            if !is_rest {
+                d.clear_selection(side);
+                d.select_after = Some((side, name));
+            }
+            d.active = Some(side);
+            list(&mut fx, s, d, side, dir);
+        }
+        FmMsg::Checksum(_) => {
+            let Some(dl) = s.dialog.as_mut() else {
+                return fx;
+            };
+            let side = dl.side;
+            if let DialogKind::Properties {
+                item,
+                path,
+                sums,
+                summing,
+                ..
+            } = &mut dl.kind
+                && item.kind == Kind::File
+                && !*summing
+            {
+                *summing = true;
+                *sums = None;
+                fx.push(FmEffect::Checksum {
+                    id,
+                    side,
+                    path: path.clone(),
+                });
+            }
+        }
+        FmMsg::Checksummed {
+            path: done, result, ..
+        } => {
+            if let Some(dl) = s.dialog.as_mut()
+                && let DialogKind::Properties {
+                    path,
+                    sums,
+                    summing,
+                    ..
+                } = &mut dl.kind
+                && *path == done
+            {
+                *summing = false;
+                *sums = Some(result);
+            }
+        }
         FmMsg::SearchShow { side, .. } => {
             d.show_search = true;
+            d.show_usage = false;
             d.search_focus = true;
             d.show_history = false;
             d.show_shelf = false;
@@ -3057,7 +3366,13 @@ pub fn update(
                 confirm(s, d, &mut fx);
             }
         },
-        FmMsg::CloseDialog(_) => s.dialog = None,
+        FmMsg::CloseDialog(_) => {
+            if let Some(dl) = s.dialog.take()
+                && let DialogKind::Properties { summing: true, .. } = dl.kind
+            {
+                fx.push(FmEffect::ChecksumCancel(id));
+            }
+        }
         FmMsg::Measured { side, result, .. } => {
             if let Some(dl) = s.dialog.as_mut()
                 && dl.side == side
@@ -3950,6 +4265,14 @@ pub fn relocate_blocked(s: &FileSession, side: Side) -> Option<&'static str> {
     }
 }
 
+fn selected_entries_of(p: &Pane, sel: &BTreeSet<String>) -> Vec<Entry> {
+    p.entries
+        .iter()
+        .filter(|e| sel.contains(&e.name))
+        .cloned()
+        .collect()
+}
+
 fn selected_entries(s: &FileSession, d: &FileDraft, side: Side) -> Vec<Entry> {
     let sel = d.selected(side);
     s.pane(side)
@@ -4052,10 +4375,13 @@ fn ask(s: &mut FileSession, d: &mut FileDraft, side: Side, op: OpKind, fx: &mut 
             } else {
                 Some(Ok(file_measure(&item)))
             };
+            d.expected_sum.clear();
             DialogKind::Properties {
                 path: join(s.local_side(side), &dir, &item.name),
                 item,
                 measure,
+                sums: None,
+                summing: false,
             }
         }
         OpKind::Edit => return,
@@ -4195,6 +4521,7 @@ fn msg_id(m: &FmMsg) -> FmId {
     match m {
         Open(_) | Restore { .. } | OpenFile { .. } | PlacesLoaded { .. } => 0,
         SearchRun(id) | SearchCancel(id) => *id,
+        UsageRun(id) | UsageCancel(id) | Checksum(id) => *id,
         PreviewFull(id) | PreviewClose(id) | PreviewOpenApp(id) | PreviewReveal(id) => *id,
         SaveFavorites(id) | ShelfClear(id) | Undo(id) | Redo(id) | Undone { id, .. } => *id,
         Discard(id) | Background(id) | HistoryClear(id) | HistoryExport(id) => *id,
@@ -4213,6 +4540,15 @@ fn msg_id(m: &FmMsg) -> FmId {
         | TabPin { id, .. }
         | TabMove { id, .. }
         | SearchShow { id, .. }
+        | CalcSizes { id, .. }
+        | SizeDone { id, .. }
+        | UsageShow { id, .. }
+        | UsageProgress { id, .. }
+        | UsageDone { id, .. }
+        | UsageInto { id, .. }
+        | UsageUp { id, .. }
+        | UsageGo { id, .. }
+        | Checksummed { id, .. }
         | SearchFound { id, .. }
         | SearchDone { id, .. }
         | SearchGo { id, .. }

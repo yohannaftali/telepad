@@ -105,6 +105,41 @@ struct FileWorker {
     preview: Option<PreviewWorker>,
     /// Stops the search running in this window (#253).
     search: Option<Arc<AtomicBool>>,
+    /// Stop the disk use scan, the folder sizes and the checksum (#259).
+    usage: Option<Arc<AtomicBool>>,
+    sizes: Option<Arc<AtomicBool>>,
+    checksum: Option<Arc<AtomicBool>>,
+}
+
+/// A fresh stop flag in `slot`; the one there before is set.
+fn restart(slot: &mut Option<Arc<AtomicBool>>) -> Arc<AtomicBool> {
+    if let Some(old) = slot.take() {
+        old.store(true, Ordering::Relaxed);
+    }
+    let c = Arc::new(AtomicBool::new(false));
+    *slot = Some(c.clone());
+    c
+}
+
+/// Disk use of a folder anywhere (#259): a host by its shell, else over SFTP.
+fn scan_usage(
+    ssh: &SshSettings,
+    host: &telepad_core::config::HostEntry,
+    local: bool,
+    root: &str,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64),
+) -> Result<telepad_core::files::usage::Scan, String> {
+    use telepad_core::files::{sftp::Sftp, usage};
+    if local {
+        return Ok(usage::local(root, cancel, progress));
+    }
+    if let Some(sc) = usage::remote(ssh, host, root, cancel, progress)? {
+        return Ok(sc);
+    }
+    let mut c = Sftp::connect(ssh, host)
+        .map_err(|e| format!("this host's stat cannot be used and SFTP failed: {e}"))?;
+    Ok(usage::over_sftp(&mut c, root, cancel, progress))
 }
 
 struct PreviewWorker {
@@ -1284,6 +1319,106 @@ impl Runtime {
                 });
                 None
             }
+            FmEffect::Sizes {
+                id,
+                side,
+                dir,
+                names,
+            } => {
+                let ssh = self.ssh.clone()?;
+                let w = self.files.get_mut(&id)?;
+                let cancel = restart(&mut w.sizes);
+                let host = w.host.clone();
+                let local = side == Side::Local || host.is_local();
+                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                thread::spawn(move || {
+                    for name in names {
+                        let path = telepad_app::files::join(local, &dir, &name);
+                        let r = scan_usage(&ssh, &host, local, &path, &cancel, &mut |_| {});
+                        let partial = r.as_ref().is_ok_and(|s| s.partial());
+                        let result = r.map(|s| s.root.total());
+                        let _ = tx.send(fm(FmMsg::SizeDone {
+                            id,
+                            side,
+                            dir: dir.clone(),
+                            name,
+                            result,
+                            partial,
+                        }));
+                        ctx.request_repaint();
+                    }
+                });
+                None
+            }
+            FmEffect::Usage {
+                id,
+                seq,
+                side,
+                root,
+            } => {
+                let ssh = self.ssh.clone()?;
+                let w = self.files.get_mut(&id)?;
+                let cancel = restart(&mut w.usage);
+                let host = w.host.clone();
+                let local = side == Side::Local || host.is_local();
+                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                thread::spawn(move || {
+                    let mut progress = |items| {
+                        let _ = tx.send(fm(FmMsg::UsageProgress { id, seq, items }));
+                        ctx.request_repaint();
+                    };
+                    let result = scan_usage(&ssh, &host, local, &root, &cancel, &mut progress);
+                    let _ = tx.send(fm(FmMsg::UsageDone { id, seq, result }));
+                    ctx.request_repaint();
+                });
+                None
+            }
+            FmEffect::UsageCancel(id) => {
+                if let Some(c) = self.files.get(&id).and_then(|w| w.usage.as_ref()) {
+                    c.store(true, Ordering::Relaxed);
+                }
+                None
+            }
+            FmEffect::Checksum { id, side, path } => {
+                use telepad_core::files::{checksum, sftp::Sftp};
+                let ssh = self.ssh.clone()?;
+                let w = self.files.get_mut(&id)?;
+                let cancel = restart(&mut w.checksum);
+                let host = w.host.clone();
+                let local = side == Side::Local || host.is_local();
+                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                thread::spawn(move || {
+                    let result = if local {
+                        checksum::local(&path, &cancel, &mut |_| {})
+                    } else {
+                        checksum::remote(&ssh, &host, &path, &cancel).and_then(|r| match r {
+                            Some(s) => Ok(s),
+                            None => {
+                                let mut c = Sftp::connect(&ssh, &host).map_err(|e| {
+                                    format!(
+                                        "no sha256sum / md5sum on the host and SFTP failed: {e}"
+                                    )
+                                })?;
+                                let mut h = checksum::Hasher::default();
+                                c.download(&path, &mut h, &cancel, &mut |_| {})?;
+                                if cancel.load(Ordering::Relaxed) {
+                                    return Err("Cancelled".into());
+                                }
+                                Ok(h.finish("read over SFTP"))
+                            }
+                        })
+                    };
+                    let _ = tx.send(fm(FmMsg::Checksummed { id, path, result }));
+                    ctx.request_repaint();
+                });
+                None
+            }
+            FmEffect::ChecksumCancel(id) => {
+                if let Some(c) = self.files.get(&id).and_then(|w| w.checksum.as_ref()) {
+                    c.store(true, Ordering::Relaxed);
+                }
+                None
+            }
             FmEffect::SearchCancel(id) => {
                 if let Some(c) = self.files.get(&id).and_then(|w| w.search.as_ref()) {
                     c.store(true, Ordering::Relaxed);
@@ -1342,6 +1477,9 @@ impl Runtime {
                         host: host.clone(),
                         preview: None,
                         search: None,
+                        usage: None,
+                        sizes: None,
+                        checksum: None,
                     },
                 ) {
                     old.stop.store(true, Ordering::Relaxed);
