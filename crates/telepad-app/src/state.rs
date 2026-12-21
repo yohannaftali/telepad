@@ -60,6 +60,8 @@ pub struct Model {
     /// File windows (#62), one per host.
     pub files: Vec<crate::files::FileSession>,
     pub files_next: crate::files::FmId,
+    /// The shelf of the file windows (#251), shared by all of them.
+    pub file_shelf: Vec<crate::files::ShelfItem>,
     /// Files copied or cut in a file window (#254), for all of them.
     pub file_clip: Option<crate::files::Clip>,
     /// Favorites and visited folders per computer whose files were opened

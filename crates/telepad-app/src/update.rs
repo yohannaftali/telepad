@@ -1172,6 +1172,7 @@ pub fn update(state: &mut State, msg: Msg, now: Instant) -> Vec<Effect> {
                     &mut m.files_next,
                     &mut m.file_places,
                     &mut m.file_clip,
+                    &mut m.file_shelf,
                     &entry,
                     fm,
                     now,
@@ -1752,9 +1753,20 @@ fn start_pending_files(m: &mut Model, d: &mut crate::Drafts, now: Instant) -> Ve
             .iter()
             .find(|(k, _, _)| *k == file_key)
             .and_then(|(_, _, data)| match data.as_slice() {
-                [l, r] if !l.is_empty() && !r.is_empty() => Some((l.clone(), r.clone())),
+                [l, r, ..] if !l.is_empty() && !r.is_empty() => Some((l.clone(), r.clone())),
                 _ => None,
             });
+        // Tabs of the panes (#251), after the two folders.
+        let tabs: Vec<crate::files::SavedTab> = files
+            .iter()
+            .find(|(k, _, _)| *k == file_key)
+            .map(|(_, _, data)| {
+                let saved = data.iter().skip(2);
+                saved
+                    .filter_map(|t| crate::files::SavedTab::parse(t))
+                    .collect()
+            })
+            .unwrap_or_default();
         let edit: Vec<(Side, String)> = editors
             .iter()
             .find(|(k, _, _)| *k == edit_key)
@@ -1781,10 +1793,12 @@ fn start_pending_files(m: &mut Model, d: &mut crate::Drafts, now: Instant) -> Ve
                 &mut m.files_next,
                 &mut m.file_places,
                 &mut m.file_clip,
+                &mut m.file_shelf,
                 &entry,
                 FmMsg::Restore {
                     alias,
                     folders,
+                    tabs,
                     edit,
                 },
                 now,
@@ -1911,6 +1925,7 @@ fn close_finished_background(m: &mut Model, d: &mut crate::Drafts, now: Instant)
                 &mut m.files_next,
                 &mut m.file_places,
                 &mut m.file_clip,
+                &mut m.file_shelf,
                 &entry,
                 crate::files::FmMsg::Discard(id),
                 now,

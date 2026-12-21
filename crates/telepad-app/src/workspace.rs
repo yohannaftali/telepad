@@ -842,7 +842,16 @@ pub fn layout(m: &Model) -> String {
             Win::Files(id) => {
                 let s = m.files.iter().find(|s| s.id == id)?;
                 let (l, r) = s.folders();
-                vec![l, r]
+                let mut v = vec![l, r];
+                // Every tab, when a pane has more than one (#251).
+                let tabs = s.saved_tabs();
+                let many = [crate::files::Side::Local, crate::files::Side::Remote]
+                    .iter()
+                    .any(|side| tabs.iter().filter(|t| t.side == *side).count() > 1);
+                if many {
+                    v.extend(tabs.iter().map(crate::files::SavedTab::token));
+                }
+                v
             }
             Win::Editor(id) => {
                 let s = m.files.iter().find(|s| s.id == id)?;

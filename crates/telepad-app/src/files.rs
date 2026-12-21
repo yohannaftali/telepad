@@ -406,6 +406,71 @@ pub enum Status {
     Ready,
 }
 
+/// A tab of a pane (#251). The shown tab's folder is the pane itself
+/// (`FileSession::local` / `remote`); the others keep theirs here.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PaneTab {
+    pub id: u64,
+    pub pinned: bool,
+    /// Not shown: its folder and what the window showed of it.
+    pub kept: Option<Box<(Pane, TabView)>>,
+}
+
+/// What a pane shows of a tab besides its folder (#251).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TabView {
+    pub path: String,
+    pub filter: String,
+    pub selected: BTreeSet<String>,
+    pub parent: bool,
+    pub anchor: Option<String>,
+    pub cursor: Option<(String, usize)>,
+}
+
+/// A tab of a saved layout (#251).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedTab {
+    pub side: Side,
+    pub path: String,
+    pub pinned: bool,
+    pub shown: bool,
+}
+
+impl SavedTab {
+    /// `L1/srv`: side, then 1 shown + 2 pinned, then the path.
+    pub fn token(&self) -> String {
+        let side = if self.side == Side::Local { 'L' } else { 'R' };
+        let flags = u8::from(self.shown) + 2 * u8::from(self.pinned);
+        format!("{side}{flags}{}", self.path)
+    }
+    pub fn parse(t: &str) -> Option<Self> {
+        let mut c = t.chars();
+        let side = match c.next()? {
+            'L' => Side::Local,
+            'R' => Side::Remote,
+            _ => return None,
+        };
+        let flags = c.next()?.to_digit(10).filter(|f| *f < 4)?;
+        let path = c.as_str().to_string();
+        (!path.is_empty()).then_some(SavedTab {
+            side,
+            path,
+            pinned: flags & 2 != 0,
+            shown: flags & 1 != 0,
+        })
+    }
+}
+
+/// An item put on the shelf (#251), on any computer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShelfItem {
+    /// The computer ([`place_key`]).
+    pub alias: String,
+    pub path: String,
+    pub name: String,
+    pub is_dir: bool,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct FileSession {
     pub id: FmId,
@@ -455,6 +520,15 @@ pub struct FileSession {
     /// The step being undone or (`true`) made again.
     pub undoing: Option<(Step, bool)>,
     next_transfer: u64,
+    /// Tabs of each pane and the one shown (#251).
+    pub tabs: BTreeMap<Side, Vec<PaneTab>>,
+    pub shown: BTreeMap<Side, usize>,
+    next_tab: u64,
+    /// Tabs whose listing is on its way, per pane, in the order asked: the
+    /// window's worker answers in that order.
+    listing: BTreeMap<Side, std::collections::VecDeque<u64>>,
+    /// Tabs of a saved layout, made once connected.
+    saved_tabs: Vec<SavedTab>,
 }
 
 /// The Synchronize dialog: the two folders, and the plan once previewed.
@@ -492,6 +566,71 @@ impl FileSession {
     }
 
     /// (local, remote) folders shown, or the ones it will show.
+    /// The tabs of a pane; at least the one shown.
+    pub fn pane_tabs(&self, side: Side) -> &[PaneTab] {
+        self.tabs.get(&side).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn shown_tab(&self, side: Side) -> usize {
+        self.shown.get(&side).copied().unwrap_or(0)
+    }
+
+    /// Id of the tab shown; 0 before it has one.
+    pub fn shown_tab_id(&self, side: Side) -> u64 {
+        self.pane_tabs(side)
+            .get(self.shown_tab(side))
+            .map_or(0, |t| t.id)
+    }
+
+    /// Folder of a tab.
+    pub fn tab_path(&self, side: Side, i: usize) -> &str {
+        match self.pane_tabs(side).get(i).and_then(|t| t.kept.as_deref()) {
+            Some((p, v)) if p.path.is_empty() => &v.path,
+            Some((p, _)) => &p.path,
+            None => &self.pane(side).path,
+        }
+    }
+
+    fn new_tab_id(&mut self) -> u64 {
+        self.next_tab += 1;
+        self.next_tab
+    }
+
+    /// The shown tab's id; the pane gets its first tab here.
+    fn shown_id(&mut self, side: Side) -> u64 {
+        if self.pane_tabs(side).is_empty() {
+            let id = self.new_tab_id();
+            self.tabs.insert(
+                side,
+                vec![PaneTab {
+                    id,
+                    ..Default::default()
+                }],
+            );
+            self.shown.insert(side, 0);
+        }
+        self.shown_tab_id(side)
+    }
+
+    /// Every tab as a layout keeps it (#251).
+    pub fn saved_tabs(&self) -> Vec<SavedTab> {
+        if self.status != Status::Ready {
+            return self.saved_tabs.clone();
+        }
+        [Side::Local, Side::Remote]
+            .into_iter()
+            .flat_map(|side| {
+                (0..self.pane_tabs(side).len().max(1)).map(move |i| SavedTab {
+                    side,
+                    path: self.tab_path(side, i).to_string(),
+                    pinned: self.pane_tabs(side).get(i).is_some_and(|t| t.pinned),
+                    shown: i == self.shown_tab(side),
+                })
+            })
+            .filter(|t| !t.path.is_empty())
+            .collect()
+    }
+
     pub fn folders(&self) -> (String, String) {
         if self.local.path.is_empty() && self.remote.path.is_empty() {
             return self.start_paths.clone().unwrap_or_default();
@@ -591,6 +730,8 @@ pub struct FileDraft {
     /// Letters typed to jump to a name, and when the last one came.
     pub typed: String,
     pub typed_at: Option<Instant>,
+    /// The Shelf tab of the transfer panel is shown (#251).
+    pub show_shelf: bool,
     /// Panes whose path is a text box now, not its clickable parts (#249).
     pub edit_path: BTreeSet<Side>,
     /// Rules of Batch rename, kept for the next time.
@@ -804,6 +945,40 @@ impl FileDraft {
         self.parent_selected.insert(side);
         self.cursor.insert(side, (PARENT.to_string(), 0));
     }
+    /// What the pane shows of its tab, taken out for another tab (#251).
+    fn take_view(&mut self, side: Side) -> TabView {
+        let filter = match side {
+            Side::Local => &mut self.local_filter,
+            Side::Remote => &mut self.remote_filter,
+        };
+        let filter = std::mem::take(filter);
+        self.edit_path.remove(&side);
+        self.typed.clear();
+        TabView {
+            path: std::mem::take(self.path_mut(side)),
+            filter,
+            selected: std::mem::take(self.selected_mut(side)),
+            parent: self.parent_selected.remove(&side),
+            anchor: self.anchor.remove(&side),
+            cursor: self.cursor.remove(&side),
+        }
+    }
+
+    fn put_view(&mut self, side: Side, v: TabView) {
+        *self.path_mut(side) = v.path;
+        match side {
+            Side::Local => self.local_filter = v.filter,
+            Side::Remote => self.remote_filter = v.filter,
+        }
+        *self.selected_mut(side) = v.selected;
+        if v.parent {
+            self.parent_selected.insert(side);
+        }
+        self.anchor.extend(v.anchor.map(|a| (side, a)));
+        self.cursor.extend(v.cursor.map(|c| (side, c)));
+        self.scroll_to = Some(side);
+    }
+
     fn path_mut(&mut self, side: Side) -> &mut String {
         match side {
             Side::Local => &mut self.local_path,
@@ -881,6 +1056,8 @@ pub enum FmMsg {
     Restore {
         alias: String,
         folders: Option<(String, String)>,
+        /// Tabs of the panes (#251); empty in older layouts.
+        tabs: Vec<SavedTab>,
         edit: Vec<(Side, String)>,
     },
     /// Close without asking (the workspace was left: unsaved text goes).
@@ -962,6 +1139,51 @@ pub enum FmMsg {
     PlacesLoaded {
         alias: String,
         places: Places,
+    },
+    /// A new tab in a pane (#251): of `path` (`None`: the folder shown),
+    /// shown at once or behind the others.
+    TabNew {
+        id: FmId,
+        side: Side,
+        path: Option<String>,
+        show: bool,
+    },
+    TabShow {
+        id: FmId,
+        side: Side,
+        tab: u64,
+    },
+    TabClose {
+        id: FmId,
+        side: Side,
+        tab: u64,
+    },
+    TabPin {
+        id: FmId,
+        side: Side,
+        tab: u64,
+    },
+    /// One place left (`-1`) or right (`1`), among pinned or other tabs.
+    TabMove {
+        id: FmId,
+        side: Side,
+        tab: u64,
+        by: i32,
+    },
+    /// The selection onto the shelf (#251).
+    ShelfAdd {
+        id: FmId,
+        side: Side,
+    },
+    ShelfRemove {
+        id: FmId,
+        index: usize,
+    },
+    ShelfClear(FmId),
+    /// Copy everything on the shelf into the pane's folder.
+    ShelfCopy {
+        id: FmId,
+        side: Side,
     },
     /// Room on the file system of a listed folder (#250).
     Space {
@@ -1312,6 +1534,8 @@ fn list(fx: &mut Vec<FmEffect>, s: &mut FileSession, d: &mut FileDraft, side: Si
     p.favorite = None;
     p.gone = None;
     *d.path_mut(side) = path.clone();
+    let tab = s.shown_id(side);
+    s.listing.entry(side).or_default().push_back(tab);
     fx.push(FmEffect::List {
         id: s.id,
         side,
@@ -1504,6 +1728,7 @@ pub fn update(
     next_id: &mut FmId,
     places: &mut BTreeMap<String, Places>,
     clip: &mut Option<Clip>,
+    shelf: &mut Vec<ShelfItem>,
     host_entry: &dyn Fn(&str) -> Option<HostEntry>,
     msg: FmMsg,
     now: Instant,
@@ -1552,6 +1777,7 @@ pub fn update(
     if let FmMsg::Restore {
         alias,
         folders,
+        tabs,
         edit,
     } = msg
     {
@@ -1582,6 +1808,7 @@ pub fn update(
             id,
             host: host.clone(),
             start_paths: folders,
+            saved_tabs: tabs,
             open_paths: edit,
             ..Default::default()
         });
@@ -1719,6 +1946,7 @@ pub fn update(
                     .unwrap_or((local_home, home));
                 list(&mut fx, s, d, Side::Local, l);
                 list(&mut fx, s, d, Side::Remote, r);
+                restore_tabs(s);
                 for (side, path) in std::mem::take(&mut s.open_paths) {
                     crate::editor::update(
                         s,
@@ -1835,6 +2063,11 @@ pub fn update(
             }
         }
         FmMsg::Listed { side, result, .. } => {
+            let tab = s.listing.get_mut(&side).and_then(|q| q.pop_front());
+            if tab.is_some_and(|t| t != s.shown_tab_id(side)) {
+                listed_away(s, side, tab.unwrap_or(0), result);
+                return fx;
+            }
             let local = s.local_side(side);
             let p = s.pane_mut(side);
             p.loading = false;
@@ -1901,6 +2134,11 @@ pub fn update(
             let p = s.pane_mut(side);
             if p.path == path {
                 p.space = space;
+            } else if let Some(t) = s.tabs.get_mut(&side) {
+                let kept = t.iter_mut().filter_map(|t| t.kept.as_deref_mut());
+                for (p, _) in kept.filter(|(p, _)| p.path == path) {
+                    p.space = space;
+                }
             }
         }
         FmMsg::Sort { side, col, .. } => {
@@ -2001,6 +2239,141 @@ pub fn update(
                     dest,
                     opts: s.opts.clone(),
                 });
+            }
+        }
+        FmMsg::TabNew {
+            side, path, show, ..
+        } => {
+            let p = s.pane(side);
+            let path = path.unwrap_or_else(|| p.path.clone());
+            if s.status != Status::Ready || path.is_empty() {
+                return fx;
+            }
+            let pane = Pane {
+                path: path.clone(),
+                sort: p.sort,
+                descending: p.descending,
+                ..Default::default()
+            };
+            let view = TabView {
+                path,
+                ..Default::default()
+            };
+            s.shown_id(side);
+            let id = s.new_tab_id();
+            let at = s.shown_tab(side) + 1;
+            let tabs = s.tabs.entry(side).or_default();
+            // After the pinned ones.
+            let at = at.max(tabs.iter().filter(|t| t.pinned).count());
+            tabs.insert(
+                at,
+                PaneTab {
+                    id,
+                    pinned: false,
+                    kept: Some(Box::new((pane, view))),
+                },
+            );
+            if at <= s.shown_tab(side) {
+                *s.shown.entry(side).or_default() += 1;
+            }
+            if show {
+                show_tab(s, d, side, at, &mut fx);
+            }
+        }
+        FmMsg::TabShow { side, tab, .. } => {
+            if let Some(i) = s.pane_tabs(side).iter().position(|t| t.id == tab) {
+                show_tab(s, d, side, i, &mut fx);
+            }
+        }
+        FmMsg::TabClose { side, tab, .. } => {
+            let tabs = s.pane_tabs(side);
+            let Some(i) = tabs.iter().position(|t| t.id == tab) else {
+                return fx;
+            };
+            if tabs.len() < 2 || tabs[i].pinned {
+                return fx;
+            }
+            if i == s.shown_tab(side) {
+                let next = if i + 1 < tabs.len() { i + 1 } else { i - 1 };
+                show_tab(s, d, side, next, &mut fx);
+            }
+            if let Some(t) = s.tabs.get_mut(&side) {
+                t.remove(i);
+            }
+            let shown = s.shown.entry(side).or_default();
+            if *shown > i {
+                *shown -= 1;
+            }
+        }
+        FmMsg::TabPin { side, tab, .. } => {
+            reorder(s, side, |tabs| {
+                let Some(i) = tabs.iter().position(|t| t.id == tab) else {
+                    return;
+                };
+                let mut t = tabs.remove(i);
+                t.pinned = !t.pinned;
+                // Pinned first; it goes to the edge of its group.
+                let pinned = tabs.iter().filter(|t| t.pinned).count();
+                tabs.insert(pinned, t);
+            });
+        }
+        FmMsg::TabMove { side, tab, by, .. } => {
+            reorder(s, side, |tabs| {
+                let Some(i) = tabs.iter().position(|t| t.id == tab) else {
+                    return;
+                };
+                let j = i as i64 + i64::from(by);
+                if j < 0 || j as usize >= tabs.len() {
+                    return;
+                }
+                let j = j as usize;
+                if tabs[j].pinned == tabs[i].pinned {
+                    tabs.swap(i, j);
+                }
+            });
+        }
+        FmMsg::ShelfAdd { side, .. } => {
+            let alias = place_key(s, side).to_string();
+            let local = s.local_side(side);
+            for (path, is_dir) in sources_of(s, side, d.selected(side)) {
+                if !shelf.iter().any(|x| x.alias == alias && x.path == path) {
+                    shelf.push(ShelfItem {
+                        alias: alias.clone(),
+                        name: folder_name(local, &path),
+                        path,
+                        is_dir,
+                    });
+                }
+            }
+        }
+        FmMsg::ShelfRemove { index, .. } => {
+            if index < shelf.len() {
+                shelf.remove(index);
+            }
+        }
+        FmMsg::ShelfClear(_) => shelf.clear(),
+        FmMsg::ShelfCopy { side, .. } => {
+            // One copy per computer the items are on, in shelf order.
+            let mut from: Vec<String> = Vec::new();
+            for x in shelf.iter() {
+                if !from.contains(&x.alias) {
+                    from.push(x.alias.clone());
+                }
+            }
+            for alias in from {
+                let sources = shelf
+                    .iter()
+                    .filter(|x| x.alias == alias)
+                    .map(|x| (x.path.clone(), x.is_dir))
+                    .collect();
+                let r = Relocate {
+                    from: alias,
+                    sources,
+                    to: side,
+                    dest: s.pane(side).path.clone(),
+                    mv: false,
+                };
+                relocate(s, d, r, false, host_entry, &mut fx);
             }
         }
         FmMsg::Clip { side, cut, .. } => {
@@ -2589,6 +2962,118 @@ pub fn update(
         }
     }
     fx
+}
+
+/// Show another tab of a pane; its folder is listed again.
+fn show_tab(s: &mut FileSession, d: &mut FileDraft, side: Side, i: usize, fx: &mut Vec<FmEffect>) {
+    let cur = s.shown_tab(side);
+    if i == cur || i >= s.pane_tabs(side).len() {
+        return;
+    }
+    let pane = std::mem::take(s.pane_mut(side));
+    let view = d.take_view(side);
+    let Some(tabs) = s.tabs.get_mut(&side) else {
+        return;
+    };
+    tabs[cur].kept = Some(Box::new((pane, view)));
+    let (pane, view) = *tabs[i].kept.take().unwrap_or_default();
+    s.shown.insert(side, i);
+    let path = if pane.path.is_empty() {
+        view.path.clone()
+    } else {
+        pane.path.clone()
+    };
+    *s.pane_mut(side) = pane;
+    d.put_view(side, view);
+    d.active = Some(side);
+    if !path.is_empty() {
+        list(fx, s, d, side, path);
+    }
+}
+
+/// Change the order of a pane's tabs; the shown one stays shown.
+fn reorder(s: &mut FileSession, side: Side, f: impl FnOnce(&mut Vec<PaneTab>)) {
+    let shown = s.shown_id(side);
+    let tabs = s.tabs.entry(side).or_default();
+    f(tabs);
+    let at = tabs.iter().position(|t| t.id == shown).unwrap_or(0);
+    s.shown.insert(side, at);
+}
+
+/// The listing of a tab that is not shown arrived.
+fn listed_away(
+    s: &mut FileSession,
+    side: Side,
+    tab: u64,
+    result: Result<(String, Vec<Entry>), String>,
+) {
+    let Some(t) = s
+        .tabs
+        .get_mut(&side)
+        .and_then(|t| t.iter_mut().find(|t| t.id == tab))
+    else {
+        return;
+    };
+    let Some((p, v)) = t.kept.as_deref_mut() else {
+        return;
+    };
+    p.loading = false;
+    let nav = std::mem::take(&mut p.nav);
+    match result {
+        Ok((path, entries)) => {
+            p.went_to(nav, &path);
+            p.entries = entries;
+            p.error = None;
+            v.path = path;
+            let names: BTreeSet<&str> = p.entries.iter().map(|e| e.name.as_str()).collect();
+            v.selected.retain(|n| names.contains(n.as_str()));
+        }
+        Err(e) => {
+            p.error = Some(e);
+            v.path = p.path.clone();
+        }
+    }
+}
+
+/// Tabs of a restored layout: the shown one is the pane, the others are
+/// listed when they are shown.
+fn restore_tabs(s: &mut FileSession) {
+    for side in [Side::Local, Side::Remote] {
+        let saved: Vec<SavedTab> = s
+            .saved_tabs
+            .iter()
+            .filter(|t| t.side == side)
+            .cloned()
+            .collect();
+        if saved.len() < 2 {
+            continue;
+        }
+        let shown = saved.iter().position(|t| t.shown).unwrap_or(0);
+        let live = s.shown_id(side);
+        let mut tabs = Vec::new();
+        for (i, t) in saved.into_iter().enumerate() {
+            let id = if i == shown { live } else { s.new_tab_id() };
+            let kept = (i != shown).then(|| {
+                let pane = Pane {
+                    path: t.path.clone(),
+                    ..Default::default()
+                };
+                let view = TabView {
+                    path: t.path,
+                    ..Default::default()
+                };
+                Box::new((pane, view))
+            });
+            tabs.push(PaneTab {
+                id,
+                pinned: t.pinned,
+                kept,
+            });
+        }
+        s.tabs.insert(side, tabs);
+        s.shown.insert(side, shown);
+    }
+    s.saved_tabs.clear();
 }
 
 /// Keep an operation for undo; what was undone before cannot be redone then.
@@ -3287,7 +3772,7 @@ fn msg_id(m: &FmMsg) -> FmId {
     use FmMsg::*;
     match m {
         Open(_) | Restore { .. } | OpenFile { .. } | PlacesLoaded { .. } => 0,
-        SaveFavorites(id) | Undo(id) | Redo(id) | Undone { id, .. } => *id,
+        SaveFavorites(id) | ShelfClear(id) | Undo(id) | Redo(id) | Undone { id, .. } => *id,
         Discard(id) | Background(id) | HistoryClear(id) | HistoryExport(id) => *id,
         HistoryLoaded { id, .. } | HistoryOpenFolder { id, .. } => *id,
         Connected { id, .. }
@@ -3298,6 +3783,14 @@ fn msg_id(m: &FmMsg) -> FmId {
         | Refresh { id, .. }
         | Listed { id, .. }
         | Space { id, .. }
+        | TabNew { id, .. }
+        | TabShow { id, .. }
+        | TabClose { id, .. }
+        | TabPin { id, .. }
+        | TabMove { id, .. }
+        | ShelfAdd { id, .. }
+        | ShelfRemove { id, .. }
+        | ShelfCopy { id, .. }
         | Go { id, .. }
         | OpenFavorite { id, .. }
         | AddFavorite { id, .. }
