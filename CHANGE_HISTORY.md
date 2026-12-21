@@ -2,6 +2,13 @@
 
 Newest first.
 
+## [2026-12-21] — feat(files): search in subfolders (#253)
+- Core `files/search.rs`: `Query::parse` (words, `*` / `?`, `type:`, `ext:`, `size:`, `dm:`, `file:` / `folder:`, `content:"…"`; mistakes explained), `local` walk (links and other file systems not entered, binary and > 8 MiB files counted), `script` / `remote` for a host: one fixed read-only `sh` (search text and folder in quoted here-documents, `find -xdev`, `/proc` and `/sys` pruned, `nice`, `timeout`), results streamed, Cancel kills ssh, 2000 results / 2 minutes.
+- App: `SearchView` per window, the latest search wins; Show in its folder (selected once listed), editor, copy to the other pane, shelf. This computer searches after a pause in the typing; a host only on Search / Enter (owner decision).
+- GUI: Ctrl+Shift+F, Search tab in the bottom panel (box, Cancel, counts, results table with Line column); editor and copy disabled on a host without SFTP.
+- Verified: fmt, clippy, workspace tests (query, matching, local walk, script carries values as data, host lines, update() rules, the tab drawn headless with typing / Enter); live against the BusyBox lab (names, filters, content, binary / big, locked folder, link not followed, cancel, missing folder); the script under GNU tools (Debian).
+- Not verified: the real window; macOS / Linux GUI.
+
 ## [2026-12-21] — Tested and merged: #252 preview pane and Quick Look
 - Merged in #267; CI green on Windows, macOS and Linux (incl. files-live and all release builds).
 

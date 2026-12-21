@@ -20,6 +20,7 @@ pub mod ops;
 pub mod places;
 pub mod preview;
 pub mod rsync;
+pub mod search;
 pub mod sftp;
 pub mod syntax;
 pub mod text;

@@ -639,6 +639,7 @@ fn list_keys(
                 send(out, FmMsg::TabClose { id, side, tab });
             }
             (Key::A, true, false, true) if !repeat => send(out, FmMsg::ShelfAdd { id, side }),
+            (Key::F, true, false, true) if !repeat => send(out, FmMsg::SearchShow { id, side }),
             (Key::Enter, false, false, false) if !repeat => match d.open_target(side).as_deref() {
                 Some(PARENT) => send(out, FmMsg::Up { id, side }),
                 Some(n) => {
@@ -1132,6 +1133,211 @@ fn pane_tabs(ui: &mut egui::Ui, s: &FileSession, side: Side, out: &mut Vec<Msg>)
             });
         }
     });
+}
+
+fn search_box(id: u64) -> egui::Id {
+    egui::Id::unique(("files-search-box", id))
+}
+
+/// The Search tab (#253): the search, what it found and what to do with it.
+fn search_view(
+    ui: &mut egui::Ui,
+    s: &FileSession,
+    d: &mut FileDraft,
+    tables: &mut std::collections::BTreeMap<String, telepad_app::grid::TableState>,
+    out: &mut Vec<Msg>,
+    now: Instant,
+) {
+    use crate::table::{self, Col as TCol, Ev, Kind as TKind, Spec};
+    let id = s.id;
+    let Some(v) = &s.search else {
+        ui.label(RichText::new("Press Ctrl+Shift+F in a pane to search below its folder.").weak());
+        return;
+    };
+    let local = s.local_side(v.side);
+    let place = where_text(s, v.side);
+    ui.horizontal(|ui| {
+        let r = ui.add(
+            egui::TextEdit::singleline(&mut d.search_text)
+                .id(search_box(id))
+                .hint_text(format!("{} name, *.log, size:>10mb, dm:7d, content:\"text\"", icons::SEARCH))
+                .desired_width(ui.available_width().min(420.0)),
+        );
+        r.clone().on_hover_text(
+            "Words in the name, * and ? over the whole name, and filters: type:image, ext:pdf;docx, size:>10mb, size:large, dm:today, dm:7d, dm:2026-11, file:, folder:, content:\"text\"",
+        );
+        if std::mem::take(&mut d.search_focus) {
+            r.request_focus();
+        }
+        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if r.changed() && local {
+            // This computer: results follow the typing; a new letter stops
+            // the search before it.
+            if v.running {
+                send(out, FmMsg::SearchCancel(id));
+            }
+            d.search_wait = None;
+        }
+        let typed = !d.search_text.trim().is_empty() && d.search_text.trim() != v.text;
+        if local && typed && !v.running {
+            if d.search_due(now) {
+                send(out, FmMsg::SearchRun(id));
+            } else {
+                ui.ctx().request_repaint_after(FileDraft::SEARCH_DELAY);
+            }
+        }
+        if v.running {
+            ui.spinner();
+            if ui.button(il(icons::STOP, "Cancel")).clicked() {
+                send(out, FmMsg::SearchCancel(id));
+            }
+        } else if ui.button(il(icons::SEARCH, "Search")).clicked() || enter {
+            send(out, FmMsg::SearchRun(id));
+        }
+        ui.add(
+            egui::Label::new(RichText::new(format!("in {} on {place}", v.root)).weak().monospace())
+                .truncate(),
+        );
+    });
+    if let Some(e) = &v.error {
+        ui.colored_label(red(), format!("{} {e}", icons::X_CIRCLE));
+    }
+    if !local && v.hits.is_empty() && !v.running && v.stats.is_none() && v.error.is_none() {
+        ui.label(RichText::new("On a host the search starts with Search or Enter.").weak());
+    }
+    if let Some(st) = &v.stats {
+        let mut parts = vec![format!("{} result(s)", v.hits.len())];
+        if st.full {
+            parts.push(format!(
+                "only the first {}",
+                telepad_core::files::search::MAX_HITS
+            ));
+        }
+        if st.timed_out {
+            parts.push("stopped after 2 minutes".into());
+        }
+        if st.cancelled {
+            parts.push("cancelled".into());
+        }
+        if st.denied > 0 {
+            parts.push(format!("{} folder(s) could not be read", st.denied));
+        }
+        if st.binary + st.big > 0 {
+            parts.push(format!(
+                "content not searched: {} binary, {} over 8 MiB",
+                st.binary, st.big
+            ));
+        }
+        ui.label(RichText::new(parts.join(" · ")).weak());
+    }
+    if v.hits.is_empty() {
+        return;
+    }
+    let content = v.hits.iter().any(|h| h.line.is_some());
+    let cells: Vec<Vec<String>> = v
+        .hits
+        .iter()
+        .map(|h| {
+            let dir = h.path.strip_suffix(h.name.as_str()).unwrap_or(&h.path);
+            let line = h
+                .line
+                .as_ref()
+                .map_or(String::new(), |(n, t)| format!("{n}: {t}"));
+            vec![
+                h.name.clone(),
+                dir.to_string(),
+                if h.is_dir || h.line.is_some() {
+                    String::new()
+                } else {
+                    human_size(h.size)
+                },
+                time_text(h.mtime),
+                line,
+            ]
+        })
+        .collect();
+    let mut cols = vec![
+        TCol::new("Name").initial(220.0),
+        TCol::new("Folder").initial(260.0),
+        TCol::new("Size"),
+        TCol::new("Modified (UTC)"),
+    ];
+    if content {
+        cols.push(TCol::new("Line").remainder());
+    }
+    let spec = Spec::new(("files-search", id), "Search", &cols)
+        .kind(TKind::Fill)
+        .row_h(ROW);
+    let st = table::state_in(tables, format!("files-search:{id}"));
+    let o = table::show(ui, &spec, st, &cells, |ui, ev| match ev {
+        Ev::Cell { row, col } => {
+            let h = &v.hits[row];
+            match col {
+                0 => {
+                    let icon = if h.is_dir { icons::FOLDER } else { icons::INFO };
+                    cell(ui, format!("{icon} {}", h.name));
+                }
+                4 => cell(ui, RichText::new(&cells[row][4]).monospace().small()),
+                c => table::weak(ui, &cells[row][c]),
+            }
+        }
+        Ev::Menu { row, .. } => {
+            let h = &v.hits[row];
+            let other = if v.side == Side::Local {
+                "right"
+            } else {
+                "left"
+            };
+            // A host without SFTP: no editor, no copy (Upload / Download
+            // in the panes still work).
+            let sftp = (s.mode != Mode::Fallback)
+                .then_some(())
+                .ok_or("Needs SFTP on the host");
+            let edit = if h.is_dir {
+                Err("Select a file")
+            } else if v.side == Side::Remote {
+                sftp
+            } else {
+                Ok(())
+            };
+            let items = [
+                (
+                    il(icons::FOLDER_OPEN, "Show in its folder"),
+                    Ok(()),
+                    FmMsg::SearchGo { id, index: row },
+                ),
+                (
+                    il(icons::CODE, "Open in the editor"),
+                    edit,
+                    FmMsg::SearchEdit { id, index: row },
+                ),
+                (
+                    il(icons::COPY, &format!("Copy to the {other} folder")),
+                    sftp,
+                    FmMsg::SearchCopy { id, index: row },
+                ),
+                (
+                    il(icons::FOLDERS, "Add to shelf"),
+                    Ok(()),
+                    FmMsg::SearchShelf { id, index: row },
+                ),
+            ];
+            for (text, on, msg) in items {
+                let r = ui.add_enabled(on.is_ok(), egui::Button::new(text));
+                if let Err(why) = on {
+                    r.on_disabled_hover_text(why);
+                } else if r.clicked() {
+                    send(out, msg);
+                    ui.close();
+                }
+            }
+        }
+        _ => {}
+    });
+    if let Some((row, _)) = o.double_clicked {
+        send(out, FmMsg::SearchGo { id, index: row });
+    }
+    out.extend(o.msgs);
 }
 
 /// The shelf (#251): items from anywhere, copied into a pane's folder.
@@ -2180,9 +2386,11 @@ fn queue(
             );
         }
         ui.separator();
-        if crate::widgets::tab(ui, !d.show_history && !d.show_shelf, "Transfers").clicked() {
+        let transfers = !d.show_history && !d.show_shelf && !d.show_search;
+        if crate::widgets::tab(ui, transfers, "Transfers").clicked() {
             d.show_history = false;
             d.show_shelf = false;
+            d.show_search = false;
         }
         if crate::widgets::tab(ui, d.show_history, format!("History ({})", s.history.len()))
             .on_hover_text(
@@ -2192,6 +2400,7 @@ fn queue(
         {
             d.show_history = true;
             d.show_shelf = false;
+            d.show_search = false;
         }
         if crate::widgets::tab(ui, d.show_shelf, format!("Shelf ({})", shelf.len()))
             .on_hover_text(
@@ -2201,9 +2410,17 @@ fn queue(
         {
             d.show_shelf = true;
             d.show_history = false;
+            d.show_search = false;
         }
-        if !d.show_history
-            && !d.show_shelf
+        let n = s.search.as_ref().map_or(0, |v| v.hits.len());
+        if crate::widgets::tab(ui, d.show_search, format!("Search ({n})"))
+            .on_hover_text("Search below a pane's folder (Ctrl+Shift+F in the pane)")
+            .clicked()
+        {
+            let side = d.active.unwrap_or(Side::Local);
+            send(out, FmMsg::SearchShow { id, side });
+        }
+        if transfers
             && s.transfers.iter().any(|t| t.state.finished())
             && ui.small_button("Clear finished").clicked()
         {
@@ -2212,6 +2429,10 @@ fn queue(
     });
     if d.show_shelf {
         shelf_view(ui, s, shelf, tables, out);
+        return;
+    }
+    if d.show_search {
+        search_view(ui, s, d, tables, out, now);
         return;
     }
     if d.show_history {
@@ -3381,6 +3602,88 @@ mod tests {
         }
         w.press(Key::A, ctrl);
         assert_eq!(w.picked(Side::Local).len(), 202);
+    }
+
+    #[test]
+    fn search_opens_from_the_keyboard_and_follows_the_typing_here() {
+        use telepad_core::files::search::{Hit, Stats};
+        let mut w = Win::new();
+        let m = w.press(Key::F, Modifiers::COMMAND | Modifiers::SHIFT);
+        assert!(matches!(
+            &m[..],
+            [FmMsg::SearchShow {
+                side: Side::Local,
+                ..
+            }]
+        ));
+        // What update() does with it.
+        w.d.show_search = true;
+        w.d.search_focus = true;
+        w.s.search = Some(telepad_app::files::SearchView {
+            side: Side::Local,
+            root: "/home/me".into(),
+            ..Default::default()
+        });
+        w.frame(vec![]);
+        assert!(
+            w.ctx.memory(|m| m.has_focus(search_box(7))),
+            "the box takes the keys"
+        );
+        // This computer: no Enter needed, a pause in the typing is enough.
+        let mut msgs = w.frame(vec![Event::Text("rep".into())]);
+        assert_eq!(w.d.search_text, "rep");
+        std::thread::sleep(FileDraft::SEARCH_DELAY + std::time::Duration::from_millis(50));
+        msgs.extend(w.frame(vec![]));
+        msgs.extend(w.frame(vec![]));
+        let runs = msgs
+            .iter()
+            .filter(|m| matches!(m, FmMsg::SearchRun(7)))
+            .count();
+        assert_eq!(runs, 1, "{msgs:?}");
+        // Results, with a content line, drawn without a fault.
+        let v = w.s.search.as_mut().unwrap();
+        v.text = "rep".into();
+        v.hits = vec![
+            Hit {
+                path: "/home/me/a/report.txt".into(),
+                name: "report.txt".into(),
+                is_dir: false,
+                size: 10,
+                mtime: Some(1),
+                line: Some((3, "the report".into())),
+            },
+            Hit {
+                path: "/home/me/reports".into(),
+                name: "reports".into(),
+                is_dir: true,
+                size: 0,
+                mtime: None,
+                line: None,
+            },
+        ];
+        v.stats = Some(Stats {
+            hits: 2,
+            full: true,
+            denied: 2,
+            binary: 1,
+            ..Default::default()
+        });
+        assert!(
+            w.frame(vec![]).is_empty(),
+            "the same text is not searched again"
+        );
+        // A host: only Search / Enter.
+        let v = w.s.search.as_mut().unwrap();
+        v.side = Side::Remote;
+        v.hits.clear();
+        v.stats = None;
+        w.d.search_focus = true;
+        w.frame(vec![]);
+        w.frame(vec![Event::Text("x".into())]);
+        std::thread::sleep(FileDraft::SEARCH_DELAY + std::time::Duration::from_millis(50));
+        assert!(w.frame(vec![]).is_empty(), "nothing while typing on a host");
+        let m = w.press(Key::Enter, Modifiers::NONE);
+        assert!(matches!(&m[..], [FmMsg::SearchRun(7)]), "{m:?}");
     }
 
     #[test]

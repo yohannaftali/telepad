@@ -2656,3 +2656,213 @@ fn the_preview_pane_waits_until_the_selection_rests() {
     assert_eq!(d.preview_due(t("b"), at(600)).as_deref(), Some("b"));
     assert_eq!(d.preview_due(None, at(700)), None);
 }
+
+fn hit(path: &str, is_dir: bool) -> telepad_core::files::search::Hit {
+    telepad_core::files::search::Hit {
+        path: path.into(),
+        name: path.rsplit('/').next().unwrap().into(),
+        is_dir,
+        size: 3,
+        mtime: Some(1),
+        line: None,
+    }
+}
+
+fn searches(fx: &[FmEffect]) -> Vec<(u64, Side, String, String)> {
+    fx.iter()
+        .filter_map(|e| match e {
+            FmEffect::Search {
+                seq,
+                side,
+                root,
+                text,
+                ..
+            } => Some((*seq, *side, root.clone(), text.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_search_runs_below_the_pane_folder_and_only_the_latest_counts() {
+    use telepad_core::files::search::Stats;
+    let (mut s, id) = opened(Mode::Sftp);
+    let side = Side::Remote;
+    assert!(
+        send(&mut s, FmMsg::SearchShow { id, side }).is_empty(),
+        "showing runs nothing"
+    );
+    assert!(draft(&mut s).show_search);
+    let v = fs(&s).search.clone().unwrap();
+    assert_eq!(
+        (v.side, v.root.as_str(), v.running),
+        (side, "/home/ops", false)
+    );
+    // A mistake is explained and nothing runs.
+    draft(&mut s).search_text = "sise:>1mb".into();
+    assert!(send(&mut s, FmMsg::SearchRun(id)).is_empty());
+    assert!(
+        fs(&s)
+            .search
+            .as_ref()
+            .unwrap()
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("not a filter")
+    );
+    draft(&mut s).search_text = " *.log size:>1mb ".into();
+    let fx = send(&mut s, FmMsg::SearchRun(id));
+    assert_eq!(
+        searches(&fx),
+        [(1, side, "/home/ops".into(), "*.log size:>1mb".into())]
+    );
+    assert!(fs(&s).search.as_ref().unwrap().error.is_none());
+    // A new search stops the one running.
+    draft(&mut s).search_text = "app".into();
+    let fx = send(&mut s, FmMsg::SearchRun(id));
+    assert!(matches!(fx[0], FmEffect::SearchCancel(x) if x == id));
+    assert_eq!(searches(&fx)[0].0, 2);
+    // Results of the older one are dropped.
+    let hits = vec![hit("/home/ops/x/app.log", false)];
+    send(
+        &mut s,
+        FmMsg::SearchFound {
+            id,
+            seq: 1,
+            hits: hits.clone(),
+        },
+    );
+    assert!(fs(&s).search.as_ref().unwrap().hits.is_empty());
+    send(&mut s, FmMsg::SearchFound { id, seq: 2, hits });
+    send(
+        &mut s,
+        FmMsg::SearchFound {
+            id,
+            seq: 2,
+            hits: vec![hit("/home/ops/apps", true)],
+        },
+    );
+    let st = Stats {
+        hits: 2,
+        denied: 1,
+        ..Default::default()
+    };
+    send(
+        &mut s,
+        FmMsg::SearchDone {
+            id,
+            seq: 1,
+            result: Err("old".into()),
+        },
+    );
+    assert!(fs(&s).search.as_ref().unwrap().running);
+    send(
+        &mut s,
+        FmMsg::SearchDone {
+            id,
+            seq: 2,
+            result: Ok(st.clone()),
+        },
+    );
+    let v = fs(&s).search.as_ref().unwrap();
+    assert_eq!(
+        (v.hits.len(), v.running, v.stats.as_ref()),
+        (2, false, Some(&st))
+    );
+    assert!(
+        send(&mut s, FmMsg::SearchCancel(id)).is_empty(),
+        "nothing to cancel"
+    );
+    // Shown again for the same folder: the results stay; another folder
+    // starts empty.
+    send(&mut s, FmMsg::SearchShow { id, side });
+    assert_eq!(fs(&s).search.as_ref().unwrap().hits.len(), 2);
+    send(
+        &mut s,
+        FmMsg::SearchShow {
+            id,
+            side: Side::Local,
+        },
+    );
+    let v = fs(&s).search.as_ref().unwrap();
+    assert_eq!((v.root.as_str(), v.hits.len()), ("/home/me", 0));
+}
+
+#[test]
+fn search_results_open_their_folder_the_editor_a_copy_or_the_shelf() {
+    use telepad_core::files::search::Stats;
+    let (mut s, id) = opened(Mode::Sftp);
+    let side = Side::Remote;
+    send(&mut s, FmMsg::SearchShow { id, side });
+    draft(&mut s).search_text = "app".into();
+    send(&mut s, FmMsg::SearchRun(id));
+    let hits = vec![
+        hit("/home/ops/x/app.log", false),
+        hit("/home/ops/apps", true),
+    ];
+    send(&mut s, FmMsg::SearchFound { id, seq: 1, hits });
+    send(
+        &mut s,
+        FmMsg::SearchDone {
+            id,
+            seq: 1,
+            result: Ok(Stats::default()),
+        },
+    );
+    // Its folder, with it selected once listed.
+    let fx = send(&mut s, FmMsg::SearchGo { id, index: 0 });
+    assert_eq!(lists(&fx), ["/home/ops/x"]);
+    listed(&mut s, id, side, "/home/ops/x", &["app.log", "b"]);
+    let d = draft(&mut s);
+    assert_eq!(d.selected(side).iter().collect::<Vec<_>>(), ["app.log"]);
+    assert!(d.select_after.is_none());
+    // The editor opens files only.
+    assert!(send(&mut s, FmMsg::SearchEdit { id, index: 1 }).is_empty());
+    let fx = send(&mut s, FmMsg::SearchEdit { id, index: 0 });
+    assert!(
+        fx.iter()
+            .any(|e| matches!(e, FmEffect::Load { path, .. } if path == "/home/ops/x/app.log")),
+        "{fx:?}"
+    );
+    // A copy to the other pane's folder, through the usual planning.
+    let fx = send(&mut s, FmMsg::SearchCopy { id, index: 1 });
+    let job = fx.iter().find_map(|e| match e {
+        FmEffect::PlanBetween { from, to, job, .. } => {
+            Some((from.alias.clone(), to.alias.clone(), job.clone()))
+        }
+        _ => None,
+    });
+    let (from, to, job) = job.expect("a copy is planned");
+    assert_eq!(
+        (from.as_str(), to.as_str()),
+        ("web1", telepad_core::config::LOCAL_ALIAS)
+    );
+    assert_eq!((job.dest.as_str(), job.mv), ("/home/me", false));
+    send(&mut s, FmMsg::SearchShelf { id, index: 0 });
+    send(&mut s, FmMsg::SearchShelf { id, index: 0 });
+    assert_eq!(s.model.file_shelf.len(), 1, "once");
+    assert_eq!(s.model.file_shelf[0].path, "/home/ops/x/app.log");
+    assert!(
+        send(&mut s, FmMsg::SearchGo { id, index: 9 }).is_empty(),
+        "no such result"
+    );
+}
+
+#[test]
+fn this_computer_searches_after_a_pause_in_the_typing() {
+    let t = Instant::now();
+    let mut d = FileDraft {
+        search_text: "rep".into(),
+        ..Default::default()
+    };
+    assert!(!d.search_due(t), "the pause starts");
+    assert!(!d.search_due(t + FileDraft::SEARCH_DELAY / 2));
+    d.search_text = "repo".into();
+    assert!(
+        !d.search_due(t + FileDraft::SEARCH_DELAY),
+        "a new letter waits again"
+    );
+    assert!(d.search_due(t + FileDraft::SEARCH_DELAY * 2 + FileDraft::SEARCH_DELAY / 2));
+    assert!(!d.search_due(t + FileDraft::SEARCH_DELAY * 3), "once");
+}

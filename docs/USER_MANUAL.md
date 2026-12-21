@@ -1837,6 +1837,41 @@ pane's folder, like a paste: files that exist bring the usual question, items th
 named in the transfer's errors and skipped. The shelf never changes or moves the originals, and it
 is emptied when Telepad closes.
 
+### Search
+
+**Ctrl+Shift+F** in a pane (or the **Search** tab of the panel at the bottom) searches the pane's
+folder and every folder below it.
+
+- **On this computer** the results follow the typing: a short pause after the last letter starts
+  the search, and a new letter stops the one before it. **On a host** nothing is searched until you
+  click **Search** or press Enter.
+- Results come in while it runs. **Cancel** stops it; it also ends by itself after 2 minutes or at
+  2000 results, and the line under the box says so, with the number of folders that could not be
+  read (they are skipped, not an error).
+- **What you can type** (combine as many as you like; everything must match):
+
+| Type | Finds |
+|---|---|
+| `report` | Names that contain it (case does not matter); several words must all be in the name |
+| `*.log`, `img_????.jpg` | The whole name against the pattern: `*` any text, `?` one character |
+| `type:image` | `folder`, `document`, `image`, `audio`, `video`, `archive`, `code`, `app` (several with `;`) |
+| `ext:pdf;docx` | Those extensions |
+| `size:>10mb`, `size:<1kb`, `size:1mb..10mb`, `size:large` | Files of that size (`empty`, `tiny`, `small`, `medium`, `large`, `huge`, `gigantic`) |
+| `dm:today`, `dm:yesterday`, `dm:7d`, `dm:12h`, `dm:2w`, `dm:2026-11`, `dm:>2026-01-01` | Modified then (UTC days, as the lists show) |
+| `file:`, `folder:` | Files only / folders only (`folder:logs` = folders named like `logs`) |
+| `content:"due date"` | Text files that contain it, with the first matching line |
+
+- A mistake in a filter is explained under the box (*sise: is not a filter …*) and nothing runs.
+- **Content** is searched in files up to 8 MiB; larger and binary files are skipped and counted.
+  On a host, content results show no size or date.
+- **Links are not followed**, the search stays on the drive / file system it started on, and on a
+  host `/proc` and `/sys` are skipped. On a host it is one read-only `sh` command at low priority,
+  without `sudo`; what you typed is passed to it as data and never becomes part of the command.
+- **Double-click** a result to show its folder with it selected. Its right-click menu has **Show in
+  its folder**, **Open in the editor** (files), **Copy to the left / right folder** and **Add to
+  shelf**; the column header menu filters, sorts and exports the results. On a host without SFTP
+  the editor and the copy are switched off (*Needs SFTP on the host*); searching works.
+
 ### Move, copy, paste and duplicate
 
 Files and folders can be copied and moved within a pane, between the panes, and between the file
@@ -1897,6 +1932,7 @@ open, they do nothing to the files. On macOS use Cmd for Ctrl.
 | Ctrl+T / Ctrl+W | New tab / close the tab |
 | Ctrl+Enter | Open the folder in a new tab |
 | Ctrl+Shift+A | Add to the shelf |
+| Ctrl+Shift+F | Search below the folder |
 | F6, Ctrl+R | Refresh |
 | F2 / F4 / Del | Rename (several items: batch rename) / edit / delete |
 | Shift+Del | Delete for good, not into the Recycle Bin |
