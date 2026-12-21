@@ -142,6 +142,38 @@ pub(super) fn renamed(fs: &mut dyn Fs, from: String, to: String) -> Result<Chang
     Ok(Change::Renamed { from, to, as_left })
 }
 
+/// Rename many items of `dir` (#257), see [`super::batch::rename_all`].
+pub fn rename_many(
+    fs: &mut dyn Fs,
+    dir: &str,
+    pairs: &[(String, String)],
+    local: bool,
+    cancel: &AtomicBool,
+) -> Result<Report, String> {
+    for (_, to) in pairs {
+        check_name(to, local).map_err(|e| format!("{to}: {e}"))?;
+    }
+    let done = super::batch::rename_all(fs, dir, pairs, cancel)?;
+    let items: Vec<_> = done
+        .renamed
+        .into_iter()
+        .map(|(from, to)| {
+            let as_left = fs.probe(&fs.join(dir, &to)).ok().flatten();
+            (from, to, as_left)
+        })
+        .collect();
+    let mut r = Report {
+        done: items.len(),
+        errors: done.errors,
+        ..Default::default()
+    };
+    if !items.is_empty() {
+        let dir = dir.to_string();
+        r.changes.push(Change::RenamedMany { dir, items });
+    }
+    Ok(r)
+}
+
 /// Create a folder in `dir` and rename the items of `dir` into it (#254).
 pub fn move_into_new(
     fs: &mut dyn Fs,

@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use telepad_core::config::{HostEntry, LOCAL_ALIAS};
 use telepad_core::db::human_size;
+use telepad_core::files::batch;
 use telepad_core::files::between::{Job, Outcome};
 use telepad_core::files::compare::{Gone, SyncPlan, SyncRequest};
 use telepad_core::files::edit::Stamp;
@@ -325,6 +326,10 @@ pub enum DialogKind {
     MoveToNew {
         items: Vec<String>,
     },
+    /// Several items by rule (#257); the rules are in the draft.
+    BatchRename {
+        items: Vec<Entry>,
+    },
     /// Folders are about to be moved to or from a host.
     MoveFolders(Relocate),
 }
@@ -360,6 +365,11 @@ pub enum FileOp {
     Delete {
         dir: String,
         items: Vec<Entry>,
+    },
+    /// Batch rename (#257): old and new names.
+    RenameMany {
+        dir: String,
+        pairs: Vec<(String, String)>,
     },
     /// Into this computer's Recycle Bin (#255).
     Recycle {
@@ -583,6 +593,8 @@ pub struct FileDraft {
     pub typed_at: Option<Instant>,
     /// Panes whose path is a text box now, not its clickable parts (#249).
     pub edit_path: BTreeSet<Side>,
+    /// Rules of Batch rename, kept for the next time.
+    pub batch: batch::Rules,
     /// Items dropped with the right button or Alt: Copy or Move is asked.
     pub drop_menu: Option<DropMenu>,
     /// The Edit favorites dialog and its rows.
@@ -2344,7 +2356,16 @@ pub fn update(
             let mut label = String::new();
             let local = s.local_side(side);
             if let Some(dl) = s.dialog.as_ref().filter(|dl| dl.side == side) {
-                let (title, detail) = op_text(dl, s.local_side(dl.side), &d.name, d.mode);
+                let (mut title, mut detail) = op_text(dl, s.local_side(dl.side), &d.name, d.mode);
+                // A batch rename writes down every name it changed.
+                if let Ok((r, _)) = &result
+                    && let [Change::RenamedMany { items, .. }] = &r.changes[..]
+                {
+                    title = format!("Rename {} items", items.len());
+                    let line = |(a, b, _): &(String, String, _)| format!("{a} → {b}");
+                    detail = items.iter().map(line).collect::<Vec<_>>().join("\n");
+                    detail = format!("{path}\n{detail}");
+                }
                 let (outcome, error) = match &result {
                     Ok((r, _)) if r.errors.is_empty() => (LogOutcome::Done, String::new()),
                     Ok((r, _)) => (LogOutcome::Failed, r.errors.join("\n")),
@@ -2367,6 +2388,11 @@ pub fn update(
                 Ok((report, select)) => {
                     s.dialog = None;
                     s.op_errors = report.errors;
+                    d.selected_mut(side).clear();
+                    if let [Change::RenamedMany { items, .. }] = &report.changes[..] {
+                        let names = items.iter().map(|(_, to, _)| to.clone());
+                        d.selected_mut(side).extend(names);
+                    }
                     remember(s, side, label, report.changes);
                     if !report.refused.is_empty() {
                         // The Recycle Bin did not take them: for good, or not.
@@ -2389,7 +2415,6 @@ pub fn update(
                             busy: false,
                         });
                     }
-                    d.selected_mut(side).clear();
                     if let Some(n) = select {
                         d.select_one(side, &n);
                     }
@@ -2994,7 +3019,8 @@ pub fn op_blocked(s: &FileSession, sel: usize, side: Side, op: OpKind) -> Option
     }
     match op {
         OpKind::NewFolder | OpKind::NewFile => None,
-        OpKind::Rename | OpKind::Properties if sel != 1 => Some("Select one item"),
+        OpKind::Properties if sel != 1 => Some("Select one item"),
+        OpKind::Rename if sel == 0 => Some("Select items first"),
         OpKind::Edit if sel != 1 => Some("Select one file"),
         OpKind::Delete | OpKind::DeleteForever | OpKind::MoveToNew if sel == 0 => {
             Some("Select items first")
@@ -3084,6 +3110,17 @@ fn ask(s: &mut FileSession, d: &mut FileDraft, side: Side, op: OpKind, fx: &mut 
             d.name.clear();
             DialogKind::NewFile
         }
+        OpKind::Rename if items.len() > 1 => {
+            // In the order shown, which the numbers follow.
+            let sel = d.selected(side);
+            let shown = s.pane(side).sorted(true, "");
+            let items = shown
+                .into_iter()
+                .filter(|e| sel.contains(&e.name))
+                .cloned()
+                .collect();
+            DialogKind::BatchRename { items }
+        }
         OpKind::Rename => {
             d.name = items[0].name.clone();
             DialogKind::Rename {
@@ -3134,6 +3171,19 @@ fn ask(s: &mut FileSession, d: &mut FileDraft, side: Side, op: OpKind, fx: &mut 
         error: None,
         busy: false,
     });
+}
+
+/// New names of the open Batch rename dialog; `None` when it is not open.
+pub fn batch_preview(s: &FileSession, d: &FileDraft) -> Option<Result<Vec<batch::Line>, String>> {
+    let dl = s.dialog.as_ref()?;
+    let DialogKind::BatchRename { items } = &dl.kind else {
+        return None;
+    };
+    let local = s.local_side(dl.side);
+    let ci = local && cfg!(any(windows, target_os = "macos"));
+    let p = s.pane(dl.side);
+    let folder: Vec<&str> = p.entries.iter().map(|e| e.name.as_str()).collect();
+    Some(batch::preview(&d.batch, items, &folder, local, ci))
 }
 
 /// Octal mode typed by the user (`644`, `0755`, `2775`).
@@ -3201,6 +3251,15 @@ fn confirm(s: &mut FileSession, d: &FileDraft, fx: &mut Vec<FmEffect>) {
                 None
             }
         },
+        DialogKind::BatchRename { .. } => {
+            let lines = batch_preview(s, d);
+            let Some(Ok(lines)) = lines.filter(|l| l.as_ref().is_ok_and(|l| batch::ready(l)))
+            else {
+                return;
+            };
+            let pairs = batch::pairs(&lines);
+            Some(FileOp::RenameMany { dir, pairs })
+        }
         DialogKind::MoveToNew { items } => {
             name_ok(dl).then_some(FileOp::MoveToNew { dir, name, items })
         }
@@ -3208,6 +3267,9 @@ fn confirm(s: &mut FileSession, d: &FileDraft, fx: &mut Vec<FmEffect>) {
             s.dialog = None;
             return;
         }
+    };
+    let Some(dl) = s.dialog.as_mut() else {
+        return;
     };
     if let Some(op) = op {
         dl.error = None;
@@ -3300,6 +3362,7 @@ pub fn unsaved(s: &FileSession, d: &FileDraft) -> Vec<String> {
             DialogKind::Properties { .. } => "Properties",
             DialogKind::Permissions { .. } => "Permissions",
             DialogKind::MoveToNew { .. } => "Move to new folder",
+            DialogKind::BatchRename { .. } => "Batch rename",
             DialogKind::MoveFolders(_) => "Move",
         };
         v.push(format!("{what} dialog, not done"));
@@ -3442,6 +3505,14 @@ fn op_text(dl: &Dialog, local: bool, name: &str, mode: u32) -> (String, String) 
         DialogKind::Permissions { items } => (
             format!("Permissions {:o} on {} item(s)", mode, items.len()),
             names(items),
+        ),
+        DialogKind::BatchRename { items } => (
+            format!("Rename {} items", items.len()),
+            items
+                .iter()
+                .map(|e| at(&e.name))
+                .collect::<Vec<_>>()
+                .join("\n"),
         ),
         DialogKind::MoveToNew { items } => (
             format!("Move {} item(s) to new folder {}", items.len(), name.trim()),

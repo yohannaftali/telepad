@@ -19,6 +19,12 @@ pub enum Change {
         to: String,
         as_left: Option<Found>,
     },
+    /// Batch rename (#257): names in one folder, taken back together, as they
+    /// may have been swapped. (Old name, new name, what it looked like.)
+    RenamedMany {
+        dir: String,
+        items: Vec<(String, String, Option<Found>)>,
+    },
     CreatedFolder(String),
     /// An empty file.
     CreatedFile(String),
@@ -79,6 +85,7 @@ impl Change {
     pub fn path(&self) -> &str {
         match self {
             Change::Renamed { to, .. } => to,
+            Change::RenamedMany { dir, .. } => dir,
             Change::CreatedFolder(p) | Change::CreatedFile(p) => p,
             Change::Mode { path, .. } | Change::Binned { path, .. } => path,
         }
@@ -106,6 +113,7 @@ impl Change {
                 Some(_) => fs.unlink(p, &Default::default())?,
             },
             Change::Mode { path, old, new } => set_mode(fs, path, *new, *old)?,
+            Change::RenamedMany { .. } => return Err("renamed together".into()),
             Change::Binned { bin, .. } => trash::restore(bin)?,
         }
         Ok(self.clone())
@@ -127,6 +135,7 @@ impl Change {
                 }
             }
             Change::Mode { path, old, new } => set_mode(fs, path, *old, *new)?,
+            Change::RenamedMany { .. } => return Err("renamed together".into()),
             Change::Binned { path, .. } => {
                 return Ok(Change::Binned {
                     path: path.clone(),
@@ -138,6 +147,51 @@ impl Change {
     }
 }
 
+/// Take a batch rename back or make it again; what worked, and the errors.
+fn many(
+    fs: &mut dyn Fs,
+    dir: &str,
+    items: &[(String, String, Option<Found>)],
+    redo: bool,
+    cancel: &AtomicBool,
+) -> (Option<Change>, Vec<String>) {
+    let mut errors = Vec::new();
+    let mut pairs = Vec::new();
+    for (old, new, was) in items {
+        let (from, to) = if redo { (old, new) } else { (new, old) };
+        let path = fs.join(dir, from);
+        match (fs.probe(&path), was) {
+            (Err(e), _) => errors.push(e),
+            (Ok(None), _) => errors.push(format!("{path}: it is gone")),
+            (Ok(Some(is)), Some(was)) if !unchanged(was, &is) => {
+                errors.push(format!("{path}: it was changed since"));
+            }
+            _ => pairs.push((from.clone(), to.clone())),
+        }
+    }
+    let done = match super::batch::rename_all(fs, dir, &pairs, cancel) {
+        Ok(d) => d,
+        Err(e) => {
+            errors.push(format!("{dir}: {e}"));
+            return (None, errors);
+        }
+    };
+    errors.extend(done.errors);
+    let kept: Vec<_> = items
+        .iter()
+        .filter(|(old, new, _)| {
+            let (from, to) = if redo { (old, new) } else { (new, old) };
+            done.renamed.iter().any(|(a, b)| a == from && b == to)
+        })
+        .cloned()
+        .collect();
+    let change = (!kept.is_empty()).then(|| Change::RenamedMany {
+        dir: dir.to_string(),
+        items: kept,
+    });
+    (change, errors)
+}
+
 /// Undo an operation's changes, the last one first, or make them again in
 /// order. The report's `changes` are those that worked, in the order the
 /// operation made them; the others are named in `errors`.
@@ -145,6 +199,13 @@ pub fn apply(fs: &mut dyn Fs, changes: &[Change], redo: bool, cancel: &AtomicBoo
     let mut r = Report::default();
     let mut one = |c: &Change| {
         if cancel.load(Ordering::Relaxed) {
+            return;
+        }
+        if let Change::RenamedMany { dir, items } = c {
+            let (change, errors) = many(fs, dir, items, redo, cancel);
+            r.done += usize::from(change.is_some());
+            r.changes.extend(change);
+            r.errors.extend(errors);
             return;
         }
         let done = if redo { c.redo(fs) } else { c.undo(fs) };
@@ -215,6 +276,30 @@ mod tests {
         assert!(go(&c, false).errors[0].contains("no longer empty"));
         std::fs::write(r.join("f.txt"), "").unwrap();
         assert!(go(&c, false).errors.is_empty() && !r.join("f.txt").exists());
+        std::fs::remove_dir_all(&r).unwrap();
+    }
+
+    #[test]
+    fn a_batch_rename_with_a_swap_is_undone_together() {
+        let r = root("batch");
+        let dir = r.display().to_string();
+        for n in ["a", "b", "c"] {
+            std::fs::write(r.join(n), n).unwrap();
+        }
+        let p = |a: &str, b: &str| (a.to_string(), b.to_string());
+        let pairs = [p("a", "b"), p("b", "a"), p("c", "d")];
+        let no = AtomicBool::new(false);
+        let c = ops::rename_many(&mut LocalFs, &dir, &pairs, true, &no).unwrap();
+        let text = |n: &str| std::fs::read_to_string(r.join(n)).unwrap_or_default();
+        assert_eq!((c.done, text("a"), text("d")), (3, "b".into(), "c".into()));
+        // One was edited since: only that one stays.
+        std::fs::write(r.join("d"), "edited").unwrap();
+        let u = go(&c.changes, false);
+        assert_eq!(u.errors.len(), 1, "{:?}", u.errors);
+        assert_eq!((text("a"), text("b")), ("a".into(), "b".into()));
+        assert!(r.join("d").exists());
+        let again = go(&u.changes, true);
+        assert!(again.errors.is_empty() && text("a") == "b" && text("b") == "a");
         std::fs::remove_dir_all(&r).unwrap();
     }
 
