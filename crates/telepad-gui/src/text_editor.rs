@@ -19,7 +19,6 @@ use gpui_kit::base::input::{
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{GutterStyle, Input, InputState};
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme, Disableable, Selectable, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -43,6 +42,7 @@ use crate::menu::{self, Item};
 use crate::schemes::{self, Scheme};
 use crate::table::{Col, Table};
 use crate::theme::pal;
+use crate::turn::Spinner;
 use crate::ui::{Act, Dialog, P, tool, wrap};
 
 /// Larger texts are shown without colours (fast enough to type in).

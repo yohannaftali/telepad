@@ -31,6 +31,7 @@ outside libraries: [DEPENDENCIES.md](../DEPENDENCIES.md)
 | `src/dialogs.rs` | Dialogs drawn while the model asks for them |
 | `src/ui.rs` | What pages build with: `P` (model, drafts, `send`, `edit`), `Field` (a text field bound to a draft), `Act` buttons by risk, `Dialog`, `tool`, `Part` |
 | `src/table.rs` | The table every page uses: `Table::new` (cells as text, state in `Drafts::tables`) and `Table::controlled`; filter row, value list, fitted widths, pager, row drag, exports |
+| `src/turn.rs` | `Spinner` and `Fan`: turn in steps on a timer (8 a second where the processor draws); never gpui-kit's own animations |
 | `src/menu.rs` | Right-click menus as a list of `Item`s with submenus; the window shows one (`Core::menu`) |
 | `src/hosts.rs` | Hosts page: table and cards, cells, a host's right-click menu |
 | `src/host.rs` | Host page and My Computer: buttons, system, maintenance, usage, disks, network, sensors, graphics, ports, applications |
@@ -65,8 +66,8 @@ outside libraries: [DEPENDENCIES.md](../DEPENDENCIES.md)
 - Drags and other passing state live in the entity that draws them, never in the model.
 - Never read `Core` inside `Core::update` (GPUI stops the program): the pickers' lists read it while
   drawing, so they are filled from the shell's observer, not from `send`.
-- `platform::x11_when_wayland_has_no_vulkan` (core) runs first in `main`, before any thread: GPUI
-  opens no Wayland window with software OpenGL alone.
+- `platform::opengl_without_a_graphics_driver` (core) runs first in `main`, before any thread: Linux
+  without hardware Vulkan draws through X11 with OpenGL (`main.rs: vulkan` asks for the devices).
 - CI starts the window on Windows, macOS and Linux (`scripts/try-window.sh`; pictures and logs are
   kept as artifacts).
 

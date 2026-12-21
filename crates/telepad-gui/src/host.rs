@@ -3,11 +3,10 @@
 //! installed applications.
 
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui_kit::component::Disableable;
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -23,6 +22,7 @@ use crate::hosts::{ago, bar, flag_chips, os_logo, status_dot};
 use crate::icons::{self, icon, label};
 use crate::table::{Col, Table};
 use crate::theme::pal;
+use crate::turn::{Fan, Spinner};
 use crate::ui::{Act, P, copies, facts, section, wrap};
 use crate::{cluster, docker};
 
@@ -860,7 +860,12 @@ fn sensors(p: &P<'_>, r: &HostReport, host: Option<usize>, alias: &str) -> Vec<A
             }
             .clamp(0.0, 1.0);
             match col {
-                0 => Some(fan(row, share)),
+                0 => Some(
+                    Fan {
+                        turns: turns_per_sec(share),
+                    }
+                    .into_any_element(),
+                ),
                 3 => {
                     let fill: Hsla = rgb(pal(p.cx).bar[3]).into();
                     Some(
@@ -919,19 +924,6 @@ fn sensors(p: &P<'_>, r: &HostReport, host: Option<usize>, alias: &str) -> Vec<A
         v.push(list("power", "Power", Col::new("Power"), &power).into_any_element());
     }
     v
-}
-
-/// A fan turning as fast as it runs compared with the others.
-fn fan(row: usize, share: f32) -> AnyElement {
-    let turn = Duration::from_secs_f32(1.0 / turns_per_sec(share));
-    svg()
-        .path("fan.svg")
-        .size(px(18.))
-        .text_color(rgb(0x2b8ad6))
-        .with_animation(("fan", row), Animation::new(turn).repeat(), |s, at| {
-            s.with_transformation(Transformation::rotate(percentage(at)))
-        })
-        .into_any_element()
 }
 
 fn ports(p: &P<'_>, r: &HostReport, alias: &str) -> Vec<AnyElement> {

@@ -964,62 +964,50 @@ fn open_terminal_impl(program: &std::path::Path, args: &[String]) -> std::io::Re
     Err(last)
 }
 
-/// GPUI (#275) cannot open a Wayland window with software OpenGL alone; the
-/// same system works through X11 (XWayland). Linux without any Vulkan driver:
-/// start this program again without `WAYLAND_DISPLAY`. Call it first in
-/// `main`; it does nothing elsewhere, or when there is no X11 display.
-pub fn x11_when_wayland_has_no_vulkan() {
+/// Set for the program that `opengl_without_a_graphics_driver` starts.
+const NO_DRIVER: &str = "/nonexistent";
+
+/// The window is drawn by the processor: moving parts should be few.
+pub fn draws_in_software() -> bool {
+    cfg!(target_os = "linux") && std::env::var_os("VK_DRIVER_FILES").is_some_and(|v| v == NO_DRIVER)
+}
+
+/// GPUI opens no Wayland window without Vulkan, and some versions of Mesa's
+/// software Vulkan draw a black one (Ubuntu 22.04). The same systems, mostly
+/// virtual machines, draw well through X11 (XWayland) with OpenGL, also in
+/// software: start this program again that way. Call it first in `main`;
+/// `hardware` (is there a Vulkan device that is one?) is only asked on Linux.
+pub fn opengl_without_a_graphics_driver(hardware: impl FnOnce() -> bool) {
+    #[cfg(not(target_os = "linux"))]
+    let _ = hardware;
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::process::CommandExt;
+        const DRIVERS: [&str; 2] = ["VK_DRIVER_FILES", "VK_ICD_FILENAMES"];
         let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
-        // Drivers named by hand count as present.
-        let vulkan = set("VK_DRIVER_FILES")
-            || set("VK_ICD_FILENAMES")
-            || has_vulkan_driver(&[
-                "/usr/share/vulkan/icd.d",
-                "/usr/local/share/vulkan/icd.d",
-                "/etc/vulkan/icd.d",
-            ]);
-        if set("WAYLAND_DISPLAY")
-            && set("DISPLAY")
-            && !vulkan
-            && let Ok(exe) = std::env::current_exe()
-        {
-            // Returns only when it could not start: go on as we are.
-            let e = std::process::Command::new(exe)
-                .args(std::env::args_os().skip(1))
-                .env_remove("WAYLAND_DISPLAY")
-                .exec();
-            eprintln!("could not restart for X11: {e}");
+        // Drivers named by hand are what the user wants; the program started
+        // again below has them named too, so it goes on.
+        if DRIVERS.into_iter().any(set) || !set("DISPLAY") || hardware() {
+            return;
         }
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
+        let mut again = std::process::Command::new(exe);
+        again
+            .args(std::env::args_os().skip(1))
+            .env_remove("WAYLAND_DISPLAY");
+        for k in DRIVERS {
+            again.env(k, NO_DRIVER);
+        }
+        // Returns only when it could not start: go on as we are.
+        eprintln!("could not restart with OpenGL: {}", again.exec());
     }
-}
-
-/// One of the folders holds a Vulkan driver manifest (`*.json`).
-#[cfg(any(target_os = "linux", test))]
-fn has_vulkan_driver<P: AsRef<std::path::Path>>(dirs: &[P]) -> bool {
-    dirs.iter()
-        .filter_map(|d| std::fs::read_dir(d).ok())
-        .flatten()
-        .flatten()
-        .any(|f| f.path().extension().is_some_and(|x| x == "json"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_vulkan_driver_is_a_json_manifest() {
-        let d = std::env::temp_dir().join(format!("telepad-vulkan-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        std::fs::write(d.join("readme.txt"), "").unwrap();
-        assert!(!has_vulkan_driver(&[&d, &d.join("missing")]));
-        std::fs::write(d.join("lvp_icd.x86_64.json"), "{}").unwrap();
-        assert!(has_vulkan_driver(&[&d]));
-        let _ = std::fs::remove_dir_all(&d);
-    }
 
     #[test]
     fn parses_ping_replies_and_ignores_unreachable() {

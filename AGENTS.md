@@ -136,6 +136,7 @@ telepad-gui ──► telepad-runtime ──► telepad-app ──► telepad-co
 | `src/dialogs.rs` | Dialogs drawn while the model asks for them |
 | `src/ui.rs` | What pages build with: `P` (model, drafts, `send`, `edit`), `Field` (a text field bound to a draft), `Act` buttons by risk, `Dialog`, `tool`, `Part` |
 | `src/table.rs` | The table every page uses: `Table::new` (cells as text, state in `Drafts::tables`) and `Table::controlled`; filter row, value list, fitted widths, pager, row drag, exports |
+| `src/turn.rs` | `Spinner` and `Fan`: turn in steps on a timer (8 a second where the processor draws); never gpui-kit's own animations |
 | `src/menu.rs` | Right-click menus as a list of `Item`s with submenus; the window shows one (`Core::menu`) |
 | `src/hosts.rs` | Hosts page: table and cards, cells, a host's right-click menu |
 | `src/host.rs` | Host page and My Computer: buttons, system, maintenance, usage, disks, network, sensors, graphics, ports, applications |

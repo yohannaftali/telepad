@@ -9171,6 +9171,7 @@ dependencies = [
  "telepad-core",
  "telepad-runtime",
  "ttf-parser",
+ "wgpu",
  "winresource",
 ]
 

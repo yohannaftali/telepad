@@ -2,7 +2,6 @@
 //! Nothing runs before Save / Create shows the SQL.
 
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme, Disableable, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -14,6 +13,7 @@ use telepad_core::db::{ColumnDefault, Engine, FK_ACTIONS, ForeignKey, Index, Ind
 use crate::database::{db, on, place};
 use crate::icons;
 use crate::menu::Item;
+use crate::turn::Spinner;
 use crate::ui::{Act, P, tool, wrap};
 
 /// The structure being edited: of the open table, or of the new one.

@@ -5,7 +5,6 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::Input;
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Disableable, Sizable};
 use gpui_kit::prelude::FluentBuilder;
@@ -26,6 +25,7 @@ use crate::icons::{self, icon, label};
 use crate::menu::Item;
 use crate::table::{Col, Kind, Table};
 use crate::theme::pal;
+use crate::turn::Spinner;
 use crate::ui::{Act, Fold, P, tool, wrap};
 
 const ROW_H: f32 = 25.0;

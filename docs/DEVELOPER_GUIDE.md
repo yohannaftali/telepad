@@ -218,8 +218,11 @@ Telepad uses few entities and keeps the pages plain functions.
 - **Tests** need the label of what they click: `.role(…)`, `.aria_label(…)` and `.test_support()` on
   an own element (gpui-kit's buttons have them). `.test_support()` wraps the element in test builds,
   so functions return `impl Part`, not `Stateful<Div>`.
-- **Linux.** GPUI wants Vulkan on Wayland; without it `platform::x11_when_wayland_has_no_vulkan`
-  starts Telepad again on X11 (XWayland), which also works with software OpenGL.
+- **Moving parts** are `turn::Spinner` and `turn::Fan`: steps on one timer. An animation of GPUI draws
+  the whole window at every refresh of the screen.
+- **Linux.** Without hardware Vulkan (virtual machines) `main` starts Telepad again on X11
+  (XWayland) with OpenGL, also in software: `platform::opengl_without_a_graphics_driver`. GPUI opens
+  no Wayland window without Vulkan, and Mesa's software Vulkan drew a black one on Ubuntu 22.04.
 
 ## Inner windows and workspaces
 

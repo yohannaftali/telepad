@@ -6,7 +6,6 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme, Disableable, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -17,6 +16,7 @@ use telepad_core::files::time_text;
 
 use crate::files::{Fm, fm};
 use crate::icons::{self, label};
+use crate::turn::Spinner;
 use crate::ui::{P, wrap};
 
 /// Name and facts, then the content.

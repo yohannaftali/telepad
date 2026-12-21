@@ -6,7 +6,6 @@ use std::time::Instant;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::menu::DropdownMenu;
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Disableable};
 use gpui_kit::prelude::FluentBuilder;
@@ -24,6 +23,7 @@ use crate::menu::Item;
 use crate::pages::title;
 use crate::picker::{Kind, Picker};
 use crate::theme::{self, pal};
+use crate::turn::Spinner;
 use crate::ui::{Act, P};
 use crate::{
     certs, cluster, config, dialogs, docker, host, host_sync, hosts, keys, logins, portainer,

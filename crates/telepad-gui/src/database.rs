@@ -9,7 +9,6 @@ use std::rc::Rc;
 use gpui_kit::base::input::Escape;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::scroll::ScrollableElement;
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Disableable, Sizable};
 use gpui_kit::prelude::FluentBuilder;
@@ -33,6 +32,7 @@ use crate::menu::{self, Item};
 use crate::table::{Col, Controlled, Kind, Table};
 use crate::text_editor::{self, Kind as Text};
 use crate::theme::pal;
+use crate::turn::Spinner;
 use crate::ui::{Act, Edge, Fold, P, copies, tool, wrap};
 
 const ROW_H: f32 = 24.0;

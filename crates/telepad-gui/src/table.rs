@@ -35,6 +35,9 @@ const CELL_PAD: f32 = 6.0;
 const HINT: &str = "Filter: text = contains · =x equal · !x not equal · >x / <x (numbers by \
                     value) · NULL empty · !NULL has a value";
 
+/// Widest a column gets by itself; as `least` it marks a column of names.
+const KEEP: f32 = 420.0;
+
 #[derive(Clone)]
 pub struct Col {
     title: SharedString,
@@ -97,7 +100,7 @@ impl Col {
 
     /// Its text is never cut to make room for others (names).
     pub fn keep(mut self) -> Self {
-        self.least = Some(420.0);
+        self.least = Some(KEEP);
         self
     }
 
@@ -910,11 +913,12 @@ impl RenderOnce for Table {
                     }
                     None => {
                         let font = col.mono.then_some(&mono);
+                        // Names are drawn bold.
+                        let bold = col.least == Some(KEEP);
                         let body = sample
                             .iter()
-                            .map(|r| s.measure(&r[c], false, font, window))
+                            .map(|r| s.measure(&r[c], bold, font, window))
                             .fold(0.0, f32::max)
-                            // Bold cells run a little wider.
                             * if col.mono { 1.0 } else { 1.05 }
                             + col.beside
                             + 2.0 * CELL_PAD

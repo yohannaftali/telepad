@@ -17,7 +17,6 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{EditorState, Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement;
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Disableable, Selectable, Sizable};
 use gpui_kit::component::{VirtualListScrollHandle, v_virtual_list};
@@ -45,6 +44,7 @@ use crate::icons::{self, icon, label};
 use crate::menu::{self, Item};
 use crate::table::{Col, Controlled, Kind, Table};
 use crate::theme::pal;
+use crate::turn::Spinner;
 use crate::ui::{Act, Edge, P, tool, wrap};
 
 const ROW_H: f32 = 25.0;

@@ -50,8 +50,12 @@ def run(name, args, wait_for, idle):
             print(f"no picture: {e}")
         else:
             picture.save(out / f"{name}.png")
-            if picture.getcolors(50) is not None:
-                sys.exit(f"{name}: the picture is blank")
+            # Inside the window: its frame alone has colours too (a black
+            # window under a title bar once passed).
+            w, h = picture.size
+            inside = picture.crop((w // 8, h // 8, w * 7 // 8, h * 7 // 8))
+            if inside.getcolors(500) is not None:
+                sys.exit(f"{name}: the window is blank")
         if p.poll() is not None:
             sys.exit(f"{name}: ended early with {p.returncode}")
     finally:

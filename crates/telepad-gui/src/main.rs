@@ -49,6 +49,7 @@ mod table;
 mod tests;
 mod text_editor;
 mod theme;
+mod turn;
 mod ui;
 
 use std::sync::Arc;
@@ -92,6 +93,33 @@ fn app_icon() -> Option<Arc<image::RgbaImage>> {
     Some(Arc::new(icon.into_rgba8()))
 }
 
+/// A Vulkan device that is hardware, for GPUI to draw with.
+#[cfg(target_os = "linux")]
+fn hardware_vulkan() -> bool {
+    use std::task::{Context, Poll, Waker};
+
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::VULKAN,
+        flags: wgpu::InstanceFlags::default(),
+        backend_options: wgpu::BackendOptions::default(),
+        memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
+        display: None,
+    });
+    let all = std::pin::pin!(instance.enumerate_adapters(wgpu::Backends::VULKAN));
+    match all.poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(all) => all
+            .iter()
+            .any(|a| a.get_info().device_type != wgpu::DeviceType::Cpu),
+        // Not outside a browser.
+        Poll::Pending => true,
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn hardware_vulkan() -> bool {
+    true
+}
+
 fn main() {
     let started = std::time::Instant::now();
     let args = args();
@@ -100,7 +128,7 @@ fn main() {
         std::process::exit(i32::from(done.is_err()));
     }
     // Before any thread starts: may replace this process.
-    telepad_core::platform::x11_when_wayland_has_no_vulkan();
+    telepad_core::platform::opengl_without_a_graphics_driver(hardware_vulkan);
     application().with_assets(assets::Assets).run(move |cx| {
         init(cx);
         if let Err(e) = assets::add_fonts(cx) {

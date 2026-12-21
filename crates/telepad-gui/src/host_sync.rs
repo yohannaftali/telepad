@@ -7,7 +7,6 @@ use std::rc::Rc;
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::Disableable;
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -20,6 +19,7 @@ use crate::icons::{self, icon, label};
 use crate::menu::Item;
 use crate::table::{Col, Kind, Table};
 use crate::theme::pal;
+use crate::turn::Spinner;
 use crate::ui::{Act, Dialog, P, tool, wrap};
 
 fn hs(m: HsMsg) -> Msg {

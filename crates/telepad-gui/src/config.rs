@@ -6,7 +6,6 @@ use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::Disableable;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::radio::Radio;
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -22,6 +21,7 @@ use crate::menu::Item;
 use crate::schemes;
 use crate::table::{Col, Table};
 use crate::theme::pal;
+use crate::turn::Spinner;
 use crate::ui::{Act, P, wrap};
 
 fn cfg(m: CfgMsg) -> Msg {

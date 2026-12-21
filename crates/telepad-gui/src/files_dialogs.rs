@@ -5,7 +5,6 @@
 
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::radio::Radio;
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Disableable, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -27,6 +26,7 @@ use crate::files_panel::check;
 use crate::icons::{self, label};
 use crate::menu::Item;
 use crate::table::{Col, Kind, Table};
+use crate::turn::Spinner;
 use crate::ui::{Act, Dialog, P, copies, facts, tool, wrap};
 
 fn on(d: &mut Drafts, id: u64, f: impl FnOnce(&mut FileDraft)) {

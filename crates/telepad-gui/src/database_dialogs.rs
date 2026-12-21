@@ -4,7 +4,6 @@
 
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::radio::Radio;
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Disableable, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -22,6 +21,7 @@ use crate::files::progress;
 use crate::icons::{self, label};
 use crate::menu::Item;
 use crate::theme::pal;
+use crate::turn::Spinner;
 use crate::ui::{Act, Dialog, P, copies, wrap};
 
 /// Every dialog the database windows ask for now.

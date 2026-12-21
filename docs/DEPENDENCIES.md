@@ -88,6 +88,9 @@ and `known_hosts` work exactly as in their terminal.
   tests only. One OS window; colours, fonts and buttons by risk are set in `theme.rs`. Its Markdown
   view is not used, as it would load pictures from the network. See the [developer guide](DEVELOPER_GUIDE.md#gpui-as-telepad-uses-it).
 
+On Linux `main.rs` asks **wgpu** (Apache-2.0 / MIT), which GPUI draws with there, whether a real Vulkan
+device exists; same version as GPUI's, so nothing is added to the build.
+
 ### async-channel
 
 - **What:** a channel whose receiver can be awaited. Apache-2.0 / MIT.

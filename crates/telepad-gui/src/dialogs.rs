@@ -3,7 +3,6 @@
 
 use gpui_kit::component::Disableable;
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use telepad_app::workspace::WkMsg;
@@ -13,6 +12,7 @@ use telepad_core::update::{self, CURRENT_VERSION, DEFAULT_REPO};
 
 use crate::icons::{self, label};
 use crate::theme::pal;
+use crate::turn::Spinner;
 use crate::ui::{Act, Dialog, P};
 
 fn wk(m: WkMsg) -> Msg {
