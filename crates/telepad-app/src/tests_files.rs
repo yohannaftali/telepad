@@ -729,7 +729,7 @@ fn new_folder_checks_the_name_then_creates_and_selects_it() {
 }
 
 #[test]
-fn rename_needs_one_item_and_keeps_an_unchanged_name() {
+fn rename_of_one_item_keeps_an_unchanged_name() {
     let (mut s, id) = opened(Mode::Sftp);
     let side = Side::Local;
     select(&mut s, side, &["site", "notes.txt"]);
@@ -741,7 +741,12 @@ fn rename_needs_one_item_and_keeps_an_unchanged_name() {
             op: OpKind::Rename,
         },
     );
-    assert!(fs(&s).dialog.is_none(), "two selected");
+    let kind = &fs(&s).dialog.as_ref().unwrap().kind;
+    assert!(
+        matches!(kind, DialogKind::BatchRename { .. }),
+        "two: by rule"
+    );
+    send(&mut s, FmMsg::CloseDialog(id));
     select(&mut s, side, &["notes.txt"]);
     send(
         &mut s,
@@ -2147,4 +2152,78 @@ fn local_deletes_go_to_the_bin_and_ask_when_it_refuses() {
             ..
         }]
     ));
+}
+
+#[test]
+fn several_items_are_renamed_by_rule() {
+    let (mut s, id) = opened(Mode::Sftp);
+    let side = Side::Local;
+    let op = OpKind::Rename;
+    assert_eq!(op_blocked(fs(&s), 0, side, op), Some("Select items first"));
+    select(&mut s, side, &["notes.txt", "site"]);
+    send(&mut s, FmMsg::Ask { id, side, op });
+    // As listed: folders first, which the numbers follow.
+    match &fs(&s).dialog.as_ref().unwrap().kind {
+        DialogKind::BatchRename { items } => {
+            let v: Vec<&str> = items.iter().map(|e| e.name.as_str()).collect();
+            assert_eq!(v, ["site", "notes.txt"]);
+        }
+        k => panic!("{k:?}"),
+    }
+    assert!(
+        send(&mut s, FmMsg::Confirm(id)).is_empty(),
+        "nothing changes yet"
+    );
+    draft(&mut s).batch.find = ".*".into();
+    draft(&mut s).batch.regex = true;
+    draft(&mut s).batch.replace = "x".into();
+    draft(&mut s).batch.extension = true;
+    let d = draft(&mut s).clone();
+    let l = batch_preview(fs(&s), &d).unwrap().unwrap();
+    assert!(l.iter().all(|l| l.state.conflict()), "both x: {l:?}");
+    assert!(send(&mut s, FmMsg::Confirm(id)).is_empty(), "no conflicts");
+    draft(&mut s).batch = telepad_core::files::batch::Rules {
+        number: true,
+        ..Default::default()
+    };
+    let fx = send(&mut s, FmMsg::Confirm(id));
+    let [
+        FmEffect::Op {
+            op: FileOp::RenameMany { dir, pairs },
+            ..
+        },
+    ] = &fx[..]
+    else {
+        panic!("{fx:?}")
+    };
+    let p = |a: &str, b: &str| (a.to_string(), b.to_string());
+    assert_eq!(dir, "/home/me");
+    assert_eq!(
+        pairs,
+        &[p("site", "site_001"), p("notes.txt", "notes_002.txt")]
+    );
+    // One failed: the other is written down, selected and can be undone.
+    let result = Ok((
+        telepad_core::files::ops::Report {
+            done: 1,
+            errors: vec!["site: denied".into()],
+            changes: vec![telepad_core::files::undo::Change::RenamedMany {
+                dir: "/home/me".into(),
+                items: vec![("notes.txt".into(), "notes_002.txt".into(), None)],
+            }],
+            ..Default::default()
+        },
+        None,
+    ));
+    send(&mut s, FmMsg::OpDone { id, side, result });
+    let h = fs(&s).history.last().unwrap();
+    assert!(
+        h.detail.contains("notes.txt → notes_002.txt"),
+        "{}",
+        h.detail
+    );
+    assert!(h.error.contains("site: denied"));
+    assert_eq!(fs(&s).op_errors, ["site: denied"]);
+    assert_eq!(fs(&s).undo.last().unwrap().label, "Rename 1 items");
+    assert!(draft(&mut s).selected(side).contains("notes_002.txt"));
 }

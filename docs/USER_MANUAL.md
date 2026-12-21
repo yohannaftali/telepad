@@ -1733,7 +1733,7 @@ all** and **Invert selection**.
 | Edit | **Edit** | F4 | One selected file opens in the editor (see [Editor](#editor)); double-clicking a file does the same. |
 | New folder | **Folder** | F7, Ctrl+Shift+N | Asks for a name and creates the folder in the pane's folder; it is selected afterwards. |
 | New file | **File** | | Creates an empty file. |
-| Rename | **Rename** | F2 | One selected item, in the same folder. An existing name is never replaced. |
+| Rename | **Rename** | F2 | One selected item, in the same folder. An existing name is never replaced. Several items: see [Batch rename](#batch-rename). |
 | Delete | **Delete** | Del | The selected items, folders with everything in them. |
 | Properties | **Properties** | Alt+Enter | One selected item: full path, type, size (for a folder: what is inside), modified time, permissions and owner. |
 | Permissions | **Permissions** (host side only) | | See below. |
@@ -1771,6 +1771,27 @@ all** and **Invert selection**.
 - Telepad never uses `sudo` here: only what the login user may change is changed.
 - On a host **without SFTP** the host side's actions are disabled (*Needs SFTP on the
   host*); copying and this computer's side still work.
+
+### Batch rename
+
+Select several items and press **F2** (or **Rename**). The rules on top make the new names, and the
+table shows old and new name of every item before anything changes.
+
+| Rule | What it does |
+|---|---|
+| **Find** / **replace with** | Replaces every match; upper and lower case count as the same unless **Match case** is on. With **Regex** the text is a regular expression, and `$1` or `${1}` in the replacement is its first group. |
+| **Letters** | Lower case or UPPER CASE |
+| **Add before** / **add after** | Text around the name |
+| **Date modified** | The day it was modified (UTC, as in the list), for example `2026-12-21` |
+| **Number** | Counts the items in the order of the list, from a start number with a fixed number of digits |
+| **Separator** | Stands between the name and a date or number (`_`) |
+| **Also change the extension** | Off: the part after the last dot of a file stays as it is |
+
+They are applied in this order. **Rename** works only when no name is in conflict; the **Note**
+column says what is wrong: a name that is not possible, several items with the same new name, or an
+item of that name that is not selected. Existing files are never replaced, and items may swap
+names. If one item cannot be renamed, the others still are, and a red list names the failed ones.
+Undo takes the whole rename back.
 
 ### Move, copy, paste and duplicate
 
@@ -1829,7 +1850,7 @@ open, they do nothing to the files. On macOS use Cmd for Ctrl.
 | Ctrl+C / Ctrl+X / Ctrl+V | Copy / cut / paste |
 | Ctrl+D | Duplicate |
 | F6, Ctrl+R | Refresh |
-| F2 / F4 / Del | Rename / edit / delete |
+| F2 / F4 / Del | Rename (several items: batch rename) / edit / delete |
 | Shift+Del | Delete for good, not into the Recycle Bin |
 | Ctrl+Z / Ctrl+Y | Undo / redo the last operation |
 | F7, Ctrl+Shift+N | New folder |

@@ -683,3 +683,46 @@ fn copies_and_moves_between_hosts() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A swap over SFTP, whose rename refuses names that exist (#257).
+#[test]
+fn batch_rename_swaps_on_a_host() {
+    use super::undo;
+    let Some((s, host, _)) = lab() else {
+        eprintln!("TELEPAD_TEST_SSH not set: skipped");
+        return;
+    };
+    let mut c = Sftp::connect(&s, &host).unwrap();
+    let home = c.realpath(".").unwrap();
+    let dir = sftp::join(&home, "batch 257");
+    lab_sh(
+        &s,
+        &host,
+        "rm -rf ~/'batch 257'; mkdir ~/'batch 257' && cd ~/'batch 257' && echo a > a && echo b > b && echo c > c",
+    );
+    let p = |a: &str, b: &str| (a.to_string(), b.to_string());
+    let no = AtomicBool::new(false);
+    let pairs = [p("a", "b"), p("b", "a"), p("c", "C")];
+    let r = super::ops::rename_many(&mut c, &dir, &pairs, false, &no).unwrap();
+    assert_eq!((r.done, r.errors.len()), (3, 0), "{:?}", r.errors);
+    let check = |text: &str| {
+        lab_sh(
+            &s,
+            &host,
+            &format!("cd ~/'batch 257' && test \"$(cat *)\" = \"{text}\""),
+        )
+    };
+    lab_sh(
+        &s,
+        &host,
+        "cd ~/'batch 257' && test \"$(cat a b C | tr -d '\\n')\" = bac",
+    );
+    let u = undo::apply(&mut c, &r.changes, false, &no);
+    assert!(u.errors.is_empty(), "{:?}", u.errors);
+    check("a\nb\nc".replace("\\n", "\n").as_str());
+    lab_sh(
+        &s,
+        &host,
+        "test \"$(ls -A ~/'batch 257' | wc -l)\" -eq 3; r=$?; rm -rf ~/'batch 257'; exit $r",
+    );
+}

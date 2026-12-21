@@ -154,6 +154,9 @@ fn run_file_op(
         FileOp::Delete { dir, items } => {
             FmOpOut::Done(Ok((ops::delete(fs, &dir, &items, stop), None)))
         }
+        FileOp::RenameMany { dir, pairs } => {
+            FmOpOut::Done(ops::rename_many(fs, &dir, &pairs, local, stop).map(|r| (r, None)))
+        }
         FileOp::Recycle { dir, items } if local => {
             FmOpOut::Done(Ok((ops::recycle(fs, &dir, &items, stop), None)))
         }
@@ -3473,6 +3476,20 @@ mod tests {
         for _ in 0..3 {
             assert!(r.undo(a, false).is_empty());
         }
+        // Batch rename by rule.
+        r.select(a, h, &["a", "b"]);
+        r.send(FmMsg::Ask {
+            id: a,
+            side: h,
+            op: OpKind::Rename,
+        });
+        let rules = &mut r.st.drafts.files.get_mut(&a).unwrap().batch;
+        rules.prefix = "n".into();
+        r.send(FmMsg::Confirm(a));
+        r.settle();
+        assert_eq!(r.names(a, h), ["na", "nb"]);
+        assert!(r.undo(a, false).is_empty());
+        assert_eq!(r.names(a, h), ["a", "b"]);
         // The new files, then their folder: gone as they came.
         for _ in 0..2 {
             assert!(r.undo(a, false).is_empty());

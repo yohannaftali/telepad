@@ -11,8 +11,8 @@ use egui_extras::Column;
 use telepad_app::editor::EdMsg;
 use telepad_app::files::{
     Clip, DialogKind, DropMenu, FileDraft, FileSession, FmMsg, Mode, Move, OpKind, PARENT, Pane,
-    Side, SortCol, Status, TState, crumbs, history_shown, op_blocked, other, parse_mode, place_key,
-    relocate_blocked,
+    Side, SortCol, Status, TState, batch_preview, crumbs, history_shown, op_blocked, other,
+    parse_mode, place_key, relocate_blocked,
 };
 use telepad_app::{Drafts, Model, Msg};
 use telepad_core::db::human_size;
@@ -262,6 +262,7 @@ pub fn files_page(
     favorites_dialog(ui, s, dr, out);
     ask(ui, s, dr, out);
     dialog(ui, s, dr, out);
+    batch_dialog(ui, s, dr, &mut d.tables, out);
     sync_dialog(ui, s, dr, out);
     options_dialog(ui, s, dr, out);
 }
@@ -550,6 +551,7 @@ fn list_keys(
             }
             Event::Copy | Event::Cut => {
                 let cut = matches!(e, Event::Cut);
+                d.typed.clear();
                 send(out, FmMsg::Clip { id, side, cut });
                 continue;
             }
@@ -658,8 +660,10 @@ fn list_keys(
             (Key::Y, true, false, false) | (Key::Z, true, false, true) if !repeat => {
                 send(out, FmMsg::Redo(id));
             }
-            _ => {}
+            _ => continue,
         }
+        // Letters after another key begin a new name.
+        d.typed.clear();
     }
 }
 
@@ -896,6 +900,193 @@ fn edit_path(ctx: &egui::Context, s: &FileSession, d: &mut FileDraft, side: Side
     d.active = Some(side);
     d.edit_path.insert(side);
     ctx.memory_mut(|m| m.request_focus(text_id));
+}
+
+/// Batch rename (#257): the rules on top, old and new names below.
+fn batch_dialog(
+    ui: &mut egui::Ui,
+    s: &FileSession,
+    d: &mut FileDraft,
+    tables: &mut std::collections::BTreeMap<String, telepad_app::grid::TableState>,
+    out: &mut Vec<Msg>,
+) {
+    use crate::table::{self, Col as TCol, Ev, Kind as TKind, Spec};
+    use telepad_core::files::batch::{Case, Line, Place, Rules, State, ready};
+    type Shown = std::sync::Arc<Result<Vec<Line>, String>>;
+    let id = s.id;
+    let Some(dl) = &s.dialog else {
+        return;
+    };
+    let DialogKind::BatchRename { items } = &dl.kind else {
+        return;
+    };
+    let place = where_text(s, dl.side);
+    let modal = egui::Modal::new(egui::Id::unique(("files-batch", id))).show(ui.ctx(), |ui| {
+        ui.set_width(760.0f32.min(ui.ctx().content_rect().width() - 40.0));
+        ui.heading(format!("Rename {} items", items.len()));
+        ui.label(
+            RichText::new(format!("in {} on {place}", dl.dir))
+                .monospace()
+                .weak(),
+        );
+        let b = &mut d.batch;
+        let text = |ui: &mut egui::Ui, v: &mut String, w: f32| {
+            ui.add(egui::TextEdit::singleline(v).desired_width(w));
+        };
+        let places = |ui: &mut egui::Ui, p: &mut Place| {
+            ui.radio_value(p, Place::Before, "before the name");
+            ui.radio_value(p, Place::After, "after it");
+        };
+        let grid = egui::Grid::new(("files-batch-rules", id)).num_columns(2);
+        grid.spacing([12.0, 6.0]).show(ui, |ui| {
+            ui.label("Find");
+            ui.horizontal(|ui| {
+                text(ui, &mut b.find, 200.0);
+                ui.label("replace with");
+                text(ui, &mut b.replace, 200.0);
+                ui.checkbox(&mut b.regex, "Regex").on_hover_text(
+                    "A regular expression; $1 or ${1} in the replacement is its first group",
+                );
+                ui.checkbox(&mut b.match_case, "Match case");
+            });
+            ui.end_row();
+            ui.label("Letters");
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut b.case, Case::Keep, "as they are");
+                ui.radio_value(&mut b.case, Case::Lower, "lower case");
+                ui.radio_value(&mut b.case, Case::Upper, "UPPER CASE");
+            });
+            ui.end_row();
+            ui.label("Add before");
+            ui.horizontal(|ui| {
+                text(ui, &mut b.prefix, 200.0);
+                ui.label("add after");
+                text(ui, &mut b.suffix, 200.0);
+            });
+            ui.end_row();
+            ui.checkbox(&mut b.date, "Date modified");
+            ui.add_enabled_ui(b.date, |ui| {
+                ui.horizontal(|ui| places(ui, &mut b.date_place));
+            });
+            ui.end_row();
+            ui.checkbox(&mut b.number, "Number");
+            ui.add_enabled_ui(b.number, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("from");
+                    ui.add(egui::DragValue::new(&mut b.start));
+                    ui.label("digits");
+                    ui.add(egui::DragValue::new(&mut b.width).range(1..=12));
+                    places(ui, &mut b.number_place);
+                });
+            });
+            ui.end_row();
+            ui.label("Separator");
+            ui.horizontal(|ui| {
+                text(ui, &mut b.separator, 40.0);
+                ui.checkbox(&mut b.extension, "Also change the extension")
+                    .on_hover_text("Otherwise the part after the last dot of a file stays");
+                if ui.button("Clear rules").clicked() {
+                    *b = Rules::default();
+                }
+            });
+            ui.end_row();
+        });
+        // Worked out again only when a rule or the items change.
+        let key = egui::Id::unique(("files-batch-preview", id));
+        let which = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::hash::DefaultHasher::new();
+            dl.dir.hash(&mut h);
+            for e in items {
+                (&e.name, e.mtime).hash(&mut h);
+            }
+            h.finish()
+        };
+        let known: Option<(Rules, u64, Shown)> = ui.data(|m| m.get_temp(key));
+        let shown: Shown = match known {
+            Some((r, w, v)) if r == d.batch && w == which => v,
+            _ => {
+                let v: Shown =
+                    std::sync::Arc::new(batch_preview(s, d).unwrap_or_else(|| Ok(vec![])));
+                let entry = (d.batch.clone(), which, v.clone());
+                ui.data_mut(|m| m.insert_temp(key, entry));
+                v
+            }
+        };
+        let none = Vec::new();
+        let lines = shown.as_ref().as_ref().unwrap_or(&none);
+        let bad = lines.iter().filter(|l| l.state.conflict()).count();
+        let n = lines.iter().filter(|l| l.state == State::Renamed).count();
+        ui.horizontal(|ui| match shown.as_ref() {
+            Err(e) => {
+                ui.colored_label(red(), format!("{} Find: {e}", icons::X_CIRCLE));
+            }
+            Ok(_) if bad > 0 => {
+                ui.colored_label(
+                    red(),
+                    format!("{} {bad} name(s) are not possible", icons::X_CIRCLE),
+                );
+            }
+            Ok(_) => {
+                ui.label(
+                    RichText::new(format!("{n} of {} items get a new name", items.len())).weak(),
+                );
+            }
+        });
+        let cells: Vec<Vec<String>> = lines
+            .iter()
+            .map(|l| vec![l.from.clone(), l.to.clone(), l.state.text()])
+            .collect();
+        let cols = [
+            TCol::new("Old name").initial(260.0),
+            TCol::new("New name").initial(260.0),
+            TCol::new("Note").remainder(),
+        ];
+        let spec = Spec::new(("files-batch-table", id), "Batch rename", &cols)
+            .kind(TKind::Fill)
+            .row_h(ROW);
+        let h = (ui.ctx().content_rect().height() * 0.4).clamp(140.0, 380.0);
+        ui.allocate_ui(egui::vec2(ui.available_width(), h), |ui| {
+            let st = table::state_in(tables, format!("files-batch:{id}"));
+            let o = table::show(ui, &spec, st, &cells, |ui, ev| {
+                if let Ev::Cell { row, col } = ev {
+                    let l = &lines[row];
+                    let t = RichText::new(&cells[row][col]);
+                    cell(
+                        ui,
+                        match (col, &l.state) {
+                            (1 | 2, x) if x.conflict() => t.color(red()),
+                            (_, State::Unchanged) => t.weak(),
+                            _ => t,
+                        },
+                    );
+                }
+            });
+            out.extend(o.msgs);
+        });
+        if let Some(e) = &dl.error {
+            ui.colored_label(red(), format!("{} {e}", icons::X_CIRCLE));
+        }
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            if dl.busy {
+                ui.spinner();
+            }
+            let ok = !dl.busy && shown.is_ok() && ready(lines);
+            if act_button(ui, ok, Act::Edit, &il(icons::EDIT, &format!("Rename {n}"))).clicked() {
+                send(out, FmMsg::Confirm(id));
+            }
+            if ui
+                .add_enabled(!dl.busy, egui::Button::new("Cancel"))
+                .clicked()
+            {
+                send(out, FmMsg::CloseDialog(id));
+            }
+        });
+    });
+    if modal.should_close() && !dl.busy {
+        send(out, FmMsg::CloseDialog(id));
+    }
 }
 
 /// Edit favorites (#249): names, order, remove; nothing changes before Save.
@@ -1815,7 +2006,12 @@ fn ops_for(side: Side) -> Vec<(OpKind, &'static str, &'static str, &'static str)
         ),
         (OpKind::NewFolder, icons::PLUS, "Folder", "New folder (F7)"),
         (OpKind::NewFile, icons::PLUS, "File", "New empty file"),
-        (OpKind::Rename, icons::EDIT, "Rename", "Rename (F2)"),
+        (
+            OpKind::Rename,
+            icons::EDIT,
+            "Rename",
+            "Rename (F2); several items by rule",
+        ),
         (
             OpKind::Delete,
             icons::TRASH,
@@ -2013,6 +2209,10 @@ fn dialog(ui: &mut egui::Ui, s: &FileSession, d: &mut FileDraft, out: &mut Vec<M
     let Some(dl) = &s.dialog else {
         return;
     };
+    // Its own window: a table and many fields.
+    if matches!(dl.kind, DialogKind::BatchRename { .. }) {
+        return;
+    }
     let place = where_text(s, dl.side);
     let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
     let modal = egui::Modal::new(egui::Id::unique(("files-dialog", id))).show(ui.ctx(), |ui| {
@@ -2100,6 +2300,7 @@ fn dialog(ui: &mut egui::Ui, s: &FileSession, d: &mut FileDraft, out: &mut Vec<M
                 let button = if *forever { "Delete for good" } else { "Delete" };
                 ok = buttons(ui, dl.busy, button, true);
             }
+            DialogKind::BatchRename { .. } => {}
             DialogKind::MoveFolders(r) => {
                 ui.heading(format!("Move {} item(s)?", r.sources.len()));
                 egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
@@ -2725,7 +2926,12 @@ mod tests {
         );
         w.press(Key::Tab, none);
         assert_eq!(w.d.active, Some(Side::Local));
-        // Letters.
+        // Letters; any other key between them begins a new name.
+        w.frame(vec![Event::Text("f199".into())]);
+        w.frame(vec![Event::Cut]);
+        w.frame(vec![Event::Text("doc".into())]);
+        assert_eq!(w.picked(Side::Local), ["docs"]);
+        w.press(Key::F6, none);
         w.frame(vec![Event::Text("f".into())]);
         w.frame(vec![Event::Text("1".into())]);
         w.frame(vec![Event::Text("5".into())]);
@@ -3109,5 +3315,94 @@ mod tests {
         let m = w.press(Key::Delete, Modifiers::SHIFT);
         let forever = OpKind::DeleteForever;
         assert!(matches!(&m[..], [FmMsg::Ask { op, .. }] if *op == forever));
+    }
+
+    #[test]
+    fn batch_rename_previews_the_selection_it_was_opened_for() {
+        let mut w = Win::new();
+        let open = |w: &mut Win, names: &[&str]| {
+            let items = names
+                .iter()
+                .map(|n| Entry {
+                    name: n.to_string(),
+                    ..Default::default()
+                })
+                .collect();
+            w.s.dialog = Some(telepad_app::files::Dialog {
+                side: Side::Local,
+                dir: "/home/me".into(),
+                kind: DialogKind::BatchRename { items },
+                error: None,
+                busy: false,
+            });
+        };
+        let frame = |w: &mut Win, events: Vec<Event>| {
+            let mut out = Vec::new();
+            let mut texts = Vec::new();
+            let Win { ctx, s, d, tables } = w;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1200.0, 800.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut o = ctx.run_ui(input, |ui| batch_dialog(ui, s, d, tables, &mut out));
+            for c in &o.shapes {
+                if let egui::Shape::Text(t) = &c.shape {
+                    let at = egui::Rect::from_min_size(t.pos, t.galley.size());
+                    texts.push((t.galley.text().to_string(), at.center()));
+                }
+            }
+            o.textures_delta.clear();
+            (out, texts)
+        };
+        w.d.batch.prefix = "x-".into();
+        open(&mut w, &["f001", "f002"]);
+        let mut texts = Vec::new();
+        for _ in 0..4 {
+            texts = frame(&mut w, vec![]).1;
+        }
+        let has = |t: &[(String, egui::Pos2)], n: &str| t.iter().any(|(x, _)| x == n);
+        assert!(has(&texts, "x-f001") && has(&texts, "x-f002"), "{texts:?}");
+        // As many others in the same folder: their names, not the old ones.
+        open(&mut w, &["f003", "f004"]);
+        for _ in 0..2 {
+            texts = frame(&mut w, vec![]).1;
+        }
+        assert!(has(&texts, "x-f003") && !has(&texts, "x-f001"));
+        let click = |w: &mut Win, pos: egui::Pos2| {
+            let e = |pressed| Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            frame(w, vec![Event::PointerMoved(pos)]);
+            frame(w, vec![e(true)]);
+            frame(w, vec![e(false)]).0
+        };
+        let button = |t: &[(String, egui::Pos2)]| {
+            let f = |(x, p): &(String, egui::Pos2)| x.ends_with("Rename 2").then_some(*p);
+            t.iter().find_map(f).expect("the button")
+        };
+        let m = click(&mut w, button(&texts));
+        assert!(matches!(&m[..], [Msg::Files(FmMsg::Confirm(7))]), "{m:?}");
+        // A conflict: said, and the button is dead.
+        w.d.batch.prefix.clear();
+        w.d.batch.find = "f00[34]".into();
+        w.d.batch.regex = true;
+        w.d.batch.replace = "f005".into();
+        for _ in 0..2 {
+            texts = frame(&mut w, vec![]).1;
+        }
+        assert!(has(&texts, "an item of this name exists"), "{texts:?}");
+        let at = texts
+            .iter()
+            .find(|(x, _)| x.contains("Rename 0"))
+            .unwrap()
+            .1;
+        assert!(click(&mut w, at).is_empty());
     }
 }
