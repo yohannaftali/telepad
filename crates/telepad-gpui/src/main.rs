@@ -10,13 +10,18 @@ extern crate gpui_kit as gpui;
 
 mod assets;
 mod core;
+mod desk;
+mod dialogs;
 mod hosts;
 mod icons;
+mod pages;
+mod picker;
 mod shell;
 mod speed;
 #[cfg(test)]
 mod tests;
 mod theme;
+mod ui;
 
 use gpui_kit::*;
 
