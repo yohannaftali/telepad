@@ -54,7 +54,7 @@ library at all in `telepad-app`), and add an entry here in the same PR.
 | [RustCrypto key crates](#rustcrypto-key-and-cipher-crates) (rsa, ed25519-dalek, p256, p384, pkcs8, sec1, aes, cbc, argon2, hmac, sha1, base64, rand_core, zeroize) | core | reading and converting private key formats |
 | [p12-keystore](#p12-keystore) | core | PKCS#12 (`.p12` / `.pfx`) keys |
 | [pgp](#pgp) | core | OpenPGP key import / export |
-| [sysinfo](#sysinfo) | core (Windows) | My Computer facts on Windows |
+| [sysinfo](#sysinfo) | core | Free space in the file windows; on Windows also the My Computer facts |
 | [wmi](#wmi) | core (Windows) | thermal zone check and, if it runs, LibreHardwareMonitor's sensors on My Computer |
 | [windows-sys](#windows-sys) | core (Windows) | Windows Credential Manager for RDP passwords |
 | [winresource](#winresource) | gui (build, Windows) | icon and version info in `telepad.exe` |
@@ -482,12 +482,15 @@ derivation (Argon2, bcrypt-pbkdf, scrypt) and big-number maths are very slow uno
 
 - **What:** cross-platform system information: CPU, memory, disks, network interfaces,
   processes, temperature sensors.
-- **Who:** `telepad-core`, **Windows only** (`[target."cfg(windows)".dependencies]`).
+- **Who:** `telepad-core`; everything but the `disk` feature on **Windows only**
+  (`[target."cfg(windows)".dependencies]`).
 - **Where:** `local.rs` (`collect` for My Computer, #129).
 - **When:** the My Computer page is open on Windows, or `telepad-check --local` runs there.
+- **Free space** (#250): the `disk` feature alone, on every platform, gives the status row of
+  the file windows the free space of this computer's drives (`files::local_space`).
 - **Why:** Windows has no POSIX `sh` to run `script.sh`; sysinfo reads the same facts through
   Windows APIs. On Linux / macOS the normal script is run locally instead, so the crate is not
-  needed there.
+  needed for them there.
 - **How:** `default-features = false` with `component`, `disk`, `network`, `system`. Two CPU
   samples `MINIMUM_CPU_UPDATE_INTERVAL` apart for usage; process names for the listening ports
   from `netstat -ano`. Results are filled into the same `HostReport` as a remote host. Its
