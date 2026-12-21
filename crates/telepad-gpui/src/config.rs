@@ -17,6 +17,9 @@ use telepad_core::config::SetKind;
 use telepad_core::store::{ImportMode, ThemePref};
 
 use crate::icons::{self, label};
+use crate::keymap;
+use crate::menu::Item;
+use crate::schemes;
 use crate::table::{Col, Table};
 use crate::theme::pal;
 use crate::ui::{Act, P, wrap};
@@ -384,6 +387,25 @@ fn settings(p: &P<'_>, busy: bool) -> Vec<AnyElement> {
             .checked(f.theme == t)
             .on_click(p.edit(move |d, _: &bool| d.config.form.theme = t))
     });
+    let scheme = |key: &'static str, name: &str| {
+        Item::edit(p, name, f.editor_scheme == key, move |d| {
+            d.config.form.editor_scheme = key.into();
+        })
+    };
+    let mut list = vec![scheme("", "Follow app theme")];
+    list.extend(schemes::SCHEMES.iter().map(|s| scheme(s.key, s.name)));
+    let colours = wrap().child(p.choice("scheme", schemes::name_of(&f.editor_scheme), list));
+    let style = keymap::profile(&f.editor_keymap);
+    let list = keymap::PROFILES
+        .iter()
+        .map(|x| {
+            let key = if x.key == "vscode" { "" } else { x.key };
+            Item::edit(p, x.name, x.key == style.key, move |d| {
+                d.config.form.editor_keymap = key.into();
+            })
+        })
+        .collect();
+    let keys = wrap().child(p.choice("keymap", style.name, list));
     let connections = f.db_connections.iter().enumerate().map(|(n, c)| {
         wrap()
             .child(p.mono(c.key.clone()))
@@ -485,6 +507,8 @@ fn settings(p: &P<'_>, busy: bool) -> Vec<AnyElement> {
             .gap_1p5()
             .child(heading("Appearance"))
             .child(row("Theme", wrap().children(themes).into_any_element()))
+            .child(row("Editor colours", colours.into_any_element()))
+            .child(row("Editor keys", keys.into_any_element()))
             .child(check(
                 "Sidebar",
                 "Icons only",
@@ -587,11 +611,11 @@ fn json(p: &P<'_>, page: &ConfigPage, busy: bool) -> Vec<AnyElement> {
         div()
             .flex_1()
             .min_h_0()
-            .child(
-                p.field("cfg-json", &d.json, |d, t| d.config.json = t)
-                    .mono()
-                    .fill(),
-            )
+            .child(crate::text_editor::view(
+                p,
+                crate::text_editor::Kind::Json,
+                true,
+            ))
             .into_any_element(),
     );
     v

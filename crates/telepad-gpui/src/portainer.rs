@@ -26,6 +26,7 @@ use crate::hosts::ago;
 use crate::icons::{self, label};
 use crate::menu::Item;
 use crate::table::{Col, Kind, Table};
+use crate::text_editor::{self, Kind as Text};
 use crate::theme::pal;
 use crate::ui::{Act, Dialog, P, tool, wrap};
 
@@ -1019,14 +1020,7 @@ fn editor(p: &P<'_>, e: &StackEditor, d: &EditorDraft) -> Vec<AnyElement> {
         div()
             .flex_1()
             .min_h_0()
-            .child(
-                p.field(("compose", id as usize), &d.file, move |d, t| {
-                    on_draft(d, id, |x| x.file = t);
-                })
-                .mono()
-                .fill()
-                .read_only(!editable),
-            )
+            .child(text_editor::view(p, Text::Stack(id), editable))
             .into_any_element(),
     );
     v

@@ -413,9 +413,9 @@ fn settings_menu(p: &P<'_>) -> impl IntoElement + use<> {
     Button::new("menu")
         .ghost()
         .accessibility_label("Settings")
-        .tooltip("Settings (theme) · Update Strategy · Software update")
+        .tooltip("Settings (theme, editor colours) · Update Strategy · Software update")
         .child(icon(icons::MENU).text_size(px(20.)))
-        .dropdown_menu(move |menu, _, cx| {
+        .dropdown_menu(move |menu, window, cx| {
             let now = core.read(cx).state.drafts.theme;
             let menu = ThemePref::ALL
                 .into_iter()
@@ -427,19 +427,27 @@ fn settings_menu(p: &P<'_>) -> impl IntoElement + use<> {
                         },
                     ))
                 });
-            menu.separator()
-                .item(menu_item(
-                    &core,
-                    icons::CLOCK,
-                    "Update Strategy…",
-                    Msg::StrategyOpen,
-                ))
-                .item(menu_item(
-                    &core,
-                    icons::IMPORT,
-                    "Software update…",
-                    Msg::UpdateWindow(true),
-                ))
+            let p = P::new(&core, cx);
+            let schemes = crate::text_editor::scheme_items(&p);
+            let editor = crate::menu::Item::sub(icons::PALETTE, "Editor colours", schemes);
+            crate::menu::fill(
+                &[crate::menu::Item::Sep, editor, crate::menu::Item::Sep],
+                menu,
+                window,
+                cx,
+            )
+            .item(menu_item(
+                &core,
+                icons::CLOCK,
+                "Update Strategy…",
+                Msg::StrategyOpen,
+            ))
+            .item(menu_item(
+                &core,
+                icons::IMPORT,
+                "Software update…",
+                Msg::UpdateWindow(true),
+            ))
         })
 }
 
@@ -579,6 +587,7 @@ fn content(core: &Entity<Core>, win: Win, cx: &App) -> AnyElement {
         Win::Logins(id) => logins::page(&p, id),
         Win::HostSync => host_sync::page(&p),
         Win::Config => config::page(&p),
+        Win::Editor(id) => crate::text_editor::page(&p, id),
         Win::Portainers => portainer::page(&p),
         Win::Portainer(id) => portainer::server_page(&p, id),
         Win::PtStack(id) => portainer::stack_page(&p, id),

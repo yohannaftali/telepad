@@ -2,6 +2,10 @@
 
 Newest first.
 
+## [2026-12-21] — feat(gui): GPUI text editor (#283)
+- Tabs, six shortcut styles, eleven colour schemes, find / replace / go to line, indentation, languages, line endings, encodings, Open / Save as / Insert, changed-on-disk question with diff, side by side compare with scrolling by line. Also for a stack's compose file and the configuration's JSON; Editor colours in the settings menu, both editor rows in Config ▸ Settings.
+- Checked: behaviour tests on the real view, a key file of a demo host in the real window (Windows).
+
 ## [2026-12-21] — feat(gui): GPUI Portainer pages (#281)
 - Portainers, Portainer - [name], Stack page with containers, compose file and review, Variables; every confirmation as before (Delete needs the stack's name). Highlighting of the compose file comes with #283.
 

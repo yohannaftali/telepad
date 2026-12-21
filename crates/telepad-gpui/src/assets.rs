@@ -37,13 +37,22 @@ logos!(
 
 /// Turned by the sensors table.
 const FAN: &[u8] = include_bytes!("../assets/fan.svg");
+/// `+` and `-` beside the lines of a compare.
+const ADDED: &[u8] = include_bytes!("../assets/mark-added.svg");
+const DELETED: &[u8] = include_bytes!("../assets/mark-deleted.svg");
 
 pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        if path == "fan.svg" {
-            return Ok(Some(Cow::Borrowed(FAN)));
+        let own = match path {
+            "fan.svg" => Some(FAN),
+            "mark-added.svg" => Some(ADDED),
+            "mark-deleted.svg" => Some(DELETED),
+            _ => None,
+        };
+        if let Some(svg) = own {
+            return Ok(Some(Cow::Borrowed(svg)));
         }
         match LOGOS.iter().find(|(p, _)| *p == path) {
             Some((_, b)) => Ok(Some(Cow::Borrowed(b))),

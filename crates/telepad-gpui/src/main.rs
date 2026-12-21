@@ -23,6 +23,7 @@ mod host_editor;
 mod host_sync;
 mod hosts;
 mod icons;
+mod keymap;
 mod keys;
 mod logins;
 mod menu;
@@ -30,6 +31,7 @@ mod mykeys;
 mod pages;
 mod picker;
 mod portainer;
+mod schemes;
 mod security;
 mod sets;
 mod shell;
@@ -38,6 +40,7 @@ mod strategy;
 mod table;
 #[cfg(test)]
 mod tests;
+mod text_editor;
 mod theme;
 mod ui;
 

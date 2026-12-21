@@ -673,3 +673,171 @@ fn a_portainer_stack_is_deleted_only_by_name(cx: &mut TestAppContext) {
         assert_eq!(runs(cx), want, "after {text}");
     }
 }
+
+/// The editor window with files `(name, text)` of a host, and what sends
+/// messages to it.
+fn editor(files: &[(&str, &str)], cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Core>, u64) {
+    use telepad_app::editor::{EdMsg, Load};
+    use telepad_app::files::{FmMsg, Mode, Side};
+    use telepad_core::files::edit::Stamp;
+    use telepad_core::files::text::Doc;
+    let (w, core, _) = window(cx);
+    let send = |m: FmMsg, cx: &mut TestAppContext| {
+        core.update(cx, |c, cx| c.send(Msg::Files(m), cx));
+        cx.run_until_parked();
+    };
+    send(FmMsg::Open("web-01".into()), cx);
+    let id = cx.read(|cx| core.read(cx).state.model.files[0].id);
+    let result = Ok((Mode::Sftp, "/srv".into(), None));
+    let local_home = "/home/me".into();
+    send(
+        FmMsg::Connected {
+            id,
+            result,
+            local_home,
+        },
+        cx,
+    );
+    for (name, text) in files {
+        let msg = EdMsg::OpenPath {
+            side: Side::Remote,
+            path: format!("/srv/{name}"),
+        };
+        send(FmMsg::Editor { id, msg }, cx);
+        let tab = cx.read(|cx| core.read(cx).state.model.files[0].editor.active);
+        let msg = EdMsg::Loaded {
+            tab: tab.expect("a tab"),
+            load: Load::Open,
+            result: Ok((
+                Doc {
+                    text: text.to_string(),
+                    ..Default::default()
+                },
+                Stamp::default(),
+            )),
+        };
+        send(FmMsg::Editor { id, msg }, cx);
+    }
+    (w, core, id)
+}
+
+fn keys(w: AnyWindowHandle, keys: &[&str], cx: &mut TestAppContext) {
+    for k in keys {
+        cx.update_window(w, |_, w, cx| {
+            w.render_frame(cx);
+            w.press(k, cx);
+        })
+        .expect("the window is open");
+        cx.run_until_parked();
+    }
+}
+
+/// The text of the active tab.
+fn edited(core: &Entity<Core>, cx: &TestAppContext) -> String {
+    cx.read(|cx| {
+        let s = &core.read(cx).state;
+        let f = &s.model.files[0];
+        let tab = f.editor.active.expect("a tab");
+        s.drafts.files[&f.id].editor.texts[&tab].clone()
+    })
+}
+
+/// Typing reaches the draft, undo takes it back, find and replace work on
+/// the text, the status bar's position follows.
+#[gpui_kit::test]
+fn the_editor_types_finds_and_replaces(cx: &mut TestAppContext) {
+    let (w, core, _) = editor(&[("app.conf", "port = 80\nhost = a\nport = 81\n")], cx);
+    type_text(w, "# x\n", cx);
+    assert!(edited(&core, cx).starts_with("# x\nport = 80\n"));
+    keys(w, &["ctrl-z", "ctrl-z"], cx);
+    assert_eq!(edited(&core, cx), "port = 80\nhost = a\nport = 81\n");
+    keys(w, &["ctrl-h"], cx);
+    type_text(w, "port", cx);
+    keys(w, &["enter", "tab"], cx);
+    cx.update_window(w, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.try_find_by_label("Replace all").is_some());
+    })
+    .expect("open");
+    click(w, "Replace all", cx);
+    assert_eq!(edited(&core, cx), " = 80\nhost = a\n = 81\n");
+    // Escape gives the keyboard back to the text.
+    keys(w, &["escape", "ctrl-z", "ctrl-end"], cx);
+    type_text(w, "end", cx);
+    assert_eq!(edited(&core, cx), "port = 80\nhost = a\nport = 81\nend");
+}
+
+/// The shortcut styles (#205): a sequence of two keys, lines, the mark.
+#[gpui_kit::test]
+fn the_editor_follows_the_shortcut_style(cx: &mut TestAppContext) {
+    use telepad_app::files::FmEffect;
+    let (w, core, _) = editor(&[("notes.txt", "one\ntwo\nthree\n")], cx);
+    let saves = |cx: &TestAppContext| {
+        cx.read(|cx| {
+            let fx = &core.read(cx).effects;
+            fx.iter()
+                .filter(|e| matches!(e, Effect::Files(FmEffect::Save { .. })))
+                .count()
+        })
+    };
+    // VS Code: Ctrl+X without a selection cuts the line.
+    keys(w, &["down", "ctrl-x"], cx);
+    assert_eq!(edited(&core, cx), "one\nthree\n");
+    keys(w, &["ctrl-s"], cx);
+    assert_eq!(saves(cx), 1);
+    core.update(cx, |c, cx| c.send(Msg::SetEditorKeymap("emacs".into()), cx));
+    cx.run_until_parked();
+    // Emacs: the mark selects while moving, Ctrl+W cuts, Ctrl+Y pastes.
+    keys(
+        w,
+        &["ctrl-space", "right", "right", "ctrl-w", "ctrl-e", "ctrl-y"],
+        cx,
+    );
+    assert_eq!(edited(&core, cx), "one\nreeth\n");
+    // Ctrl+X waits for the next key and types nothing.
+    keys(w, &["ctrl-x", "q"], cx);
+    assert_eq!(edited(&core, cx), "one\nreeth\n");
+}
+
+/// Two files side by side: each keeps its own text; a file loaded again
+/// shows its new text.
+#[gpui_kit::test]
+fn a_compare_and_a_reload_show_the_right_text(cx: &mut TestAppContext) {
+    use telepad_app::editor::{EdMsg, Load};
+    use telepad_app::files::FmMsg;
+    use telepad_core::files::text::Doc;
+    let (w, core, id) = editor(&[("a.txt", "1\n2\n3\n"), ("b.txt", "1\n3\n4\n")], cx);
+    let tabs = cx.read(|cx| {
+        let e = &core.read(cx).state.model.files[0].editor;
+        (e.tabs[0].id, e.tabs[1].id)
+    });
+    core.update(cx, |c, cx| {
+        c.state.model.files[0].editor.compare = Some(tabs);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.update_window(w, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.try_find_by_label("Close compare").is_some());
+    })
+    .expect("open");
+    let msg = EdMsg::Loaded {
+        tab: tabs.1,
+        load: Load::Reload,
+        result: Ok((
+            Doc {
+                text: "new\n".into(),
+                ..Default::default()
+            },
+            Default::default(),
+        )),
+    };
+    core.update(cx, |c, cx| {
+        c.send(Msg::Files(FmMsg::Editor { id, msg }), cx)
+    });
+    cx.run_until_parked();
+    click(w, "Close compare", cx);
+    keys(w, &["ctrl-end"], cx);
+    type_text(w, "x", cx);
+    assert_eq!(edited(&core, cx), "new\nx");
+}

@@ -127,6 +127,20 @@ impl<'a> P<'a> {
         set: impl Fn(&mut Drafts, String) + 'static,
     ) -> Field {
         let core = self.core.clone();
+        self.field_of(
+            id,
+            value,
+            Rc::new(move |text, cx| {
+                core.update(cx, |c, cx| {
+                    set(&mut c.state.drafts, text);
+                    cx.notify();
+                });
+            }),
+        )
+    }
+
+    /// A text field over a text that is not a draft.
+    pub fn field_of(&self, id: impl Into<ElementId>, value: &str, set: Set) -> Field {
         Field {
             id: id.into(),
             value: value.to_string(),
@@ -139,25 +153,26 @@ impl<'a> P<'a> {
             locked: false,
             commit: false,
             lazy: false,
-            set: Rc::new(move |text, cx| {
-                core.update(cx, |c, cx| {
-                    set(&mut c.state.drafts, text);
-                    cx.notify();
-                });
-            }),
+            set,
             enter: None,
         }
     }
 
     /// One tab; the page adds what a click does.
-    pub fn tab(&self, glyph: &'static str, name: &'static str, on: bool) -> impl Part + use<> {
+    pub fn tab<N: Into<SharedString>>(
+        &self,
+        glyph: &'static str,
+        name: N,
+        on: bool,
+    ) -> impl Part + use<N> {
+        let name: SharedString = name.into();
         let (bg, fg) = if self.cx.theme().is_dark() {
             (0x1a2a4c, 0xdbe6fb)
         } else {
             (0xd6e4fb, 0x1a3366)
         };
-        label(glyph, name)
-            .id(name)
+        label(glyph, name.clone())
+            .id(name.clone())
             .role(Role::Tab)
             .aria_label(name)
             .h(px(28.))
@@ -278,7 +293,7 @@ pub struct Field {
     small: bool,
     mono: bool,
     locked: bool,
-    /// More than one line; `MAX` = all the height there is.
+    /// More than one: a text of several lines.
     rows: usize,
     /// Leaving the field counts as Enter.
     commit: bool,
@@ -305,12 +320,6 @@ impl Field {
     /// Monospace text.
     pub fn mono(mut self) -> Self {
         self.mono = true;
-        self
-    }
-
-    /// Text of several lines that takes the whole height there is.
-    pub fn fill(mut self) -> Self {
-        self.rows = usize::MAX;
         self
     }
 
@@ -416,13 +425,9 @@ impl Field {
             input.update(cx, |i, cx| i.set_value(value, window, cx));
         }
         let area = Textarea::new(&input).readonly(self.locked);
-        let area = match self.rows {
-            usize::MAX => area.h(relative(1.)),
-            n => area.h(px(20. * n as f32 + 16.)),
-        };
+        let area = area.h(px(20. * self.rows as f32 + 16.));
         let mono = cx.theme().mono_font_family.clone();
         div()
-            .when(self.rows == usize::MAX, |d| d.size_full())
             .when(self.mono, |d| d.font_family(mono))
             .child(area)
             .into_any_element()
@@ -686,13 +691,23 @@ impl Dialog {
         title: impl Into<SharedString>,
         close: Msg,
     ) -> Self {
-        let core = p.core.clone();
+        Self::closing(p, id, glyph, title, p.sends(close))
+    }
+
+    /// A dialog closed by `close`.
+    pub fn closing(
+        _: &P<'_>,
+        id: &'static str,
+        glyph: &'static str,
+        title: impl Into<SharedString>,
+        close: Rc<dyn Fn(&mut App)>,
+    ) -> Self {
         Self {
             id: id.into(),
             glyph,
             title: title.into(),
             width: px(440.),
-            close: Rc::new(move |cx| core.update(cx, |c, cx| c.send(close.clone(), cx))),
+            close,
             body: Vec::new(),
         }
     }
@@ -706,19 +721,13 @@ impl Dialog {
         close: impl Fn(&mut Drafts) + 'static,
     ) -> Self {
         let core = p.core.clone();
-        Self {
-            id: id.into(),
-            glyph,
-            title: title.into(),
-            width: px(440.),
-            close: Rc::new(move |cx| {
-                core.update(cx, |c, cx| {
-                    close(&mut c.state.drafts);
-                    cx.notify();
-                });
-            }),
-            body: Vec::new(),
-        }
+        let close = Rc::new(move |cx: &mut App| {
+            core.update(cx, |c, cx| {
+                close(&mut c.state.drafts);
+                cx.notify();
+            });
+        });
+        Self::closing(p, id, glyph, title, close)
     }
 
     pub fn width(mut self, w: f32) -> Self {
