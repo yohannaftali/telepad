@@ -8,6 +8,8 @@ Newest first.
 - Runtime: a host's archive copied here over SFTP first (per-window temp folder, removed on close / exit), plan with existing files, extraction and compression on a thread.
 - Verified: fmt, clippy, workspace tests (round trips zip / tar / tar.gz, detection by content, unsafe paths, links, devices, Windows names, bombs by ratio / total / overlong entry, AES password, existing files by decision, dates; update() rules for open / navigate / read-only / extract / password / compress / no SFTP; everything drawn headless); live against the lab: packed from the host over SFTP, extracted back twice (overwrite), byte-identical, link left out, no `.telepad-part` left.
 - Not verified: the real window; the native folder picker of Extract to….
+## [2026-12-21] — Tested and merged: #259 sizes, disk use, checksums
+- Merged in #269; CI green on Windows, macOS and Linux (incl. files-live and all release builds).
 
 ## [2026-12-21] — feat(files): folder sizes, disk use and checksums (#259)
 - Core: `files/shell.rs` (the read-only `sh` runner shared with search), `files/usage.rs` (tree largest first, 50 files kept per folder, unreadable folders counted; this computer walked, a host by `find -xdev` + `stat`, over SFTP when its `stat` is not GNU / BusyBox), `files/checksum.rs` (SHA-256 + MD5; `sha256sum` / `md5sum` on a host, else read over SFTP). New: `md-5`.
