@@ -14,7 +14,7 @@ use super::{Entry, Kind, list_local, local_join};
 /// The right-hand pane of a file window: the host over SFTP, or this
 /// computer ([`ThisComputer`], #129). "Upload" copies into it, "Download"
 /// out of it.
-pub trait Remote {
+pub trait Remote: Send {
     fn join(&self, dir: &str, name: &str) -> String;
     /// (size, mtime) when the path exists.
     fn exists(&mut self, path: &str) -> Option<(u64, Option<i64>)>;
@@ -45,13 +45,54 @@ pub trait Remote {
     fn rename(&mut self, from: &str, to: &str) -> Result<(), String>;
     /// Remove an empty folder (Synchronize's delete, #131).
     fn rmdir(&mut self, path: &str) -> Result<(), String>;
+    /// What is at `path` itself, links not followed; `Ok(None)`: nothing (#254).
+    fn probe(&mut self, path: &str) -> Result<Option<Found>, String>;
+    /// Whether an item can be renamed from folder `a` into folder `b`: both
+    /// on one file system. When that cannot be told, the rename is tried.
+    fn same_fs(&mut self, a: &str, b: &str) -> bool;
+    /// Last part of a path.
+    fn name(&self, path: &str) -> String {
+        path.trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .unwrap_or(path)
+            .to_string()
+    }
     /// Text files written here end lines with CRLF (Text mode, #131).
     fn crlf(&self) -> bool {
         false
     }
 }
 
+/// What [`Remote::probe`] saw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Found {
+    /// A folder itself, not a link to one.
+    pub dir: bool,
+    pub link: bool,
+    pub size: u64,
+    pub mtime: Option<i64>,
+}
+
 impl Remote for Sftp {
+    fn probe(&mut self, path: &str) -> Result<Option<Found>, String> {
+        match self.lstat(path) {
+            Ok(a) => Ok(Some(Found {
+                dir: a.kind() == Kind::Dir,
+                link: a.kind() == Kind::Link,
+                size: a.size.unwrap_or(0),
+                mtime: a.mtime.map(i64::from),
+            })),
+            Err(e) if e.starts_with("No such file") => Ok(None),
+            Err(e) => Err(format!("{path}: {e}")),
+        }
+    }
+    fn same_fs(&mut self, a: &str, b: &str) -> bool {
+        match (self.fs_id(a), self.fs_id(b)) {
+            (Some(a), Some(b)) => a == b,
+            _ => true,
+        }
+    }
     fn join(&self, dir: &str, name: &str) -> String {
         sftp::join(dir, name)
     }
@@ -138,6 +179,45 @@ fn pump(
 }
 
 impl Remote for ThisComputer {
+    fn probe(&mut self, path: &str) -> Result<Option<Found>, String> {
+        match std::fs::symlink_metadata(path) {
+            Ok(m) => Ok(Some(Found {
+                dir: m.is_dir(),
+                link: m.file_type().is_symlink(),
+                size: m.len(),
+                mtime: mtime_of(&m),
+            })),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("{path}: {e}")),
+        }
+    }
+    #[cfg(unix)]
+    fn same_fs(&mut self, a: &str, b: &str) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        match (std::fs::metadata(a), std::fs::metadata(b)) {
+            (Ok(a), Ok(b)) => a.dev() == b.dev(),
+            _ => true,
+        }
+    }
+    /// The drive (or share) of the real folders: a junction can lead to
+    /// another drive.
+    #[cfg(not(unix))]
+    fn same_fs(&mut self, a: &str, b: &str) -> bool {
+        let drive = |p: &str| {
+            let p = std::fs::canonicalize(p).ok()?;
+            let c = p.components().next()?;
+            Some(c.as_os_str().to_string_lossy().to_lowercase())
+        };
+        match (drive(a), drive(b)) {
+            (Some(a), Some(b)) => a == b,
+            _ => true,
+        }
+    }
+    fn name(&self, path: &str) -> String {
+        Path::new(path)
+            .file_name()
+            .map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned())
+    }
     fn join(&self, dir: &str, name: &str) -> String {
         local_join(dir, name)
     }
@@ -450,6 +530,10 @@ pub struct Item {
     pub perm: Option<u32>,
     /// The target exists already: (size, mtime).
     pub exists: Option<(u64, Option<i64>)>,
+    /// Moved by renaming it, a folder with everything in it (#254).
+    pub whole: bool,
+    /// Cannot be copied or moved, and why; it is left alone and reported.
+    pub refuse: Option<String>,
 }
 
 /// What to do with a file that exists at the target.
@@ -619,6 +703,7 @@ fn walk(
         mtime,
         perm,
         exists,
+        ..Default::default()
     });
     Ok(())
 }

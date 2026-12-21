@@ -149,6 +149,7 @@ fn a_finished_transfer_is_logged_with_paths_size_and_method() {
                 mtime: None,
                 perm: None,
                 exists: None,
+                ..Default::default()
             }]),
         },
     );

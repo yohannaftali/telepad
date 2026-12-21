@@ -192,6 +192,9 @@ more here than in a small egui app.
   a focusable widget behind the table (`views/files.rs`: `list_id`, `keys_for`, `list_keys`)
   and `set_focus_lock_filter`. `keys_for` decides when the keys are live: top window, no
   dialog, modal or menu, no text field with the focus.
+- **Files from outside** (#254). `views/files.rs: outside_events` runs once a frame: winit gives
+  no position with dropped files, so they wait for the pointer's next move; and egui sends no
+  event for Ctrl+V when the clipboard holds files, only the release of the V.
 - **Temp data.** Small view-only state that is not worth a draft (an open dropdown, the
   editor's find bar for an embedded editor, the last indentation choice) lives in egui's
   temp memory: `ui.data(|m| m.get_temp(id))` / `ui.data_mut(|m| m.insert_temp(id, v))`. It

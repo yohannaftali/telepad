@@ -75,10 +75,12 @@ jobs:
           K="$(cat "$RUNNER_TEMP/key.pub")"
           docker run -d -e AUTHORIZED_KEY="$K" -p 127.0.0.1:2223:22 telepad-test-sshd
           docker run -d -e AUTHORIZED_KEY="$K" -e NO_SFTP=1 -p 127.0.0.1:2224:22 telepad-test-sshd
-          for p in 2223 2224; do
+          docker run -d -e AUTHORIZED_KEY="$K" -p 127.0.0.1:2225:22 telepad-test-sshd
+          for p in 2223 2224 2225; do
             printf 'Host lab%s\n  HostName 127.0.0.1\n  Port %s\n  User telepad\n  IdentityFile %s\n  UserKnownHostsFile %s\n  StrictHostKeyChecking accept-new\n\n' \
               "$p" "$p" "$RUNNER_TEMP/key" "$RUNNER_TEMP/known_hosts" >> "$RUNNER_TEMP/config"
           done
           for i in $(seq 1 30); do ssh -F "$RUNNER_TEMP/config" -o BatchMode=yes lab2223 true && break; sleep 1; done
           echo "TELEPAD_TEST_SSH=$RUNNER_TEMP/config|lab2223|lab2224" >> "$GITHUB_ENV"
+          echo "TELEPAD_TEST_SSH2=lab2225" >> "$GITHUB_ENV"
       - run: cargo test -p telepad-core --locked files::live_tests -- --nocapture

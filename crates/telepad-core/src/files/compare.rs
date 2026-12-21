@@ -273,6 +273,7 @@ fn sync_dir(
                         mtime: l.mtime,
                         perm: l.perm,
                         exists: Some((r.size, r.mtime)),
+                        ..Default::default()
                     });
                 } else if to_left && wanted(Diff::NewerRight, req.dir == SyncDir::RightToLeft) {
                     plan.download.push(Item {
@@ -284,6 +285,7 @@ fn sync_dir(
                         mtime: r.mtime,
                         perm: r.perm,
                         exists: Some((l.size, l.mtime)),
+                        ..Default::default()
                     });
                 }
             }

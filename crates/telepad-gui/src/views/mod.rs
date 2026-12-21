@@ -13,7 +13,7 @@ mod detail;
 mod docker;
 mod docker_overview;
 mod editor;
-mod files;
+pub mod files;
 mod host_sync;
 mod import;
 mod keys;

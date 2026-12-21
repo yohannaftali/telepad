@@ -111,6 +111,30 @@ pub fn rename(fs: &mut dyn Fs, dir: &str, from: &str, to: &str, local: bool) -> 
     fs.rename(&a, &b)
 }
 
+/// Create a folder in `dir` and rename the items of `dir` into it (#254).
+pub fn move_into_new(
+    fs: &mut dyn Fs,
+    dir: &str,
+    name: &str,
+    items: &[String],
+    local: bool,
+) -> Result<Report, String> {
+    let to = new_folder(fs, dir, name, local)?;
+    let mut r = Report::default();
+    for n in items {
+        let (a, b) = (fs.join(dir, n), fs.join(&to, n));
+        match fs.rename(&a, &b) {
+            Ok(()) => r.done += 1,
+            Err(e) => r.errors.push(format!("{a}: {e}")),
+        }
+    }
+    if r.done == 0 {
+        // Nothing went in: no empty folder is left.
+        let _ = fs.rmdir(&to);
+    }
+    Ok(r)
+}
+
 fn real_dir(e: &Entry) -> bool {
     e.kind == Kind::Dir
 }

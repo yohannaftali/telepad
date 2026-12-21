@@ -1762,6 +1762,38 @@ all** and **Invert selection**.
 - On a host **without SFTP** the host side's actions are disabled (*Needs SFTP on the
   host*); copying and this computer's side still work.
 
+### Move, copy, paste and duplicate
+
+Files and folders can be copied and moved within a pane, between the panes, and between the file
+windows of different hosts (the data then runs through this computer).
+
+| Action | Key | What it does |
+|---|---|---|
+| **Copy** / **Cut** | Ctrl+C / Ctrl+X | Remembers the selection; cut items look faded. Their paths also go to the clipboard as text. |
+| **Paste** (toolbar, menu) | Ctrl+V | Copies them (after Cut: moves them) into the folder shown. Files copied in the system's file manager, or their paths, can be pasted too. |
+| **Duplicate** | Ctrl+D | A copy beside the original: `name - Copy.txt`, then `name - Copy (2).txt` |
+| **Move to the right / left** | Shift+F5 | Moves the selection to the folder of the other pane |
+| **Move to new folder…** | | Creates a folder here and puts the selection into it |
+
+- **Dragging**: onto the other list copies into its folder; onto a folder (or **..**) goes into
+  that one. Drag with the right button, or hold Alt while dropping, to choose **Copy here** or
+  **Move here**; within one pane Telepad always asks.
+- **From the file manager** (Explorer, Finder): drop files and folders on a list or on a folder in
+  it to upload or copy them there.
+- **A move never loses a file**: on one drive or file system it is a rename. Everywhere else the
+  original is deleted only after its copy is complete and has the right size. What is skipped,
+  fails or is cancelled stays where it was, and a folder stays while something is left in it. Links
+  are not moved to another drive or computer.
+- **Existing files** bring the same question as a copy. A folder that exists is filled up, not
+  replaced. A folder cannot be put into itself.
+- Moving **folders** to, from or on a host asks once more before it starts.
+- Between two computers the Transfer settings apply (text mode, new and updated only, excluded
+  folders). Inside one computer everything is taken as it is.
+- On a host all this uses SFTP only; no command runs there. On a host without SFTP it is switched
+  off (*Needs SFTP on the host*).
+- Progress, Cancel and errors are in the transfer panel, and each move and copy is in the history of
+  the hosts involved.
+
 ### Keys in a file window
 
 The keys act on the active pane: the one whose title is coloured, at first the left one. A
@@ -1783,7 +1815,9 @@ open, they do nothing to the files. On macOS use Cmd for Ctrl.
 | Ctrl+L | Type a path |
 | Ctrl+F | Type in the filter; Down or Enter goes back to the list |
 | Esc | Clear the filter, then the selection |
-| F5 | Copy the selection to the other pane |
+| F5 / Shift+F5 | Copy / move the selection to the other pane |
+| Ctrl+C / Ctrl+X / Ctrl+V | Copy / cut / paste |
+| Ctrl+D | Duplicate |
 | F6, Ctrl+R | Refresh |
 | F2 / F4 / Del | Rename / edit / delete |
 | F7, Ctrl+Shift+N | New folder |

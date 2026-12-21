@@ -9,14 +9,17 @@ use std::time::{Duration, Instant};
 
 use telepad_core::config::{HostEntry, LOCAL_ALIAS};
 use telepad_core::db::human_size;
+use telepad_core::files::between::{Job, Outcome};
 use telepad_core::files::compare::{Gone, SyncPlan, SyncRequest};
 use telepad_core::files::edit::Stamp;
 use telepad_core::files::ops::{Measure, Report, check_name};
 use telepad_core::files::places::{Favorite, Places};
-use telepad_core::files::transfer::{Decision, Direction, Event, Item, Options, Source};
+use telepad_core::files::transfer::{
+    Decision, Direction, Event, Item, Options, Source, TransferMode,
+};
 use telepad_core::files::{Entry, Kind, Space, local_join, local_parent, sftp};
 
-use telepad_core::history::{Entry as LogEntry, Kind as LogKind, Outcome};
+use telepad_core::history::{Entry as LogEntry, Kind as LogKind, Outcome as LogOutcome};
 
 use crate::editor::{EdDraft, EdMsg, FileEditor, Load, TabId, Unsaved, has_unsaved};
 
@@ -204,6 +207,9 @@ pub struct Transfer {
     pub errors: Vec<String>,
     /// Transfer settings when it was started (#131).
     pub opts: Options,
+    /// Between any two computers, also a move (#254); `None`: from one pane
+    /// to the other.
+    pub between: Option<Between>,
 }
 
 impl Transfer {
@@ -240,6 +246,39 @@ pub enum OpKind {
     Permissions,
     /// F4 (one selected file): open it in the editor.
     Edit,
+    /// The selected items into a folder created for them (#254).
+    MoveToNew,
+}
+
+/// Copied or cut items (#254), shared by all file windows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Clip {
+    /// The computer they are on ([`place_key`]).
+    pub alias: String,
+    pub sources: Vec<Source>,
+    pub cut: bool,
+    /// Their paths, as put on the system clipboard: when something else is
+    /// there at Paste, that is what the user copied last.
+    pub text: String,
+}
+
+/// Copy or move paths of one computer into a folder of a pane (#254).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Relocate {
+    /// Computer of the sources ([`place_key`]).
+    pub from: String,
+    pub sources: Vec<Source>,
+    pub to: Side,
+    pub dest: String,
+    pub mv: bool,
+}
+
+/// The two ends of a [`Relocate`] transfer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Between {
+    pub from: String,
+    pub to: String,
+    pub job: Job,
 }
 
 /// The dialog open in a file window.
@@ -264,6 +303,11 @@ pub enum DialogKind {
     Permissions {
         items: Vec<Entry>,
     },
+    MoveToNew {
+        items: Vec<String>,
+    },
+    /// Folders are about to be moved to or from a host.
+    MoveFolders(Relocate),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -303,6 +347,11 @@ pub enum FileOp {
         items: Vec<Entry>,
         mode: u32,
         recursive: bool,
+    },
+    MoveToNew {
+        dir: String,
+        name: String,
+        items: Vec<String>,
     },
     /// Files / bytes inside → [`FmMsg::Measured`].
     Measure {
@@ -442,6 +491,16 @@ pub enum Move {
     End,
 }
 
+/// The Copy / Move menu where items were dropped (#254).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DropMenu {
+    pub from: Side,
+    pub names: Vec<String>,
+    pub to: Side,
+    pub into: Option<String>,
+    pub pos: (f32, f32),
+}
+
 /// Text the window binds to.
 #[derive(Debug, Clone, Default)]
 pub struct FileDraft {
@@ -489,6 +548,8 @@ pub struct FileDraft {
     pub typed_at: Option<Instant>,
     /// Panes whose path is a text box now, not its clickable parts (#249).
     pub edit_path: BTreeSet<Side>,
+    /// Items dropped with the right button or Alt: Copy or Move is asked.
+    pub drop_menu: Option<DropMenu>,
     /// The Edit favorites dialog and its rows.
     pub fav_form: Option<(Side, Vec<Favorite>)>,
     /// Compare directories (#131) is on, and identical entries are hidden.
@@ -872,6 +933,58 @@ pub enum FmMsg {
         from: Side,
         names: Vec<String>,
     },
+    /// Ctrl+C / Ctrl+X: remember the selection.
+    Clip {
+        id: FmId,
+        side: Side,
+        cut: bool,
+    },
+    /// Ctrl+V into the pane's folder: look at the clipboard first.
+    Paste {
+        id: FmId,
+        side: Side,
+    },
+    /// What the system clipboard holds: files of this computer, copied in the
+    /// file manager or as their paths, and its text.
+    Pasted {
+        id: FmId,
+        side: Side,
+        files: Vec<String>,
+        text: String,
+    },
+    /// Copies of the selection beside it.
+    Duplicate {
+        id: FmId,
+        side: Side,
+    },
+    /// Move the selection to the folder of the other pane.
+    MoveOver {
+        id: FmId,
+        side: Side,
+    },
+    /// Items of a pane into the folder `into` of a pane (`None`: the folder
+    /// shown).
+    Drop {
+        id: FmId,
+        from: Side,
+        names: Vec<String>,
+        to: Side,
+        into: Option<String>,
+        mv: bool,
+    },
+    /// Files dropped from the system's file manager.
+    DropFiles {
+        id: FmId,
+        to: Side,
+        into: Option<String>,
+        paths: Vec<String>,
+    },
+    /// What a [`FmEffect::RunBetween`] did, just before [`FmMsg::Finished`].
+    Relocated {
+        id: FmId,
+        transfer: u64,
+        outcome: Outcome,
+    },
     Planned {
         id: FmId,
         transfer: u64,
@@ -1021,6 +1134,29 @@ pub enum FmEffect {
         decisions: HashMap<usize, Decision>,
         opts: Options,
     },
+    /// Plan a copy or move between two computers (#254) → [`FmMsg::Planned`].
+    PlanBetween {
+        id: FmId,
+        transfer: u64,
+        from: HostEntry,
+        to: HostEntry,
+        job: Job,
+    },
+    /// → [`FmMsg::Progress`]…, [`FmMsg::Relocated`], [`FmMsg::Finished`].
+    RunBetween {
+        id: FmId,
+        transfer: u64,
+        from: HostEntry,
+        to: HostEntry,
+        job: Job,
+        items: Vec<Item>,
+        decisions: HashMap<usize, Decision>,
+    },
+    /// → [`FmMsg::Pasted`]
+    ReadClipboard {
+        id: FmId,
+        side: Side,
+    },
     /// Fallback mode: `scp -O` each source → [`FmMsg::Finished`].
     Scp {
         id: FmId,
@@ -1164,6 +1300,7 @@ fn fallback_items(s: &FileSession, from: Side, names: &[String]) -> Vec<Item> {
                 .iter()
                 .find(|x| x.name == e.name)
                 .map(|x| (x.size, x.mtime)),
+            ..Default::default()
         })
         .collect()
 }
@@ -1185,7 +1322,13 @@ pub fn other(side: Side) -> Side {
 }
 
 /// Ask about the next existing file, or start the copy.
-fn next_or_run(s: &mut FileSession, transfer: u64, fx: &mut Vec<FmEffect>, now: Instant) {
+fn next_or_run(
+    s: &mut FileSession,
+    transfer: u64,
+    host_entry: &dyn Fn(&str) -> Option<HostEntry>,
+    fx: &mut Vec<FmEffect>,
+    now: Instant,
+) {
     let id = s.id;
     let mode = s.mode;
     if let Some(a) = &s.ask
@@ -1207,6 +1350,32 @@ fn next_or_run(s: &mut FileSession, transfer: u64, fx: &mut Vec<FmEffect>, now: 
         .filter(|(i, it)| !it.is_dir && it.should_copy(t.decisions.get(i).copied()))
         .map(|(_, it)| it.size)
         .sum();
+    let between = t
+        .between
+        .clone()
+        .map(|b| (b, t.items.clone(), t.decisions.clone()));
+    if let Some((b, items, decisions)) = between {
+        match (end(s, &b.from, host_entry), end(s, &b.to, host_entry)) {
+            (Some(from), Some(to)) => fx.push(FmEffect::RunBetween {
+                id,
+                transfer,
+                from,
+                to,
+                job: b.job,
+                items,
+                decisions,
+            }),
+            _ => {
+                if let Some(t) = s.transfer_mut(transfer) {
+                    t.state = TState::Failed("The host is no longer in the inventory".into());
+                }
+            }
+        }
+        return;
+    }
+    let Some(t) = s.transfer_mut(transfer) else {
+        return;
+    };
     match mode {
         Mode::Sftp | Mode::Local => fx.push(FmEffect::Run {
             id,
@@ -1240,6 +1409,7 @@ fn planned(
     s: &mut FileSession,
     transfer: u64,
     items: Vec<Item>,
+    host_entry: &dyn Fn(&str) -> Option<HostEntry>,
     fx: &mut Vec<FmEffect>,
     now: Instant,
 ) {
@@ -1260,7 +1430,7 @@ fn planned(
     }
     t.items = items;
     if conflicts.is_empty() {
-        next_or_run(s, transfer, fx, now);
+        next_or_run(s, transfer, host_entry, fx, now);
     } else {
         t.state = TState::Asking;
         s.ask = Some(Ask {
@@ -1271,11 +1441,13 @@ fn planned(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn update(
     sessions: &mut Vec<FileSession>,
     drafts: &mut BTreeMap<FmId, FileDraft>,
     next_id: &mut FmId,
     places: &mut BTreeMap<String, Places>,
+    clip: &mut Option<Clip>,
     host_entry: &dyn Fn(&str) -> Option<HostEntry>,
     msg: FmMsg,
     now: Instant,
@@ -1401,8 +1573,8 @@ pub fn update(
             && let Some(t) = sessions[pos].editor.tab(*tab)
         {
             let (outcome, error) = match result {
-                Ok(_) => (Outcome::Done, String::new()),
-                Err(e) => (Outcome::Failed, format!("{e:?}")),
+                Ok(_) => (LogOutcome::Done, String::new()),
+                Err(e) => (LogOutcome::Failed, format!("{e:?}")),
             };
             let e = file_entry(
                 &sessions[pos],
@@ -1460,6 +1632,8 @@ pub fn update(
     }
     let s = &mut sessions[pos];
     let d = drafts.entry(id).or_default();
+    // A copy or move between two computers ended: its ends.
+    let mut moved: Option<(Between, LogEntry)> = None;
     match msg {
         FmMsg::Open(_)
         | FmMsg::Restore { .. }
@@ -1745,6 +1919,7 @@ pub fn update(
                 started: None,
                 errors: vec![],
                 opts: s.opts.clone(),
+                between: None,
             });
             if rsync {
                 fx.push(FmEffect::Rsync {
@@ -1758,7 +1933,7 @@ pub fn update(
                 });
             } else if s.mode == Mode::Fallback {
                 let items = fallback_items(s, from, &names);
-                planned(s, tid, items, &mut fx, now);
+                planned(s, tid, items, host_entry, &mut fx, now);
             } else {
                 fx.push(FmEffect::Plan {
                     id,
@@ -1770,10 +1945,127 @@ pub fn update(
                 });
             }
         }
+        FmMsg::Clip { side, cut, .. } => {
+            let sources = sources_of(s, side, d.selected(side));
+            if sources.is_empty() {
+                return fx;
+            }
+            let paths: Vec<&str> = sources.iter().map(|(p, _)| p.as_str()).collect();
+            let text = paths.join("\n");
+            fx.push(FmEffect::CopyText(text.clone()));
+            *clip = Some(Clip {
+                alias: place_key(s, side).to_string(),
+                sources,
+                cut,
+                text,
+            });
+        }
+        FmMsg::Paste { side, .. } => {
+            if s.status == Status::Ready {
+                fx.push(FmEffect::ReadClipboard { id, side });
+            }
+        }
+        FmMsg::Pasted {
+            side, files, text, ..
+        } => {
+            let dest = s.pane(side).path.clone();
+            let ours = clip
+                .as_ref()
+                .filter(|c| files.is_empty() && lines(&c.text).eq(lines(&text)));
+            let r = if let Some(c) = ours {
+                Relocate {
+                    from: c.alias.clone(),
+                    sources: c.sources.clone(),
+                    to: side,
+                    dest,
+                    mv: c.cut,
+                }
+            } else if !files.is_empty() {
+                Relocate {
+                    from: LOCAL_ALIAS.to_string(),
+                    sources: files.into_iter().map(|p| (p, false)).collect(),
+                    to: side,
+                    dest,
+                    mv: false,
+                }
+            } else {
+                s.notice = Some("Nothing to paste: no copied files on the clipboard".into());
+                return fx;
+            };
+            // Cut items are moved once.
+            if r.mv {
+                *clip = None;
+            }
+            relocate(s, d, r, false, host_entry, &mut fx);
+        }
+        FmMsg::Duplicate { side, .. } => {
+            let r = Relocate {
+                from: place_key(s, side).to_string(),
+                sources: sources_of(s, side, d.selected(side)),
+                to: side,
+                dest: s.pane(side).path.clone(),
+                mv: false,
+            };
+            relocate(s, d, r, false, host_entry, &mut fx);
+        }
+        FmMsg::MoveOver { side, .. } => {
+            let r = Relocate {
+                from: place_key(s, side).to_string(),
+                sources: sources_of(s, side, d.selected(side)),
+                to: other(side),
+                dest: s.pane(other(side)).path.clone(),
+                mv: true,
+            };
+            relocate(s, d, r, false, host_entry, &mut fx);
+        }
+        FmMsg::Drop {
+            from,
+            names,
+            to,
+            into,
+            mv,
+            ..
+        } => {
+            let Some(dest) = folder_in(s, to, into) else {
+                return fx;
+            };
+            let r = Relocate {
+                from: place_key(s, from).to_string(),
+                sources: sources_of(s, from, &names.into_iter().collect()),
+                to,
+                dest,
+                mv,
+            };
+            relocate(s, d, r, false, host_entry, &mut fx);
+        }
+        FmMsg::DropFiles {
+            to, into, paths, ..
+        } => {
+            let Some(dest) = folder_in(s, to, into) else {
+                return fx;
+            };
+            let r = Relocate {
+                from: LOCAL_ALIAS.to_string(),
+                sources: paths.into_iter().map(|p| (p, false)).collect(),
+                to,
+                dest,
+                mv: false,
+            };
+            relocate(s, d, r, false, host_entry, &mut fx);
+        }
+        FmMsg::Relocated {
+            transfer, outcome, ..
+        } => {
+            if let Some(t) = s.transfer_mut(transfer) {
+                let why = "the folder stays: not everything in it was moved";
+                t.errors
+                    .extend(outcome.kept.iter().map(|p| format!("{p}: {why}")));
+            }
+        }
         FmMsg::Planned {
             transfer, result, ..
         } => match result {
-            Ok(items) => planned(s, transfer, items, &mut fx, now),
+            Ok(items) => planned(s, transfer, items, host_entry, &mut fx, now),
             Err(e) => {
                 if let Some(t) = s.transfer_mut(transfer) {
                     t.state = if e.contains("Cancelled") {
@@ -1802,7 +2094,7 @@ pub fn update(
             let at = if all { a.conflicts.len() } else { a.at + 1 };
             s.ask = Some(Ask { at, ..a.clone() });
             d.apply_all = false;
-            next_or_run(s, a.transfer, &mut fx, now);
+            next_or_run(s, a.transfer, host_entry, &mut fx, now);
         }
         FmMsg::AskCancel(_) => {
             if let Some(a) = s.ask.take()
@@ -1855,10 +2147,12 @@ pub fn update(
                     Err(e) if e.contains("Cancelled") => TState::Cancelled,
                     Err(e) => TState::Failed(e),
                 };
-                refresh = Some(match t.direction {
-                    Direction::Upload => Side::Remote,
-                    Direction::Download => Side::Local,
-                });
+                if t.between.is_none() {
+                    refresh = Some(match t.direction {
+                        Direction::Upload => Side::Remote,
+                        Direction::Download => Side::Local,
+                    });
+                }
                 entry = Some(transfer_entry(t, mode, now));
             }
             if let Some(e) = entry {
@@ -1866,6 +2160,10 @@ pub fn update(
                     host: s.host.alias.clone(),
                     ..e
                 };
+                moved = s
+                    .transfer(transfer)
+                    .and_then(|t| t.between.clone())
+                    .map(|b| (b, e.clone()));
                 log(s, &mut fx, e);
             }
             if let Some(side) = refresh {
@@ -1902,7 +2200,16 @@ pub fn update(
             }
         }
         FmMsg::Ask { side, op, .. } => ask(s, d, side, op, &mut fx),
-        FmMsg::Confirm(_) => confirm(s, d, &mut fx),
+        FmMsg::Confirm(_) => match s.dialog.take() {
+            Some(Dialog {
+                kind: DialogKind::MoveFolders(r),
+                ..
+            }) => relocate(s, d, r, true, host_entry, &mut fx),
+            other => {
+                s.dialog = other;
+                confirm(s, d, &mut fx);
+            }
+        },
         FmMsg::CloseDialog(_) => s.dialog = None,
         FmMsg::Measured { side, result, .. } => {
             if let Some(dl) = s.dialog.as_mut()
@@ -1926,9 +2233,9 @@ pub fn update(
             if let Some(dl) = s.dialog.as_ref().filter(|dl| dl.side == side) {
                 let (title, detail) = op_text(dl, s.local_side(dl.side), &d.name, d.mode);
                 let (outcome, error) = match &result {
-                    Ok((r, _)) if r.errors.is_empty() => (Outcome::Done, String::new()),
-                    Ok((r, _)) => (Outcome::Failed, r.errors.join("\n")),
-                    Err(e) => (Outcome::Failed, e.clone()),
+                    Ok((r, _)) if r.errors.is_empty() => (LogOutcome::Done, String::new()),
+                    Ok((r, _)) => (LogOutcome::Failed, r.errors.join("\n")),
+                    Err(e) => (LogOutcome::Failed, e.clone()),
                 };
                 if !matches!(dl.kind, DialogKind::Properties { .. }) {
                     let e = file_entry(
@@ -2098,12 +2405,211 @@ pub fn update(
             else {
                 return fx;
             };
-            run_sync(s, plan, &left, &right, &mut fx, now);
+            run_sync(s, plan, &left, &right, host_entry, &mut fx, now);
         }
         FmMsg::SyncClose(_) => s.sync = None,
         FmMsg::Diff(_) => diff(s, d, &mut fx),
     }
+    if let Some((b, e)) = moved {
+        after_between(sessions, drafts, pos, &b, e, &mut fx);
+    }
     fx
+}
+
+fn lines(text: &str) -> impl Iterator<Item = &str> {
+    text.lines().map(str::trim_end).filter(|l| !l.is_empty())
+}
+
+/// Full paths of the named items of a pane.
+fn sources_of(s: &FileSession, side: Side, names: &BTreeSet<String>) -> Vec<Source> {
+    let p = s.pane(side);
+    let local = s.local_side(side);
+    p.entries
+        .iter()
+        .filter(|e| names.contains(&e.name))
+        .map(|e| (join(local, &p.path, &e.name), e.is_dir()))
+        .collect()
+}
+
+/// The folder shown in a pane, or a folder in it (`..`: the one above).
+fn folder_in(s: &FileSession, side: Side, into: Option<String>) -> Option<String> {
+    let dir = &s.pane(side).path;
+    match into.as_deref() {
+        None => Some(dir.clone()),
+        Some(PARENT) => parent(s.local_side(side), dir),
+        Some(n) => Some(join(s.local_side(side), dir, n)),
+    }
+}
+
+/// The computer behind an end of a transfer.
+fn end(
+    s: &FileSession,
+    alias: &str,
+    host_entry: &dyn Fn(&str) -> Option<HostEntry>,
+) -> Option<HostEntry> {
+    if alias == LOCAL_ALIAS {
+        Some(HostEntry::local())
+    } else if alias == s.host.alias {
+        Some(s.host.clone())
+    } else {
+        host_entry(alias)
+    }
+}
+
+/// Start a copy or move between two computers, or inside one (#254). Moving
+/// folders to or from a host asks first, unless `confirmed`.
+fn relocate(
+    s: &mut FileSession,
+    d: &mut FileDraft,
+    r: Relocate,
+    confirmed: bool,
+    host_entry: &dyn Fn(&str) -> Option<HostEntry>,
+    fx: &mut Vec<FmEffect>,
+) {
+    if s.status != Status::Ready || r.sources.is_empty() {
+        return;
+    }
+    let to = place_key(s, r.to).to_string();
+    if s.mode == Mode::Fallback && [&r.from, &to].contains(&&s.host.alias) {
+        let what = if r.mv { "Moving" } else { "Pasting" };
+        s.notice = Some(format!(
+            "{what} needs SFTP on the host; Upload / Download work without it"
+        ));
+        return;
+    }
+    let same = r.from == to;
+    let local = |alias: &str| alias == LOCAL_ALIAS;
+    if r.mv
+        && same
+        && r.sources
+            .iter()
+            .all(|(p, _)| parent(local(&r.from), p).as_ref() == Some(&r.dest))
+    {
+        s.notice = Some("Nothing to move: the items are in this folder already".into());
+        return;
+    }
+    let folders = r.sources.iter().any(|(_, dir)| *dir);
+    if r.mv && folders && !(local(&r.from) && local(&to)) && !confirmed {
+        s.dialog = Some(Dialog {
+            side: r.to,
+            dir: r.dest.clone(),
+            kind: DialogKind::MoveFolders(r),
+            error: None,
+            busy: false,
+        });
+        return;
+    }
+    d.active = Some(r.to);
+    let (Some(from_host), Some(to_host)) = (end(s, &r.from, host_entry), end(s, &to, host_entry))
+    else {
+        s.notice = Some(format!("{} is no longer in the inventory", r.from));
+        return;
+    };
+    s.next_transfer += 1;
+    let transfer = s.next_transfer;
+    // Inside one computer nothing is converted, left out or skipped unasked.
+    let opts = if same {
+        Options {
+            mode: TransferMode::Binary,
+            newer_only: false,
+            exclude: vec![],
+        }
+    } else {
+        s.opts.clone()
+    };
+    let what = match &r.sources[..] {
+        [(p, _)] => folder_name(local(&r.from), p),
+        v => format!("{} items", v.len()),
+    };
+    let place = |a: &str| (a != s.host.alias && !local(a)).then(|| format!(" from {a}"));
+    let title = format!(
+        "{} {what}{} → {}",
+        if r.mv { "Move" } else { "Copy" },
+        place(&r.from).unwrap_or_default(),
+        short_dir(&r.dest)
+    );
+    let job = Job {
+        sources: r.sources.clone(),
+        dest: r.dest.clone(),
+        mv: r.mv,
+        same,
+        to_local: local(&to),
+        opts: opts.clone(),
+    };
+    s.transfers.push(Transfer {
+        id: transfer,
+        direction: match r.to {
+            Side::Remote => Direction::Upload,
+            Side::Local => Direction::Download,
+        },
+        title,
+        sources: r.sources,
+        dest: r.dest,
+        rsync: false,
+        state: TState::Planning,
+        items: vec![],
+        decisions: HashMap::new(),
+        current: String::new(),
+        done_items: 0,
+        bytes_total: 0,
+        bytes_done: 0,
+        started: None,
+        errors: vec![],
+        opts,
+        between: Some(Between {
+            from: r.from,
+            to,
+            job: job.clone(),
+        }),
+    });
+    fx.push(FmEffect::PlanBetween {
+        id: s.id,
+        transfer,
+        from: from_host,
+        to: to_host,
+        job,
+    });
+}
+
+/// A copy or move between two computers ended: list again every pane that
+/// shows one of its folders, and tell the other host's history.
+fn after_between(
+    sessions: &mut [FileSession],
+    drafts: &mut BTreeMap<FmId, FileDraft>,
+    pos: usize,
+    b: &Between,
+    entry: LogEntry,
+    fx: &mut Vec<FmEffect>,
+) {
+    let mut shown: BTreeSet<(String, String)> = BTreeSet::new();
+    shown.insert((b.to.clone(), b.job.dest.clone()));
+    if b.job.mv {
+        for (p, _) in &b.job.sources {
+            shown.extend(parent(b.from == LOCAL_ALIAS, p).map(|d| (b.from.clone(), d)));
+        }
+    }
+    for s in sessions.iter_mut().filter(|s| s.status == Status::Ready) {
+        let Some(d) = drafts.get_mut(&s.id) else {
+            continue;
+        };
+        for side in [Side::Local, Side::Remote] {
+            let at = (place_key(s, side).to_string(), s.pane(side).path.clone());
+            if shown.contains(&at) {
+                list(fx, s, d, side, at.1);
+            }
+        }
+    }
+    let here = sessions[pos].host.alias.clone();
+    if b.from != here && b.from != LOCAL_ALIAS {
+        let e = LogEntry {
+            host: b.from.clone(),
+            ..entry
+        };
+        match sessions.iter_mut().find(|s| s.host.alias == b.from) {
+            Some(s) => log(s, fx, e),
+            None => fx.push(FmEffect::Log(e)),
+        }
+    }
 }
 
 /// Change the places of a pane's computer and keep them, unless its host was
@@ -2133,6 +2639,7 @@ fn run_sync(
     plan: SyncPlan,
     left: &str,
     right: &str,
+    host_entry: &dyn Fn(&str) -> Option<HostEntry>,
     fx: &mut Vec<FmEffect>,
     now: Instant,
 ) {
@@ -2174,8 +2681,9 @@ fn run_sync(
                 newer_only: false,
                 ..s.opts.clone()
             },
+            between: None,
         });
-        planned(s, tid, items, fx, now);
+        planned(s, tid, items, host_entry, fx, now);
     }
     for (side, gone) in [
         (Side::Local, plan.delete_left),
@@ -2196,7 +2704,7 @@ fn run_sync(
                 LogKind::FileOp,
                 side_label(side, &format!("Synchronize: delete {} item(s)", v.len())),
                 detail,
-                Outcome::Done,
+                LogOutcome::Done,
                 String::new(),
             );
             log(s, fx, e);
@@ -2323,10 +2831,21 @@ pub fn op_blocked(s: &FileSession, sel: usize, side: Side, op: OpKind) -> Option
         OpKind::NewFolder | OpKind::NewFile => None,
         OpKind::Rename | OpKind::Properties if sel != 1 => Some("Select one item"),
         OpKind::Edit if sel != 1 => Some("Select one file"),
-        OpKind::Delete if sel == 0 => Some("Select items first"),
+        OpKind::Delete | OpKind::MoveToNew if sel == 0 => Some("Select items first"),
         OpKind::Permissions if s.local_side(side) => Some("Host side only"),
         OpKind::Permissions if sel == 0 => Some("Select items first"),
         _ => None,
+    }
+}
+
+/// Why items cannot be moved, pasted or duplicated on `side`, if they cannot.
+pub fn relocate_blocked(s: &FileSession, side: Side) -> Option<&'static str> {
+    if s.status != Status::Ready {
+        Some("Not connected")
+    } else if side == Side::Remote && s.mode == Mode::Fallback {
+        Some("Needs SFTP on the host")
+    } else {
+        None
     }
 }
 
@@ -2413,6 +2932,11 @@ fn ask(s: &mut FileSession, d: &mut FileDraft, side: Side, op: OpKind, fx: &mut 
             }
         }
         OpKind::Edit => return,
+        OpKind::MoveToNew => {
+            d.name.clear();
+            let items = items.iter().map(|e| e.name.clone()).collect();
+            DialogKind::MoveToNew { items }
+        }
         OpKind::Permissions => {
             d.mode = items.iter().find_map(|e| e.perm).unwrap_or(0o644) & 0o7777;
             d.mode_text = format!("{:o}", d.mode);
@@ -2491,7 +3015,10 @@ fn confirm(s: &mut FileSession, d: &FileDraft, fx: &mut Vec<FmEffect>) {
                 None
             }
         },
-        DialogKind::Properties { .. } => {
+        DialogKind::MoveToNew { items } => {
+            name_ok(dl).then_some(FileOp::MoveToNew { dir, name, items })
+        }
+        DialogKind::Properties { .. } | DialogKind::MoveFolders(_) => {
             s.dialog = None;
             return;
         }
@@ -2529,6 +3056,14 @@ fn msg_id(m: &FmMsg) -> FmId {
         | EditFavorites { id, .. }
         | Sort { id, .. }
         | Copy { id, .. }
+        | Clip { id, .. }
+        | Paste { id, .. }
+        | Pasted { id, .. }
+        | Duplicate { id, .. }
+        | MoveOver { id, .. }
+        | Drop { id, .. }
+        | DropFiles { id, .. }
+        | Relocated { id, .. }
         | Planned { id, .. }
         | Decide { id, .. }
         | Progress { id, .. }
@@ -2578,6 +3113,8 @@ pub fn unsaved(s: &FileSession, d: &FileDraft) -> Vec<String> {
             DialogKind::Delete { .. } => "Delete",
             DialogKind::Properties { .. } => "Properties",
             DialogKind::Permissions { .. } => "Permissions",
+            DialogKind::MoveToNew { .. } => "Move to new folder",
+            DialogKind::MoveFolders(_) => "Move",
         };
         v.push(format!("{what} dialog, not done"));
     }
@@ -2607,7 +3144,7 @@ fn file_entry(
     kind: LogKind,
     title: String,
     detail: String,
-    outcome: Outcome,
+    outcome: LogOutcome,
     error: String,
 ) -> LogEntry {
     LogEntry {
@@ -2647,21 +3184,21 @@ fn transfer_entry(t: &Transfer, mode: Mode, now: Instant) -> LogEntry {
             }
             why.extend(t.errors.iter().cloned());
             let outcome = if *failed > 0 {
-                Outcome::Failed
+                LogOutcome::Failed
             } else {
-                Outcome::Done
+                LogOutcome::Done
             };
             (outcome, why.join("\n"), Some(*copied as u64))
         }
-        TState::Cancelled => (Outcome::Cancelled, String::new(), None),
-        TState::Failed(e) => (Outcome::Failed, e.clone(), None),
-        _ => (Outcome::Done, String::new(), None),
+        TState::Cancelled => (LogOutcome::Cancelled, String::new(), None),
+        TState::Failed(e) => (LogOutcome::Failed, e.clone(), None),
+        _ => (LogOutcome::Done, String::new(), None),
     };
     let mut detail: Vec<String> = t.sources.iter().map(|(p, _)| p.clone()).collect();
     detail.push(format!("→ {}", t.dest));
     LogEntry {
         kind: LogKind::Transfer,
-        title: if t.title.starts_with(dir) {
+        title: if t.between.is_some() || t.title.starts_with(dir) {
             t.title.clone()
         } else {
             format!("{dir} {}", t.title)
@@ -2711,7 +3248,13 @@ fn op_text(dl: &Dialog, local: bool, name: &str, mode: u32) -> (String, String) 
             format!("Permissions {:o} on {} item(s)", mode, items.len()),
             names(items),
         ),
-        DialogKind::Properties { .. } => (String::new(), String::new()),
+        DialogKind::MoveToNew { items } => (
+            format!("Move {} item(s) to new folder {}", items.len(), name.trim()),
+            items.iter().map(|n| at(n)).collect::<Vec<_>>().join("\n"),
+        ),
+        DialogKind::Properties { .. } | DialogKind::MoveFolders(_) => {
+            (String::new(), String::new())
+        }
     }
 }
 
@@ -2732,6 +3275,6 @@ pub fn history_shown<'a>(s: &'a FileSession, d: &FileDraft) -> Vec<&'a LogEntry>
                 e.kind == LogKind::Transfer && e.title.starts_with("Download")
             }
         })
-        .filter(|e| !d.history_failed || e.outcome != Outcome::Done)
+        .filter(|e| !d.history_failed || e.outcome != LogOutcome::Done)
         .collect()
 }

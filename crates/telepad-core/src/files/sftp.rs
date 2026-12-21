@@ -212,6 +212,15 @@ fn parse_statvfs(body: &[u8]) -> Option<super::Space> {
     })
 }
 
+/// `f_fsid`, the ninth field of a statvfs reply.
+fn parse_fsid(body: &[u8]) -> Option<u64> {
+    let mut r = Reader { b: body };
+    for _ in 0..8 {
+        r.u64().ok()?;
+    }
+    r.u64().ok().filter(|id| *id != 0)
+}
+
 /// A server reply: type, request id, body after the id.
 struct Reply {
     kind: u8,
@@ -470,8 +479,7 @@ impl Sftp {
         self.expect_attrs(LSTAT, path)
     }
 
-    /// Room on the file system of `path`; `None` when the server cannot say.
-    pub fn space(&mut self, path: &str) -> Option<super::Space> {
+    fn statvfs(&mut self, path: &str) -> Option<Vec<u8>> {
         if !self.statvfs {
             return None;
         }
@@ -481,9 +489,18 @@ impl Sftp {
                 put_str(b, path.as_bytes());
             })
             .ok()?;
-        (r.kind == EXTENDED_REPLY)
-            .then(|| parse_statvfs(&r.body))
-            .flatten()
+        (r.kind == EXTENDED_REPLY).then_some(r.body)
+    }
+
+    /// Room on the file system of `path`; `None` when the server cannot say.
+    pub fn space(&mut self, path: &str) -> Option<super::Space> {
+        parse_statvfs(&self.statvfs(path)?)
+    }
+
+    /// The file system `path` is on; `None` when the server cannot say (some
+    /// file systems have no id).
+    pub fn fs_id(&mut self, path: &str) -> Option<u64> {
+        parse_fsid(&self.statvfs(path)?)
     }
 
     /// The entries of a folder (without `.` and `..`); links show the type
@@ -864,5 +881,6 @@ mod tests {
         // For the login user (f_bavail), in f_frsize units.
         assert_eq!((sp.free, sp.total), (250 * 1024, 1000 * 1024));
         assert_eq!(parse_statvfs(&b[..30]), None);
+        assert_eq!((parse_fsid(&b), parse_fsid(&b[..64])), (Some(1), None));
     }
 }
