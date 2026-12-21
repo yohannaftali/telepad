@@ -2,6 +2,9 @@
 
 Newest first.
 
+## [2026-12-21] — Tested and merged: #257 batch rename
+- Merged in #265; CI green on Windows, macOS and Linux.
+
 ## [2026-12-21] — feat(files): batch rename with preview (#257)
 - Core `files/batch.rs`: rules (find / replace with regex, case, before / after, date, number, extension), preview with every conflict, `rename_all` in the order names become free; rings go through one temporary name and are taken back as a whole when a step fails. Undo as one step (`Change::RenamedMany`).
 - F2 or Rename with several items opens the dialog; every changed name is in the history entry.
