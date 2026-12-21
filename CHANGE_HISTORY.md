@@ -2,6 +2,11 @@
 
 Newest first.
 
+## [2026-12-21] — fix(ui): dialogs open off-centre — Software update, host editor, import, How it runs, cell value
+- Issue #246 created on GitHub
+- Scope: ui (`telepad-gui` views, `widgets.rs`)
+- Labels: bug
+
 ## [2026-12-21] — Telepad 0.9.21
 - Database windows, SQL dumps (#244): Export database… writes a whole MySQL / MariaDB or PostgreSQL database to `.sql`, `.sql.gz` or `.sql.zip` (tables, rows, views, routines, triggers, events, sequences); Run SQL file… restores such a file after a preview and the database name typed, never on Read-only; table Export / Export result can be compressed and Import reads `.gz` / `.zip`. Merged in #245.
 - Query tab (#243): MySQL / MariaDB scripts with `DELIMITER` run; Run current statement sends a whole `BEGIN … END` block. Merged in #245.
