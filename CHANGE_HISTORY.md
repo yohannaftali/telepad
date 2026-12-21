@@ -2,6 +2,14 @@
 
 Newest first.
 
+## [2026-12-21] — feat(files): view per folder, groups, icons with thumbnails (#260)
+- Core `files/view.rs`: `Look` and `Views` (kept in `Places`: nearest folder above, reset, 200 folders per computer), `FileType`, groups by type / date / size, thumbnails (160 px, checked like previews).
+- App: the look follows the listing, sort included; thumbnails asked for what is on screen (host: only when switched on, 4 MiB each), at most 800 per window. Runtime: one worker per window with its own SFTP connection.
+- GUI `views/file_view.rs`: the list of a pane is prepared once and kept until something changes (before, every frame copied, sorted and formatted every row), icons view, folding groups, View menu, an icon per kind of file.
+- Measured (release build, headless): 100 000 files, first frame 0.11 s, then 1 ms a frame while scrolling in details (1.6 ms worst) and 0.7 ms in icons.
+- Verified: fmt, clippy, workspace tests (inheritance, limit, kinds, groups, thumbnail rules, keys, wheel, mouse, folding, hidden columns); live over SFTP (a picture and a broken one); real window on Windows (icons, thumbnails, folding, View menu).
+- Not verified: macOS / Linux GUI.
+
 ## [2026-12-21] — feat(files): transfer queue — pause, retry, parallel, verify, keep both (#256)
 - Core: `transfer::run_many` (pause between chunks, small files over several SFTP connections, parts continued with `put_at` / `get_from`, failed files keep their part), `Decision::KeepBoth`, `checksum::verify` / `verify_text` / `remote_many`, `between` verifies before a move deletes the original. `platform::notify`. New: `notify-rust`.
 - App: large copies of a window queue (Sooner / Later), Pause / Pause all, Retry (earlier answers hold, copied files left, files Verify found wrong copied again, what moved left out), the overwrite question as one list with a choice per file and for all (Skip until chosen), one question at a time.

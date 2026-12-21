@@ -161,8 +161,8 @@ pub fn build(name: &str, bytes: &[u8], part: bool) -> Result<Shown, String> {
             text: text::decode(bytes)?.text,
             part,
         }),
-        Kind::Image => image(bytes),
-        Kind::Svg => svg(bytes),
+        Kind::Image => image(bytes, SHOW),
+        Kind::Svg => svg(bytes, SHOW),
         Kind::Zip => zip_list(bytes),
         Kind::Tar => tar_list(bytes),
         Kind::TarGz => {
@@ -188,19 +188,28 @@ pub fn folder(entries: &[Entry]) -> Shown {
     }
 }
 
-fn fit(w: u32, h: u32) -> (u32, u32) {
+/// A picture of a file by its name, its longest side at most `most` pixels.
+pub(crate) fn picture(name: &str, bytes: &[u8], most: u32) -> Result<Shown, String> {
+    match kind_of(name) {
+        Kind::Image => image(bytes, most),
+        Kind::Svg => svg(bytes, most),
+        _ => Err("not a picture Telepad can show".into()),
+    }
+}
+
+fn fit(w: u32, h: u32, most: u32) -> (u32, u32) {
     let longest = w.max(h).max(1);
-    if longest <= SHOW {
+    if longest <= most {
         return (w.max(1), h.max(1));
     }
-    let f = f64::from(SHOW) / f64::from(longest);
+    let f = f64::from(most) / f64::from(longest);
     (
         ((f64::from(w) * f).round() as u32).max(1),
         ((f64::from(h) * f).round() as u32).max(1),
     )
 }
 
-fn image(bytes: &[u8]) -> Result<Shown, String> {
+fn image(bytes: &[u8], most: u32) -> Result<Shown, String> {
     use image::{ImageReader, imageops::FilterType};
     let reader = ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
@@ -230,7 +239,7 @@ fn image(bytes: &[u8]) -> Result<Shown, String> {
     let img = reader
         .decode()
         .map_err(|e| format!("a broken {format} file: {e}"))?;
-    let (sw, sh) = fit(w, h);
+    let (sw, sh) = fit(w, h, most);
     let img = if (sw, sh) == (w, h) {
         img.into_rgba8()
     } else {
@@ -246,7 +255,7 @@ fn image(bytes: &[u8]) -> Result<Shown, String> {
     })
 }
 
-fn svg(bytes: &[u8]) -> Result<Shown, String> {
+fn svg(bytes: &[u8], most: u32) -> Result<Shown, String> {
     use resvg::{tiny_skia, usvg};
     let opt = usvg::Options {
         // Nothing from outside: no files, no links; pictures inside the
@@ -264,7 +273,7 @@ fn svg(bytes: &[u8]) -> Result<Shown, String> {
     if u64::from(w) * u64::from(h) > MAX_PIXELS || w == 0 || h == 0 {
         return Err(format!("{w} × {h} is not a size Telepad shows"));
     }
-    let (sw, sh) = fit(w, h);
+    let (sw, sh) = fit(w, h, most);
     let mut pix = tiny_skia::Pixmap::new(sw, sh).ok_or("no room for the picture")?;
     let t = tiny_skia::Transform::from_scale(sw as f32 / w as f32, sh as f32 / h as f32);
     resvg::render(&tree, t, &mut pix.as_mut());

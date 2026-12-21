@@ -1,5 +1,6 @@
 //! Behaviour tests for the file windows (#62).
 
+use std::collections::BTreeSet;
 use std::time::Instant;
 
 use telepad_core::config::HostEntry;
@@ -167,7 +168,7 @@ fn opens_lists_navigates_and_remembers_folders() {
             col: SortCol::Size,
         },
     );
-    assert!(fs(&s).local.descending);
+    assert!(fs(&s).local.look.descending);
     assert_eq!(
         fs(&s).local.sorted(false, "")[0].name,
         "site",
@@ -3841,4 +3842,91 @@ fn a_long_copy_tells_when_it_ends() {
         let is = |e: &Effect| matches!(e, Effect::Files(FmEffect::Notify { .. }));
         assert_eq!(fx.iter().any(is), told, "{secs} s");
     }
+}
+
+#[test]
+fn a_folder_keeps_its_view_and_those_below_take_it() {
+    use telepad_core::files::view::{GroupBy, Look, Mode as ViewMode};
+    let (mut s, id) = opened(Mode::Sftp);
+    let side = Side::Remote;
+    let col = SortCol::Size;
+    let fx = send(&mut s, FmMsg::Sort { id, side, col });
+    let saved = |fx: &[FmEffect]| match fx {
+        [FmEffect::SavePlaces { alias, places }] => Some((alias.clone(), places.views.clone())),
+        _ => None,
+    };
+    let (alias, views) = saved(&fx).expect("the sort is remembered");
+    assert_eq!(
+        (alias.as_str(), views.look("/home/ops").sort),
+        ("web1", SortCol::Size)
+    );
+    let look = Look {
+        mode: ViewMode::Icons,
+        icon: 999,
+        group: GroupBy::Type,
+        ..fs(&s).remote.look.clone()
+    };
+    send(&mut s, FmMsg::Look { id, side, look });
+    assert_eq!(fs(&s).remote.look.icon, 192, "within the limits");
+    listed(&mut s, id, side, "/home/ops/logs", &["a"]);
+    let l = fs(&s).remote.look.clone();
+    assert_eq!(
+        (l.mode, l.group, l.sort),
+        (ViewMode::Icons, GroupBy::Type, SortCol::Size)
+    );
+    listed(&mut s, id, side, "/etc", &["a"]);
+    assert_eq!(fs(&s).remote.look, Look::default());
+    assert_eq!(fs(&s).local.look, Look::default(), "each computer its own");
+    listed(&mut s, id, side, "/home/ops", &["a"]);
+    let fx = send(&mut s, FmMsg::LookReset { id, side });
+    assert!(saved(&fx).unwrap().1.folders.is_empty());
+    assert_eq!(fs(&s).remote.look, Look::default());
+}
+
+#[test]
+fn thumbnails_are_off_for_a_host_until_switched_on() {
+    use telepad_core::files::view::Thumb;
+    let (mut s, id) = opened(Mode::Sftp);
+    let side = Side::Remote;
+    let mut v = vec![
+        entry("a.png", false, 500, 1),
+        entry("big.png", false, 9 << 20, 1),
+    ];
+    v.push(entry("t.txt", false, 5, 1));
+    let result = Ok(("/pics".to_string(), v));
+    send(&mut s, FmMsg::Listed { id, side, result });
+    let names: BTreeSet<String> = ["a.png", "big.png", "t.txt"].map(String::from).into();
+    let want = |s: &mut State| {
+        let names = names.clone();
+        match &send(s, FmMsg::ThumbsWant { id, side, names })[..] {
+            [FmEffect::Thumbs { items, .. }] => items.clone(),
+            other => {
+                assert!(other.is_empty(), "{other:?}");
+                vec![]
+            }
+        }
+    };
+    assert!(want(&mut s).is_empty(), "off for hosts");
+    let fx = send(&mut s, FmMsg::ThumbsOn { id, side, on: true });
+    assert!(matches!(&fx[..], [FmEffect::SavePlaces { alias, .. }] if alias == "web1"));
+    let items = want(&mut s);
+    assert_eq!(items.len(), 1, "no text, nothing over 4 MiB: {items:?}");
+    assert_eq!(items[0].path, "/pics/a.png");
+    let image = Some(std::sync::Arc::new(Thumb {
+        width: 1,
+        height: 1,
+        rgba: vec![0; 4],
+    }));
+    let item = items[0].clone();
+    send(&mut s, FmMsg::Thumb { id, item, image });
+    let e = |mtime| entry("a.png", false, 500, mtime);
+    let t = &fs(&s).thumbs;
+    assert!(matches!(t.get(side, "/pics/a.png", &e(1)), Some(Some(_))));
+    assert_eq!(t.get(side, "/pics/a.png", &e(2)), None, "of an older file");
+    assert!(!t.waiting(side, "/pics/a.png"));
+    assert!(want(&mut s).is_empty(), "known");
+    // scp hosts have none, and say why.
+    let (s, _) = opened(Mode::Fallback);
+    assert_eq!(thumbs_blocked(fs(&s), side), Some("Needs SFTP on the host"));
+    assert_eq!(thumbs_blocked(fs(&s), Side::Local), None);
 }

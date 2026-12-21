@@ -23,6 +23,7 @@ use telepad_core::files::transfer::{
     Decision, Direction, Event, Item, Options, Source, TransferMode,
 };
 use telepad_core::files::undo::Change;
+use telepad_core::files::view::{self, Look, Thumb};
 use telepad_core::files::{Entry, Kind, Space, local_join, local_parent, sftp, trash};
 use telepad_core::files::{archive, checksum, usage};
 
@@ -50,15 +51,8 @@ pub enum Mode {
     Local,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SortCol {
-    #[default]
-    Name,
-    Size,
-    Modified,
-    Permissions,
-    Owner,
-}
+/// What a pane is sorted by: one of its columns.
+pub use telepad_core::files::view::Column as SortCol;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum Nav {
@@ -78,8 +72,11 @@ pub struct Pane {
     pub entries: Vec<Entry>,
     pub loading: bool,
     pub error: Option<String>,
-    pub sort: SortCol,
-    pub descending: bool,
+    /// View, sort, groups and columns (#260), those of its folder.
+    pub look: Look,
+    /// Counts the changes of `entries` and `sizes`: a list prepared for
+    /// drawing is good until it changes.
+    pub rev: u64,
     /// Folders shown before and, after Back, those to go forward to (#249).
     pub back: Vec<String>,
     pub forward: Vec<String>,
@@ -201,6 +198,9 @@ impl Pane {
         } else {
             format!("{shown} of {}", items(self.entries.len()))
         };
+        if selected.is_empty() {
+            return t;
+        }
         let sel: Vec<&Entry> = self
             .entries
             .iter()
@@ -230,16 +230,25 @@ impl Pane {
             .filter(|e| show_hidden || !e.hidden)
             .filter(|e| f.is_empty() || e.name.to_lowercase().contains(&f))
             .collect();
+        let down = self.look.descending;
+        let turn = |by: std::cmp::Ordering| if down { by.reverse() } else { by };
+        let dirs = |a: &Entry, b: &Entry| b.is_dir().cmp(&a.is_dir());
+        if self.look.sort == SortCol::Name {
+            // Lower case once per name: a folder can hold 100 000 (#260).
+            let mut named: Vec<(String, &Entry)> =
+                v.into_iter().map(|e| (e.name.to_lowercase(), e)).collect();
+            named.sort_by(|(a, x), (b, y)| dirs(x, y).then_with(|| turn(a.cmp(b))));
+            return named.into_iter().map(|(_, e)| e).collect();
+        }
         v.sort_by(|a, b| {
-            let by = match self.sort {
-                SortCol::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+            let by = match self.look.sort {
+                SortCol::Name => a.name.cmp(&b.name),
                 SortCol::Size => a.size.cmp(&b.size),
                 SortCol::Modified => a.mtime.cmp(&b.mtime),
                 SortCol::Permissions => a.perm.cmp(&b.perm),
                 SortCol::Owner => a.owner.cmp(&b.owner),
             };
-            let by = if self.descending { by.reverse() } else { by };
-            b.is_dir().cmp(&a.is_dir()).then(by)
+            dirs(a, b).then(turn(by))
         });
         v
     }
@@ -657,6 +666,86 @@ pub enum PvState {
     NoPreview(String),
 }
 
+/// A picture asked for (#260).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThumbItem {
+    pub side: Side,
+    pub path: String,
+    pub name: String,
+    /// Size and time of the file it is of.
+    pub stamp: (u64, Option<i64>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct GotThumb {
+    stamp: (u64, Option<i64>),
+    /// `None`: it could not be made.
+    image: Option<Arc<Thumb>>,
+    seq: u64,
+}
+
+/// Thumbnails of a window (#260), at most [`THUMBS_MAX`]; the oldest go.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Thumbs {
+    got: HashMap<(Side, String), GotThumb>,
+    seq: u64,
+    pub asked: BTreeMap<Side, Vec<ThumbItem>>,
+}
+
+/// 160 × 160 pixels are 100 KiB: at most 80 MiB per window.
+pub const THUMBS_MAX: usize = 800;
+
+impl Thumbs {
+    fn known(&self, side: Side, path: &str, e: &Entry) -> bool {
+        (self.got.get(&(side, path.to_string()))).is_some_and(|g| g.stamp == (e.size, e.mtime))
+    }
+    /// `None`: not there yet; `Some(None)`: there is none.
+    pub fn get(&self, side: Side, path: &str, e: &Entry) -> Option<Option<&Arc<Thumb>>> {
+        let g = self.got.get(&(side, path.to_string()))?;
+        (g.stamp == (e.size, e.mtime)).then_some(g.image.as_ref())
+    }
+    pub fn holds(&self, side: Side, path: &str) -> bool {
+        self.got.contains_key(&(side, path.to_string()))
+    }
+    pub fn waiting(&self, side: Side, path: &str) -> bool {
+        (self.asked.get(&side)).is_some_and(|v| v.iter().any(|i| i.path == path))
+    }
+    fn put(&mut self, item: ThumbItem, image: Option<Arc<Thumb>>) {
+        self.seq += 1;
+        let got = GotThumb {
+            stamp: item.stamp,
+            image,
+            seq: self.seq,
+        };
+        self.got.insert((item.side, item.path), got);
+        if self.got.len() > THUMBS_MAX
+            && let Some(k) = (self.got.iter())
+                .min_by_key(|(_, g)| g.seq)
+                .map(|(k, _)| k.clone())
+        {
+            self.got.remove(&k);
+        }
+    }
+}
+
+/// Why this pane has no thumbnails; `None`: it can (#260).
+pub fn thumbs_blocked(s: &FileSession, side: Side) -> Option<&'static str> {
+    if s.pane(side).archive.is_some() {
+        Some("Inside an archive: extract first")
+    } else if side == Side::Remote && s.mode == Mode::Fallback {
+        Some("Needs SFTP on the host")
+    } else {
+        None
+    }
+}
+
+/// Thumbnails are on for the computer of a pane: always for this one unless
+/// switched off, for a host only when switched on.
+pub fn thumbs_on(s: &FileSession, side: Side, places: &BTreeMap<String, Places>) -> bool {
+    let chosen = places.get(place_key(s, side)).and_then(|p| p.views.thumbs);
+    chosen.unwrap_or(s.local_side(side))
+}
+
 /// Disk use below a folder (#259): the scan, and where in it the view is.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct UsageView {
@@ -761,6 +850,8 @@ pub struct FileSession {
     listing: BTreeMap<Side, std::collections::VecDeque<u64>>,
     /// The search of the Search tab (#253).
     pub search: Option<SearchView>,
+    /// Pictures of the icons view (#260).
+    pub thumbs: Thumbs,
     /// The Disk use tab (#259).
     pub usage: Option<UsageView>,
     /// The extraction asked for or running (#258).
@@ -916,6 +1007,9 @@ pub enum Move {
     PageDown,
     Home,
     End,
+    /// In the icons view (#260); there Up and Down go one line.
+    Left,
+    Right,
 }
 
 /// The Copy / Move menu where items were dropped (#254).
@@ -975,6 +1069,10 @@ pub struct FileDraft {
     /// read (a short delay while the selection moves).
     pub show_preview: bool,
     pub preview_wait: Option<(Side, String, Instant)>,
+    /// Icons in a line of the icons view (#260); none in the details view.
+    pub line: BTreeMap<Side, usize>,
+    /// Groups folded in, by their title.
+    pub folded: BTreeSet<(Side, String)>,
     /// Names of each pane as drawn, for Quick Look's arrow keys.
     pub order: BTreeMap<Side, Vec<String>>,
     /// The Search tab is shown (#253), its text, and on this computer the
@@ -1053,6 +1151,7 @@ impl FileDraft {
         };
         self.typed.clear();
         let page = self.page_rows.get(&side).copied().unwrap_or(10).max(1);
+        let line = self.line.get(&side).copied().unwrap_or(1).max(1);
         let at = self.cursor_at(side, order);
         let i = match (to, at) {
             (Move::Home, _) => 0,
@@ -1060,8 +1159,11 @@ impl FileDraft {
             (_, None) => 0,
             // The row the cursor was on is gone (deleted): the one in its place.
             (Move::Down, Some((i, false))) => i,
-            (Move::Down, Some((i, true))) => (i + 1).min(last),
-            (Move::Up, Some((i, _))) => i.saturating_sub(1),
+            (Move::Right, Some((i, false))) => i,
+            (Move::Down, Some((i, true))) => (i + line).min(last),
+            (Move::Up, Some((i, _))) => i.saturating_sub(line),
+            (Move::Right, Some((i, true))) => (i + 1).min(last),
+            (Move::Left, Some((i, _))) => i.saturating_sub(1),
             (Move::PageDown, Some((i, _))) => (i + page).min(last),
             (Move::PageUp, Some((i, _))) => i.saturating_sub(page),
         };
@@ -1561,6 +1663,35 @@ pub enum FmMsg {
         name: String,
         result: Result<archive::Report, String>,
     },
+    /// Another view for the folder of a pane (#260), remembered.
+    Look {
+        id: FmId,
+        side: Side,
+        look: Look,
+    },
+    /// The default view for it and the folders below.
+    LookReset {
+        id: FmId,
+        side: Side,
+    },
+    /// Thumbnails for the computer of a pane.
+    ThumbsOn {
+        id: FmId,
+        side: Side,
+        on: bool,
+    },
+    /// The pictures on screen without a thumbnail.
+    ThumbsWant {
+        id: FmId,
+        side: Side,
+        names: BTreeSet<String>,
+    },
+    /// One is made; `None`: it cannot be.
+    Thumb {
+        id: FmId,
+        item: ThumbItem,
+        image: Option<Arc<Thumb>>,
+    },
     /// Calculate size of the selected folders (#259).
     CalcSizes {
         id: FmId,
@@ -1981,6 +2112,12 @@ pub enum FmEffect {
     PickFolder {
         id: FmId,
         side: Side,
+    },
+    /// Make these thumbnails, in this order; those asked for before and not
+    /// started are forgotten → one [`FmMsg::Thumb`] each (#260).
+    Thumbs {
+        id: FmId,
+        items: Vec<ThumbItem>,
     },
     /// Sizes of folders in `dir` → one [`FmMsg::SizeDone`] each.
     Sizes {
@@ -2823,6 +2960,7 @@ pub fn update(
                     });
                     p.went_to(nav, &path);
                     p.entries = entries;
+                    p.rev += 1;
                     p.sizes.clear();
                     p.archive = None;
                     p.error = None;
@@ -2847,6 +2985,9 @@ pub fn update(
                         }
                         change_places(s, side, places, host_entry, &mut fx, |p| p.visit(&path));
                     }
+                    let own = places.get(place_key(s, side));
+                    let look = own.map(|p| p.views.look(&path)).unwrap_or_default();
+                    s.pane_mut(side).look = look;
                 }
                 Err(e) if p.path.is_empty() => {
                     // A folder saved in the workspace is gone (#99): the home
@@ -2893,13 +3034,63 @@ pub fn update(
             }
         }
         FmMsg::Sort { side, col, .. } => {
-            let p = s.pane_mut(side);
-            if p.sort == col {
-                p.descending = !p.descending;
-            } else {
-                p.sort = col;
-                p.descending = false;
+            let mut look = s.pane(side).look.clone();
+            look.descending = look.sort == col && !look.descending;
+            look.sort = col;
+            set_look(s, side, look, places, host_entry, &mut fx);
+        }
+        FmMsg::Look { side, look, .. } => {
+            set_look(s, side, look, places, host_entry, &mut fx);
+        }
+        FmMsg::LookReset { side, .. } => {
+            let path = s.pane(side).path.clone();
+            s.pane_mut(side).look = Look::default();
+            if !path.is_empty() {
+                change_places(s, side, places, host_entry, &mut fx, |p| {
+                    p.views.reset(&path)
+                });
             }
+        }
+        FmMsg::ThumbsOn { side, on, .. } => {
+            if !on {
+                s.thumbs.asked.remove(&side);
+            }
+            change_places(s, side, places, host_entry, &mut fx, |p| {
+                p.views.thumbs.replace(on) != Some(on)
+            });
+        }
+        FmMsg::ThumbsWant { side, names, .. } => {
+            if thumbs_blocked(s, side).is_some() || !thumbs_on(s, side, places) {
+                return fx;
+            }
+            let local = s.local_side(side);
+            let p = s.pane(side);
+            let mut want = Vec::new();
+            for e in p.entries.iter().filter(|e| names.contains(&e.name)) {
+                let path = join(local, &p.path, &e.name);
+                let ask = view::has_thumb(e)
+                    && e.size <= view::thumb_limit(local)
+                    && !s.thumbs.known(side, &path, e);
+                if ask {
+                    want.push(ThumbItem {
+                        side,
+                        path,
+                        name: e.name.clone(),
+                        stamp: (e.size, e.mtime),
+                    });
+                }
+            }
+            // What the other pane waits for stays wanted; what scrolled away
+            // in this one does not.
+            s.thumbs.asked.insert(side, want);
+            let items = s.thumbs.asked.values().flatten().cloned().collect();
+            fx.push(FmEffect::Thumbs { id, items });
+        }
+        FmMsg::Thumb { item, image, .. } => {
+            if let Some(v) = s.thumbs.asked.get_mut(&item.side) {
+                v.retain(|x| x.path != item.path);
+            }
+            s.thumbs.put(item, image);
         }
         FmMsg::Copy { from, names, .. } => {
             if names.is_empty() || s.status != Status::Ready {
@@ -3008,8 +3199,7 @@ pub fn update(
             }
             let pane = Pane {
                 path: path.clone(),
-                sort: p.sort,
-                descending: p.descending,
+                look: p.look.clone(),
                 ..Default::default()
             };
             let view = TabView {
@@ -3105,6 +3295,7 @@ pub fn update(
             }
             for n in &names {
                 p.sizes.insert(n.clone(), FolderSize::Counting);
+                p.rev += 1;
             }
             fx.push(FmEffect::Sizes {
                 id,
@@ -3131,6 +3322,7 @@ pub fn update(
                     Err(e) => FolderSize::Failed(e),
                 };
                 p.sizes.insert(name, v);
+                p.rev += 1;
             }
         }
         FmMsg::UsageShow { side, .. } => {
@@ -4365,6 +4557,7 @@ fn listed_away(
         Ok((path, entries)) => {
             p.went_to(nav, &path);
             p.entries = entries;
+            p.rev += 1;
             p.error = None;
             v.path = path;
             let names: BTreeSet<&str> = p.entries.iter().map(|e| e.name.as_str()).collect();
@@ -4642,6 +4835,25 @@ fn after_between(
 
 /// Change the places of a pane's computer and keep them, unless its host was
 /// deleted meanwhile. `f` says whether anything changed.
+/// Another view for a pane, remembered for its folder (#260).
+fn set_look(
+    s: &mut FileSession,
+    side: Side,
+    mut look: Look,
+    places: &mut BTreeMap<String, Places>,
+    host_entry: &dyn Fn(&str) -> Option<HostEntry>,
+    fx: &mut Vec<FmEffect>,
+) {
+    look.icon = look.icon.clamp(view::ICON_MIN, view::ICON_MAX);
+    let path = s.pane(side).path.clone();
+    s.pane_mut(side).look = look.clone();
+    if !path.is_empty() {
+        change_places(s, side, places, host_entry, fx, |p| {
+            p.views.set(&path, &look)
+        });
+    }
+}
+
 fn change_places(
     s: &FileSession,
     side: Side,
@@ -5179,6 +5391,11 @@ fn msg_id(m: &FmMsg) -> FmId {
         | TabMove { id, .. }
         | SearchShow { id, .. }
         | CalcSizes { id, .. }
+        | Look { id, .. }
+        | LookReset { id, .. }
+        | ThumbsOn { id, .. }
+        | ThumbsWant { id, .. }
+        | Thumb { id, .. }
         | ArchiveOpen { id, .. }
         | ArchiveOpened { id, .. }
         | ArchiveClose { id, .. }
