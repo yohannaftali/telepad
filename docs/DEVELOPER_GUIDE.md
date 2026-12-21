@@ -22,32 +22,32 @@ repository root; names are the real ones in the code.
 ## Crates
 
 ```
-telepad-gui ──► telepad-app ──► telepad-core ◄── telepad-check
-     └──────────────────────────────►┘
+telepad-gui ──► telepad-runtime ──► telepad-app ──► telepad-core ◄── telepad-check
 ```
 
-The workspace (`Cargo.toml`, `[workspace] members`) has four crates. Arrows are the only
-allowed dependencies. Each crate has its own page with its modules, rules, how the others use
+The workspace (`Cargo.toml`, `[workspace] members`) has five crates. Arrows are the only
+allowed dependencies (a crate may also use those further right). Each crate has its own page with its modules, rules, how the others use
 it and how to extend it:
 
 | Crate | Builds | What lives there | Rules | Details |
 |---|---|---|---|---|
 | `telepad-core` | library | everything that touches the outside world or is pure domain logic: ssh, the collection script and its parsers, SQLite stores, the database client, SFTP, the Portainer client, key formats, `platform.rs` | no GUI; OS-specific code only in `platform.rs` | [docs/crates/telepad-core.md](crates/telepad-core.md) |
 | `telepad-app` | library | the state and all behaviour: `State { model, drafts }`, `Msg`, `Effect`, `update()` | no GUI, no I/O, no outside libraries, time is a parameter | [docs/crates/telepad-app.md](crates/telepad-app.md) |
-| `telepad-gui` | `telepad` | egui views, the runtime that executes effects, shared widgets, the table component, the editor | views never do I/O | [docs/crates/telepad-gui.md](crates/telepad-gui.md) |
+| `telepad-runtime` | library | the runtime: executes effects, for any window (`trait Window`) | no GUI toolkit; changes no state | [docs/crates/telepad-runtime.md](crates/telepad-runtime.md) |
+| `telepad-gui` | `telepad` | egui views, shared widgets, the table component, the editor | views never do I/O | [docs/crates/telepad-gui.md](crates/telepad-gui.md) |
 | `telepad-check` | `telepad-check` | a headless CLI over `telepad-core`: collect once as text / JSON, update check, Log info, My Computer, Portainers | read-only | [docs/crates/telepad-check.md](crates/telepad-check.md) |
 
 `cargo build` builds the two binaries (`default-members` = `telepad-gui`, `telepad-check`);
-`cargo test --workspace` tests all four.
+`cargo test --workspace` tests all five.
 
 The rule that keeps this manageable: **all behaviour is in `telepad-app` and testable without
-a window, a network or a disk**; `telepad-gui` only draws and runs effects.
+a window, a network or a disk**; `telepad-runtime` runs effects, `telepad-gui` only draws.
 
 **Outside libraries** — eframe / egui, egui_extras, arboard, rfd, regex, rusqlite, rustls,
 keyring, the database drivers, the export and key-format crates — are each described in
 [DEPENDENCIES.md](DEPENDENCIES.md): what it is, which crate and modules use it, when it runs,
-why Telepad uses it and how (features, API, rules). GUI libraries stay in `telepad-gui`,
-`telepad-app` has none, and everything else is in `telepad-core`. A PR that adds a library
+why Telepad uses it and how (features, API, rules). GUI libraries stay in `telepad-gui`, file
+dialogs and the clipboard in `telepad-runtime`, `telepad-app` has none, and everything else is in `telepad-core`. A PR that adds a library
 adds its entry there.
 
 ## Model–View–Update
@@ -71,14 +71,14 @@ flowchart LR
 - **`Msg`** (`msg.rs`) is an intent ("user clicked Save") or a result ("hosts loaded").
 - **`Effect`** is work for the outside world ("save these view settings", "read this
   Portainer"). `update()` returns them; it never performs them.
-- **The runtime** (`crates/telepad-gui/src/runtime.rs`) executes effects. Quick ones return
+- **The runtime** (`crates/telepad-runtime/src/lib.rs`, #274) executes effects. Quick ones return
   the next `Msg` at once (`Runtime::run` → `Option<Msg>`); slow ones go to
-  `Runtime::background`, a thread that sends its `Msg` back over a channel and asks egui to
-  repaint. `Runtime::frame` drains the channel at the start of every frame. The UI thread
+  `Runtime::background`, a thread that sends its `Msg` back over a channel and asks the
+  window to repaint (`Window::repaint`). `Runtime::frame` drains the channel at the start of every frame. The UI thread
   never waits on ssh or the network (the only blocking call allowed is a native file
   dialog, opened by the runtime).
 
-The loop itself is short (`crates/telepad-gui/src/app.rs` and `runtime.rs`):
+The loop itself is short (`crates/telepad-gui/src/app.rs` and `telepad-runtime`):
 
 ```rust
 // app.rs, every frame
@@ -89,7 +89,7 @@ for msg in msgs {
     self.runtime.dispatch(&mut self.state, msg);
 }
 
-// runtime.rs
+// telepad-runtime
 pub fn dispatch(&mut self, state: &mut State, msg: Msg) {
     let mut queue = VecDeque::from([msg]);
     while let Some(msg) = queue.pop_front() {
@@ -111,7 +111,7 @@ called from the main `update()`.
 ## Adding a feature, end to end
 
 The checklist in `AGENTS.md` is: add the `Msg` (and `Effect` if it needs the outside world)
-→ handle it in `update()` with a test → run the effect in `runtime.rs` → draw or emit it in
+→ handle it in `update()` with a test → run the effect in `telepad-runtime` → draw or emit it in
 a view. Here is a real, small one: the editor colour scheme setting (#183).
 
 **1. State.** The choice is a view setting, saved with the others, so it is a draft and part
@@ -481,7 +481,7 @@ caps; zip entries read in memory, never written to disk).
 
 `crates/telepad-core/src/portainer.rs` is a small, self-contained client; the app side is
 `crates/telepad-app/src/portainer.rs` (pages, Stack page, editor, confirmations) and the runtime
-arm `run_portainer` in `runtime.rs`.
+arm `run_portainer` in `telepad-runtime`.
 
 ```mermaid
 sequenceDiagram
@@ -634,6 +634,7 @@ its `collect` / `apply_store` / `preview` lines and a round-trip test.
 | Parsers against captured output | `crates/telepad-core/src/parse.rs` + `tests/fixtures/` | `cargo test -p telepad-core` |
 | Pure helpers (filters, indentation, key formats, SQL quoting) | next to the code, `#[cfg(test)]` | `cargo test --workspace` |
 | GUI facts that matter (contrast of every theme and scheme, glyph coverage) | `widgets.rs`, `editor_theme.rs`, `icons.rs` | `cargo test -p telepad-gui` |
+| The runtime without a window, against a live SSH server | `crates/telepad-runtime/src/lib.rs` (`Rig`) | `cargo test -p telepad-runtime live_` with `TELEPAD_TEST_SSH` |
 | Live services | env vars: `TELEPAD_TEST_SSH` (the `tests/sshd` lab image), `TELEPAD_TEST_MYSQL`, `TELEPAD_TEST_PG`, `TELEPAD_TEST_KEYGEN`, … | `cargo test` with the variable set |
 
 `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and

@@ -1,5 +1,5 @@
-//! Executes [`Effect`]s and turns their results into [`Msg`]s. This is the
-//! only GUI code that touches the database, ssh, the network, files, the
+//! Executes [`Effect`]s and turns their results into [`Msg`]s, for any
+//! [`Window`] (#274: no GUI toolkit in here). Nothing else in the app touches the database, ssh, the network, files, the
 //! clipboard or the OS. Slow work (collection, update check/download) runs on
 //! background threads; the rest is quick and runs inline.
 
@@ -11,7 +11,6 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use eframe::egui;
 use telepad_app::db::{DbEffect, DbId, DbJob, DbMsg};
 use telepad_app::editor::{EdMsg, Load};
 use telepad_app::files::{FileOp, FmEffect, FmId, FmMsg, Mode, Side};
@@ -30,8 +29,23 @@ use telepad_core::{Workspace, config, open_workspace, platform};
 
 const WORKERS: usize = 12;
 
+/// What the runtime needs from the window that shows Telepad. Called from any
+/// thread, so none of it may wait for the window.
+pub trait Window: Send + Sync {
+    /// Something changed: call [`Runtime::frame`] and draw soon.
+    fn repaint(&self);
+    /// The window is the one in front.
+    fn focused(&self) -> bool;
+    fn copy_text(&self, text: String);
+    /// Close the window; Telepad ends (its new version has started).
+    fn close(&self);
+    /// Font files a PDF export embeds (#153), in fallback order: those the
+    /// window draws with.
+    fn pdf_fonts(&self) -> Vec<Arc<[u8]>>;
+}
+
 pub struct Runtime {
-    ctx: egui::Context,
+    win: Arc<dyn Window>,
     ws: Option<Workspace>,
     ssh: Option<SshSettings>,
     collector: Option<(Collector, Receiver<collector::Update>)>,
@@ -198,7 +212,7 @@ impl ThumbWorker {
         ssh: SshSettings,
         host: telepad_core::config::HostEntry,
         tx: Sender<Msg>,
-        ctx: egui::Context,
+        win: Arc<dyn Window>,
     ) -> Self {
         use telepad_core::files::{sftp::Sftp, view};
         let want: Arc<(std::sync::Mutex<ThumbQueue>, std::sync::Condvar)> = Default::default();
@@ -252,7 +266,7 @@ impl ThumbWorker {
                     item,
                     image: made,
                 }));
-                ctx.request_repaint();
+                win.repaint();
             }
         });
         Self { want }
@@ -586,7 +600,7 @@ struct DbWorker {
 impl Runtime {
     /// Open the database and start the collector; reports through `state`.
     pub fn start(
-        ctx: egui::Context,
+        win: Arc<dyn Window>,
         state: &mut State,
         cli_config: Option<&str>,
         cli_db: Option<&str>,
@@ -596,7 +610,7 @@ impl Runtime {
     ) -> Self {
         let (tx, rx) = mpsc::channel();
         let mut rt = Self {
-            ctx,
+            win,
             ws: None,
             ssh: None,
             collector: None,
@@ -623,11 +637,11 @@ impl Runtime {
                     cli_history,
                     cli_update_db,
                 ));
-                let repaint = rt.ctx.clone();
+                let repaint = rt.win.clone();
                 rt.collector = Some(Collector::start(
                     ssh.clone(),
                     WORKERS,
-                    Arc::new(move || repaint.request_repaint()),
+                    Arc::new(move || repaint.repaint()),
                 ));
                 let started = Msg::Started {
                     db_path: ws.store.path().to_path_buf(),
@@ -975,7 +989,7 @@ impl Runtime {
             }
             Effect::CopySshCommand(h) => {
                 let s = self.ssh.as_ref()?;
-                self.ctx
+                self.win
                     .copy_text(platform::command_line(&s.ssh_program, &s.args(&h, false)));
                 Some(Msg::Notice("SSH command copied to clipboard".into()))
             }
@@ -1009,11 +1023,11 @@ impl Runtime {
             }
             Effect::ListKeys(hosts) => {
                 let s = self.ssh.clone()?;
-                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                let (tx, win) = (self.tx.clone(), self.win.clone());
                 thread::spawn(move || {
                     authorized_keys::list_all(&s, &hosts, WORKERS, |alias, result| {
                         let _ = tx.send(Msg::AkListed { alias, result });
-                        ctx.request_repaint();
+                        win.repaint();
                     });
                 });
                 None
@@ -1025,7 +1039,7 @@ impl Runtime {
                 group,
             } => {
                 let s = self.ssh.clone()?;
-                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                let (tx, win) = (self.tx.clone(), self.win.clone());
                 thread::spawn(move || {
                     authorized_keys::apply_all(
                         &s,
@@ -1036,7 +1050,7 @@ impl Runtime {
                         WORKERS,
                         |alias, outcome| {
                             let _ = tx.send(Msg::KeyResult { alias, outcome });
-                            ctx.request_repaint();
+                            win.repaint();
                         },
                     );
                 });
@@ -1066,7 +1080,7 @@ impl Runtime {
                 }))
             }
             Effect::CopyText { text, notice } => {
-                self.ctx.copy_text(text);
+                self.win.copy_text(text);
                 Some(Msg::Notice(notice))
             }
             Effect::ExportTable { data, format } => {
@@ -1077,7 +1091,7 @@ impl Runtime {
                     .set_file_name(te::file_name(&data.title, now, format))
                     .add_filter(format.title(), &[format.ext()])
                     .save_file()?;
-                let fonts = pdf_fonts();
+                let fonts = self.win.pdf_fonts();
                 self.background(move || {
                     let generated = format!("Telepad · {} UTC", history::format_utc(now));
                     let refs: Vec<&[u8]> = fonts.iter().map(|f| f.as_ref()).collect();
@@ -1092,7 +1106,7 @@ impl Runtime {
             Effect::OpenFolder(dir) => platform::open_folder(&dir).err().map(Msg::Notice),
             Effect::Relaunch => match relaunch() {
                 Ok(()) => {
-                    self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    self.win.close();
                     None
                 }
                 Err(e) => Some(Msg::Notice(e)),
@@ -1120,7 +1134,7 @@ impl Runtime {
         p.import_legacy(&legacy).map_err(|e| e.to_string())?;
         let loaded = p.load().map_err(|e| e.to_string())?;
         let (wtx, wrx) = mpsc::channel::<WorkspacePrefs>();
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        let (tx, win) = (self.tx.clone(), self.win.clone());
         let handle = thread::spawn(move || {
             while let Ok(mut next) = wrx.recv() {
                 // Only the newest state matters.
@@ -1129,7 +1143,7 @@ impl Runtime {
                 }
                 if let Err(e) = p.save(&next) {
                     let _ = tx.send(Msg::PrefsSaved(Err(e.to_string())));
-                    ctx.request_repaint();
+                    win.repaint();
                 }
             }
         });
@@ -1149,7 +1163,7 @@ impl Runtime {
             .extend(u.permission_warning().map(str::to_string));
         let loaded = u.load(unix_now()).map_err(|e| e.to_string())?;
         let (stx, srx) = mpsc::channel::<StrategyCmd>();
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        let (tx, win) = (self.tx.clone(), self.win.clone());
         let handle = thread::spawn(move || {
             let mut failed = false;
             while let Ok(cmd) = srx.recv() {
@@ -1170,7 +1184,7 @@ impl Runtime {
                 {
                     failed = true;
                     let _ = tx.send(Msg::Notice(format!("Cannot write update.db: {e}")));
-                    ctx.request_repaint();
+                    win.repaint();
                 }
             }
         });
@@ -1204,7 +1218,7 @@ impl Runtime {
         self.permission_notes
             .extend(h.permission_warning().map(str::to_string));
         let (htx, hrx) = mpsc::channel::<HistCmd>();
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        let (tx, win) = (self.tx.clone(), self.win.clone());
         let handle = thread::spawn(move || {
             let mut failed = false;
             while let Ok(cmd) = hrx.recv() {
@@ -1215,7 +1229,7 @@ impl Runtime {
                         {
                             failed = true;
                             let _ = tx.send(Msg::Notice(format!("Cannot write the history: {e}")));
-                            ctx.request_repaint();
+                            win.repaint();
                         }
                     }
                     HistCmd::Load(scope, reply) => {
@@ -1227,12 +1241,12 @@ impl Runtime {
                             HistReply::Db(id) => Msg::Db(DbMsg::LogLoaded { id, result }),
                         };
                         let _ = tx.send(msg);
-                        ctx.request_repaint();
+                        win.repaint();
                     }
                     HistCmd::Clear(scope) => {
                         if let Err(e) = h.clear(&scope) {
                             let _ = tx.send(Msg::Notice(format!("Cannot clear the history: {e}")));
-                            ctx.request_repaint();
+                            win.repaint();
                         }
                     }
                 }
@@ -1280,13 +1294,13 @@ impl Runtime {
     fn run_mykeys(&mut self, e: telepad_app::mykeys::MkEffect) -> Option<Msg> {
         use telepad_app::mykeys::{MkEffect, MkMsg};
         use telepad_core::local_keys;
-        let send = |tx: Sender<Msg>, ctx: egui::Context, m: MkMsg| {
+        let send = |tx: Sender<Msg>, win: Arc<dyn Window>, m: MkMsg| {
             let _ = tx.send(Msg::MyKeys(m));
-            ctx.request_repaint();
+            win.repaint();
         };
         match e {
             MkEffect::Scan { extra } => {
-                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                let (tx, win) = (self.tx.clone(), self.win.clone());
                 thread::spawn(move || {
                     let dir = telepad_core::expand_home("~/.ssh");
                     let extra: Vec<std::path::PathBuf> = extra
@@ -1296,7 +1310,7 @@ impl Runtime {
                     let keys = local_keys::scan(&dir, &extra);
                     send(
                         tx,
-                        ctx,
+                        win,
                         MkMsg::Loaded {
                             dir,
                             user_host: telepad_core::platform::user_at_host(),
@@ -1312,7 +1326,7 @@ impl Runtime {
                 comment,
                 pass,
             } => {
-                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                let (tx, win) = (self.tx.clone(), self.win.clone());
                 thread::spawn(move || {
                     let r = local_keys::generate(kind, &path, &comment, pass.expose());
                     if let Ok((_, Some(w))) = &r {
@@ -1320,7 +1334,7 @@ impl Runtime {
                             "Key created, but its permissions could not be narrowed: {w}"
                         )));
                     }
-                    send(tx, ctx, MkMsg::Generated(r.map(|(p, _)| p)));
+                    send(tx, win, MkMsg::Generated(r.map(|(p, _)| p)));
                 });
                 None
             }
@@ -1343,7 +1357,7 @@ impl Runtime {
                 let Some(dest) = dialog.save_file() else {
                     return Some(Msg::MyKeys(MkMsg::Converted(Err("Not saved".into()))));
                 };
-                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                let (tx, win) = (self.tx.clone(), self.win.clone());
                 thread::spawn(move || {
                     let r = local_keys::convert_file(
                         &source,
@@ -1353,7 +1367,7 @@ impl Runtime {
                         &dest,
                         &user_id,
                     );
-                    send(tx, ctx, MkMsg::Converted(r));
+                    send(tx, win, MkMsg::Converted(r));
                 });
                 None
             }
@@ -1440,7 +1454,7 @@ impl Runtime {
                 limit,
             } => {
                 let ssh = self.ssh.clone()?;
-                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                let (tx, win) = (self.tx.clone(), self.win.clone());
                 let w = self.files.get_mut(&id)?;
                 let local = side == Side::Local || w.host.is_local();
                 let host = w.host.clone();
@@ -1465,7 +1479,7 @@ impl Runtime {
                                 seq: job.seq,
                                 result: r.map(Arc::new),
                             }));
-                            ctx.request_repaint();
+                            win.repaint();
                         }
                     });
                     PreviewWorker { jobs, latest }
@@ -1504,11 +1518,11 @@ impl Runtime {
                 w.search = Some(cancel.clone());
                 let host = w.host.clone();
                 let local = side == Side::Local || host.is_local();
-                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                let (tx, win) = (self.tx.clone(), self.win.clone());
                 thread::spawn(move || {
                     let send = |m: FmMsg| {
                         let _ = tx.send(fm(m));
-                        ctx.request_repaint();
+                        win.repaint();
                     };
                     let now = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
@@ -1527,11 +1541,11 @@ impl Runtime {
             }
             FmEffect::Thumbs { id, items } => {
                 let ssh = self.ssh.clone()?;
-                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                let (tx, win) = (self.tx.clone(), self.win.clone());
                 let w = self.files.get_mut(&id)?;
                 let host = w.host.clone();
                 let t =
-                    (w.thumbs).get_or_insert_with(|| ThumbWorker::start(id, ssh, host, tx, ctx));
+                    (w.thumbs).get_or_insert_with(|| ThumbWorker::start(id, ssh, host, tx, win));
                 if let Ok(mut q) = t.want.0.lock() {
                     q.items = items.into();
                 }
@@ -1549,7 +1563,7 @@ impl Runtime {
                 let cancel = restart(&mut w.sizes);
                 let host = w.host.clone();
                 let local = side == Side::Local || host.is_local();
-                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                let (tx, win) = (self.tx.clone(), self.win.clone());
                 thread::spawn(move || {
                     for name in names {
                         let path = telepad_app::files::join(local, &dir, &name);
@@ -1564,7 +1578,7 @@ impl Runtime {
                             result,
                             partial,
                         }));
-                        ctx.request_repaint();
+                        win.repaint();
                     }
                 });
                 None
@@ -1580,15 +1594,15 @@ impl Runtime {
                 let cancel = restart(&mut w.usage);
                 let host = w.host.clone();
                 let local = side == Side::Local || host.is_local();
-                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                let (tx, win) = (self.tx.clone(), self.win.clone());
                 thread::spawn(move || {
                     let mut progress = |items| {
                         let _ = tx.send(fm(FmMsg::UsageProgress { id, seq, items }));
-                        ctx.request_repaint();
+                        win.repaint();
                     };
                     let result = scan_usage(&ssh, &host, local, &root, &cancel, &mut progress);
                     let _ = tx.send(fm(FmMsg::UsageDone { id, seq, result }));
-                    ctx.request_repaint();
+                    win.repaint();
                 });
                 None
             }
@@ -1605,11 +1619,11 @@ impl Runtime {
                 let cancel = restart(&mut w.archive);
                 let host = w.host.clone();
                 let local = side == Side::Local || host.is_local();
-                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                let (tx, win) = (self.tx.clone(), self.win.clone());
                 thread::spawn(move || {
                     let send = |m: FmMsg| {
                         let _ = tx.send(fm(m));
-                        ctx.request_repaint();
+                        win.repaint();
                     };
                     let result = (|| {
                         let copy = if local {
@@ -1658,7 +1672,7 @@ impl Runtime {
                 let _ = restart(&mut w.archive);
                 let host = w.host.clone();
                 let local = job.to == Side::Local || host.is_local();
-                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                let (tx, win) = (self.tx.clone(), self.win.clone());
                 thread::spawn(move || {
                     let result = (|| {
                         let mut p = archive::plan(&job.index, &job.inside, &job.picked, local)?;
@@ -1675,7 +1689,7 @@ impl Runtime {
                         Ok(p)
                     })();
                     let _ = tx.send(fm(FmMsg::ArchivePlanned { id, result }));
-                    ctx.request_repaint();
+                    win.repaint();
                 });
                 None
             }
@@ -1693,7 +1707,7 @@ impl Runtime {
                 let host = w.host.clone();
                 let side = job.to;
                 let local = side == Side::Local || host.is_local();
-                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                let (tx, win) = (self.tx.clone(), self.win.clone());
                 thread::spawn(move || {
                     let file = std::path::PathBuf::from(&job.local);
                     let pw = password.as_ref().map(|p| p.expose());
@@ -1718,7 +1732,7 @@ impl Runtime {
                             &mut |done| {
                                 if last.elapsed().as_millis() > 200 {
                                     let _ = tx.send(fm(FmMsg::ArchiveProgress { id, side, done }));
-                                    ctx.request_repaint();
+                                    win.repaint();
                                     last = std::time::Instant::now();
                                 }
                             },
@@ -1726,7 +1740,7 @@ impl Runtime {
                     })();
                     drop(password);
                     let _ = tx.send(fm(FmMsg::ArchiveDone { id, result }));
-                    ctx.request_repaint();
+                    win.repaint();
                 });
                 None
             }
@@ -1744,7 +1758,7 @@ impl Runtime {
                 let cancel = restart(&mut w.archive);
                 let host = w.host.clone();
                 let local = side == Side::Local || host.is_local();
-                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                let (tx, win) = (self.tx.clone(), self.win.clone());
                 thread::spawn(move || {
                     let result = (|| {
                         let mut src = archive_end(&ssh, &host, local)?;
@@ -1760,7 +1774,7 @@ impl Runtime {
                         let mut progress = |done| {
                             if last.elapsed().as_millis() > 200 {
                                 let _ = tx.send(fm(FmMsg::ArchiveProgress { id, side, done }));
-                                ctx.request_repaint();
+                                win.repaint();
                                 last = std::time::Instant::now();
                             }
                         };
@@ -1808,7 +1822,7 @@ impl Runtime {
                         name,
                         result,
                     }));
-                    ctx.request_repaint();
+                    win.repaint();
                 });
                 None
             }
@@ -1838,7 +1852,7 @@ impl Runtime {
                 let cancel = restart(&mut w.checksum);
                 let host = w.host.clone();
                 let local = side == Side::Local || host.is_local();
-                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                let (tx, win) = (self.tx.clone(), self.win.clone());
                 thread::spawn(move || {
                     let result = if local {
                         checksum::local(&path, &cancel, &mut |_| {})
@@ -1861,7 +1875,7 @@ impl Runtime {
                         })
                     };
                     let _ = tx.send(fm(FmMsg::Checksummed { id, path, result }));
-                    ctx.request_repaint();
+                    win.repaint();
                 });
                 None
             }
@@ -1943,7 +1957,7 @@ impl Runtime {
                         c.store(true, Ordering::Relaxed);
                     }
                 }
-                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                let (tx, win) = (self.tx.clone(), self.win.clone());
                 let (h2, s2) = (host.clone(), ssh.clone());
                 let both_local = host.is_local();
                 self.background(move || {
@@ -1960,7 +1974,7 @@ impl Runtime {
                 thread::spawn(move || {
                     let send = |m: Msg| {
                         let _ = tx.send(m);
-                        ctx.request_repaint();
+                        win.repaint();
                     };
                     let local_home = cf::local_home();
                     // SFTP first; hosts without an SFTP server get the sh / scp fallback.
@@ -2164,11 +2178,11 @@ impl Runtime {
                 let (ssh, cancel, host) = self.transfer_setup(id, tid)?;
                 let pause = self.pause_flag(id, tid);
                 let all = self.files.get(&id)?.extra.clone();
-                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                let (tx, win) = (self.tx.clone(), self.win.clone());
                 thread::spawn(move || {
                     let send = |m: Msg| {
                         let _ = tx.send(m);
-                        ctx.request_repaint();
+                        win.repaint();
                     };
                     let mut c = match open_remote(&ssh, &host) {
                         Ok(c) => c,
@@ -2285,11 +2299,11 @@ impl Runtime {
             } => {
                 let (ssh, cancel, _) = self.transfer_setup(id, tid)?;
                 let pause = self.pause_flag(id, tid);
-                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                let (tx, win) = (self.tx.clone(), self.win.clone());
                 thread::spawn(move || {
                     let send = |m: Msg| {
                         let _ = tx.send(m);
-                        ctx.request_repaint();
+                        win.repaint();
                     };
                     let result = open_remote(&ssh, &from)
                         .and_then(|a| open_remote(&ssh, &to).map(|b| (a, b)))
@@ -2444,7 +2458,7 @@ impl Runtime {
             }
             FmEffect::Notify { title, body } => {
                 // Only when Telepad is not the window in front.
-                if !self.ctx.input(|i| i.focused) {
+                if !self.win.focused() {
                     thread::spawn(move || telepad_core::platform::notify(&title, &body));
                 }
                 None
@@ -2765,11 +2779,11 @@ impl Runtime {
                     old.stop.store(true, Ordering::Relaxed);
                     cancel(&old.cancel);
                 }
-                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                let (tx, win) = (self.tx.clone(), self.win.clone());
                 thread::spawn(move || {
                     let send = |m: Msg| {
                         let _ = tx.send(m);
-                        ctx.request_repaint();
+                        win.repaint();
                     };
                     if use_saved_password {
                         match secret::load(&profile.key) {
@@ -3135,7 +3149,7 @@ impl Runtime {
                     Err(e) => return msg(CfgMsg::Exported(Err(e))),
                 };
                 // History can be large: read and zip off the UI thread.
-                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                let (tx, win) = (self.tx.clone(), self.win.clone());
                 thread::spawn(move || {
                     let r = (|| {
                         let h = if history {
@@ -3151,7 +3165,7 @@ impl Runtime {
                         Ok(Some(path))
                     })();
                     let _ = tx.send(Msg::Config(CfgMsg::Exported(r)));
-                    ctx.request_repaint();
+                    win.repaint();
                 });
                 None
             }
@@ -3440,7 +3454,7 @@ impl Runtime {
             } => {
                 let ssh = self.ssh.clone()?;
                 let (slots, cancel) = (self.sec_slots.clone(), self.sec_cancel.clone());
-                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                let (tx, win) = (self.tx.clone(), self.win.clone());
                 thread::spawn(move || {
                     {
                         let (m, cv) = &*slots;
@@ -3467,7 +3481,7 @@ impl Runtime {
                             result,
                             at: unix_now(),
                         }));
-                        ctx.request_repaint();
+                        win.repaint();
                     }
                 });
                 None
@@ -3571,26 +3585,12 @@ impl Runtime {
     }
 
     fn background(&self, job: impl FnOnce() -> Msg + Send + 'static) {
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        let (tx, win) = (self.tx.clone(), self.win.clone());
         thread::spawn(move || {
             let _ = tx.send(job());
-            ctx.request_repaint();
+            win.repaint();
         });
     }
-}
-
-/// Fonts a PDF export embeds (#153), in fallback order: egui's text font,
-/// Hack (arrows, symbols), emoji, Phosphor icons.
-fn pdf_fonts() -> Vec<Arc<[u8]>> {
-    let defs = crate::icons::definitions();
-    ["Ubuntu-Light", "Hack", "NotoEmoji-Regular", "phosphor"]
-        .iter()
-        .filter_map(|k| defs.font_data.get(*k))
-        .map(|f| {
-            let b: &[u8] = (*f.font).as_ref();
-            Arc::from(b)
-        })
-        .collect()
 }
 
 /// Ping every host (no SSH), [`WORKERS`] at a time; (alias, ms or no reply).
@@ -4031,38 +4031,18 @@ fn log_portainer(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use telepad_core::table_export::{Format, TableData, render};
 
-    /// A PDF export (#153) embeds the UI's fonts: text, arrows and degree
-    /// signs all have a glyph. `TELEPAD_TEST_PDF_OUT` keeps the file to look at.
-    #[test]
-    fn pdf_export_embeds_the_ui_fonts() {
-        let fonts = super::pdf_fonts();
-        assert!(fonts.len() >= 2, "text font and Hack at least");
-        let t = TableData {
-            title: "Ports in use on web-01".into(),
-            columns: vec![
-                "Port".into(),
-                "Bind".into(),
-                "→ Container".into(),
-                "Temp".into(),
-            ],
-            rows: (0..60)
-                .map(|i| {
-                    vec![
-                        (8000 + i).to_string(),
-                        format!("192.0.2.{i}"),
-                        "443/tcp".into(),
-                        format!("{}.5 °C", 30 + i % 40),
-                    ]
-                })
-                .collect(),
-        };
-        let refs: Vec<&[u8]> = fonts.iter().map(|f| f.as_ref()).collect();
-        let b = render(&t, Format::Pdf, &refs, "Telepad · test").unwrap();
-        assert!(b.starts_with(b"%PDF-"));
-        if let Ok(p) = std::env::var("TELEPAD_TEST_PDF_OUT") {
-            std::fs::write(p, &b).unwrap();
+    struct NoWindow;
+
+    impl Window for NoWindow {
+        fn repaint(&self) {}
+        fn focused(&self) -> bool {
+            true
+        }
+        fn copy_text(&self, _: String) {}
+        fn close(&self) {}
+        fn pdf_fonts(&self) -> Vec<Arc<[u8]>> {
+            vec![]
         }
     }
 
@@ -4088,7 +4068,7 @@ mod tests {
             let p = |n: &str| Some(dir.join(n).display().to_string());
             let mut st = State::default();
             let rt = Runtime::start(
-                egui::Context::default(),
+                Arc::new(NoWindow),
                 &mut st,
                 Some(config),
                 p("t.db").as_deref(),

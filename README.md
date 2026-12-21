@@ -378,7 +378,7 @@ Read it when you want to know what a button does, what a message means, or how t
 
 **Link:** [docs/DEVELOPER_GUIDE.md](docs/DEVELOPER_GUIDE.md) · **For:** developers changing the code
 
-The walk-through of how Telepad is built. It shows the four crates and the one rule that keeps
+The walk-through of how Telepad is built. It shows the five crates and the one rule that keeps
 them manageable (all behaviour is in `telepad-app`, testable without a window, network or disk),
 explains Model–View–Update with a real feature traced end to end, and then the parts that are
 not plain egui: inner windows and workspaces, the shared table component (sort, filter row,
@@ -391,7 +391,8 @@ change anything.
 ### Crate pages
 
 **Links:** [telepad-core](docs/crates/telepad-core.md) · [telepad-app](docs/crates/telepad-app.md) ·
-[telepad-gui](docs/crates/telepad-gui.md) · [telepad-check](docs/crates/telepad-check.md) ·
+[telepad-runtime](docs/crates/telepad-runtime.md) · [telepad-gui](docs/crates/telepad-gui.md) ·
+[telepad-check](docs/crates/telepad-check.md) ·
 **For:** developers working inside one crate
 
 One page per workspace crate, all in the same shape: what the crate is and what it may depend
@@ -404,8 +405,9 @@ it is tested.
   crates.
 - **telepad-app** — the state and all behaviour (`State`, `Msg`, `Effect`, `update()`), the
   per-feature models and their tests; no GUI, no I/O, no outside libraries.
-- **telepad-gui** — the `telepad` executable: the eframe window, the runtime that runs effects on
-  threads, the views, the table component, widgets and themes.
+- **telepad-runtime** — runs the effects (database, ssh, files, dialogs) on threads, for any window;
+  no GUI toolkit.
+- **telepad-gui** — the `telepad` executable: the eframe window, the views, the table component, widgets and themes.
 - **telepad-check** — the headless `telepad-check` command: every command, its exit codes and how
   to add one.
 

@@ -5879,14 +5879,23 @@ dependencies = [
 name = "telepad-gui"
 version = "0.10.0"
 dependencies = [
- "arboard",
  "eframe",
  "egui_extras",
  "pulldown-cmark",
+ "telepad-app",
+ "telepad-core",
+ "telepad-runtime",
+ "winresource",
+]
+
+[[package]]
+name = "telepad-runtime"
+version = "0.10.0"
+dependencies = [
+ "arboard",
  "rfd",
  "telepad-app",
  "telepad-core",
- "winresource",
 ]
 
 [[package]]

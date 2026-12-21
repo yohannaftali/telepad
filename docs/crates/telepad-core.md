@@ -13,7 +13,7 @@ outside libraries: [DEPENDENCIES.md](../DEPENDENCIES.md)
 | | |
 |---|---|
 | Kind | library (`telepad_core`) |
-| Used by | [`telepad-app`](telepad-app.md) (types only), [`telepad-gui`](telepad-gui.md) (runtime calls it), [`telepad-check`](telepad-check.md) |
+| Used by | [`telepad-app`](telepad-app.md) (types only), [`telepad-runtime`](telepad-runtime.md) (calls it), [`telepad-gui`](telepad-gui.md) (types and helpers), [`telepad-check`](telepad-check.md) |
 | Depends on | std and outside libraries only — **no GUI toolkit, no other Telepad crate** |
 | Size | ~30 000 lines, 40+ modules |
 | Tests | `cargo test -p telepad-core` (parsers against `tests/fixtures/`, pure helpers next to the code, live tests behind env vars) |
@@ -109,7 +109,7 @@ outside libraries: [DEPENDENCIES.md](../DEPENDENCIES.md)
 - **[telepad-app](telepad-app.md)** only uses its *types* (`HostEntry`, `HostReport`,
   `collector::Job`, `db::DbTarget`, `files::Entry`, …) and pure functions (validation, SQL
   building, filters). It never calls the I/O functions — it returns an `Effect` instead.
-- **[telepad-gui](telepad-gui.md)**'s `runtime.rs` calls the I/O functions on threads and
+- **[telepad-runtime](telepad-runtime.md)** calls the I/O functions on threads and
   turns the results into `Msg`s.
 - **[telepad-check](telepad-check.md)** calls the same functions directly and prints.
 
@@ -117,9 +117,9 @@ A typical call chain, collecting one host:
 
 ```
 telepad-app  update(Msg::Tick)        → Effect::Collect(jobs)
-telepad-gui  runtime                  → collector::Collector::enqueue(jobs)  (worker pool)
+telepad-runtime  dispatch             → collector::Collector::enqueue(jobs)  (worker pool)
 telepad-core collector                → ssh … sh -s < script.sh → parse::* → HostReport
-telepad-gui  runtime.frame()          ← collector::Update            → Msg::Collected
+telepad-runtime  frame()              ← collector::Update            → Msg::Collected
 telepad-app  update(Msg::Collected)   → model.hosts[alias].report = …
 ```
 

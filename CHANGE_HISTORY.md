@@ -2,6 +2,12 @@
 
 Newest first.
 
+## [2026-12-21] — refactor(runtime): the runtime in its own crate, without egui (#274)
+- `crates/telepad-gui/src/runtime.rs` is now `crates/telepad-runtime/src/lib.rs`; the window behind it is `trait Window` (repaint, focused, copy_text, close, pdf_fonts), for egui in `telepad-gui/src/window.rs`. `rfd` and `arboard` moved along. Nothing changes for the user.
+- CI: `files-live` now also runs the runtime's live tests (undo, move, preview, thumbnails, transfer queue); until now they ran only by hand.
+- Owner decisions on #273: look, components and speed all count; new window features and releases wait for the whole migration; Linux without a graphics driver is a must.
+- Verified: fmt, clippy, all workspace tests, live tests against the lab, the real window on Windows.
+
 ## [2026-12-21] — Study: GPUI as the user interface
 - `docs/studies/gpui.md`: a prototype ran `telepad-app` unchanged behind a gpui-kit window; measurements, gaps, risks, order.
 - Issues #273 (overview), #274 (runtime without egui), #275 (trial window and go / stop gate) created on GitHub. The later steps get their issues after a go.

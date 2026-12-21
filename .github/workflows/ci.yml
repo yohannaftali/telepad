@@ -84,3 +84,5 @@ jobs:
           echo "TELEPAD_TEST_SSH=$RUNNER_TEMP/config|lab2223|lab2224" >> "$GITHUB_ENV"
           echo "TELEPAD_TEST_SSH2=lab2225" >> "$GITHUB_ENV"
       - run: cargo test -p telepad-core --locked files::live_tests -- --nocapture
+      # The runtime's file windows without a window (#274).
+      - run: cargo test -p telepad-runtime --locked live_ -- --nocapture

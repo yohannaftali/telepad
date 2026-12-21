@@ -18,10 +18,9 @@ path = "src/main.rs"
 pulldown-cmark = { version = "0.13.6", default-features = false }
 telepad-core.workspace = true
 telepad-app.workspace = true
+telepad-runtime.workspace = true
 eframe.workspace = true
 egui_extras.workspace = true
-rfd.workspace = true
-arboard.workspace = true
 
 [target."cfg(windows)".build-dependencies]
 winresource = "0.1.34"

@@ -13,7 +13,7 @@ outside libraries: [DEPENDENCIES.md](../DEPENDENCIES.md)
 | | |
 |---|---|
 | Kind | library (`telepad_app`) |
-| Used by | [`telepad-gui`](telepad-gui.md) |
+| Used by | [`telepad-runtime`](telepad-runtime.md), [`telepad-gui`](telepad-gui.md) |
 | Depends on | [`telepad-core`](telepad-core.md) only — **no outside libraries at all** |
 | Size | ~26 000 lines, about half of them behaviour tests |
 | Tests | `cargo test -p telepad-app` |
@@ -77,7 +77,7 @@ assert!(fx.iter().any(|e| matches!(e, Effect::Files(FmEffect::Connect { .. }))))
 In the real app:
 
 1. A view returns `Msg::Files(FmMsg::Open(alias))` from a button click.
-2. `telepad-gui`'s runtime calls `update()`, which opens the inner window in the `Workspace`,
+2. `telepad-runtime` calls `update()`, which opens the inner window in the `Workspace`,
    creates a `FileSession` and returns the effect.
 3. The runtime connects over SFTP on a thread, then dispatches the result `Msg`.
 4. `update()` stores the listing; the next frame draws it.
@@ -87,7 +87,7 @@ In the real app:
 1. Add the `Msg` (and an `Effect` if it needs the outside world) in `msg.rs` or the
    feature's own enum.
 2. Handle it in `update()` and write a test in `tests_*.rs`.
-3. Run the effect in [`telepad-gui`'s runtime](telepad-gui.md#runtime).
+3. Run the effect in [`telepad-runtime`](telepad-runtime.md#adding-an-effect).
 4. Draw it / emit the `Msg` from a view.
 
 The [developer guide](../DEVELOPER_GUIDE.md#adding-a-feature-end-to-end) walks through a full

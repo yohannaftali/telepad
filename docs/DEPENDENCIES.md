@@ -12,7 +12,8 @@ Every crate Telepad depends on directly, answered the same way (5W 1H):
 Versions are in the workspace [`Cargo.toml`](../Cargo.toml) (`[workspace.dependencies]`) and
 in [`crates/telepad-core/Cargo.toml`](../crates/telepad-core/Cargo.toml). Crate docs:
 [telepad-core](crates/telepad-core.md) · [telepad-app](crates/telepad-app.md) ·
-[telepad-gui](crates/telepad-gui.md) · [telepad-check](crates/telepad-check.md) ·
+[telepad-runtime](crates/telepad-runtime.md) · [telepad-gui](crates/telepad-gui.md) ·
+[telepad-check](crates/telepad-check.md) ·
 [developer guide](DEVELOPER_GUIDE.md).
 
 **Adding a library:** prefer the standard library or a few lines of our own code; when a
@@ -32,8 +33,8 @@ library at all in `telepad-app`), and add an entry here in the same PR.
 | [eframe / egui](#eframe-and-egui) | gui | the window and every widget |
 | [egui_extras](#egui_extras) | gui | table builder, SVG / image loaders |
 | [pulldown-cmark](#pulldown-cmark) | gui | Markdown in the file preview |
-| [rfd](#rfd) | gui | native open / save file dialogs |
-| [arboard](#arboard) | gui | system clipboard |
+| [rfd](#rfd) | runtime | native open / save file dialogs |
+| [arboard](#arboard) | runtime | system clipboard |
 | [rusqlite](#rusqlite) | core | `telepad.db`, `preference.db`, `history.db`, `update.db` |
 | [serde / serde_json](#serde-and-serde_json) | core, check | JSON import / export, `--json`, Portainer API, saved facts |
 | [image / resvg](#image-and-resvg) | core | pictures in the file preview |
@@ -81,7 +82,7 @@ and `known_hosts` work exactly as in their terminal.
 - **Who:** `telepad-gui` only.
 - **Where:** `app.rs` (`eframe::run_native`, `NativeOptions`, `ViewportBuilder`, window icon,
   `on_exit`), every file in `views/`, `table.rs`, `widgets.rs`, `editor_theme.rs`, `icons.rs`
-  (fonts), `runtime.rs` (`egui::Context::request_repaint` from threads).
+  (fonts), `window.rs` (`egui::Context::request_repaint` from the runtime's threads).
 - **When:** all the time — every page, inner window, dialog, table and the editor is egui.
 - **Why:** a single native executable with no web runtime, no C++ toolkit and no installer
   needs; the same code on Windows, macOS and Linux; immediate mode fits MVU well — the view is
@@ -121,8 +122,8 @@ and `known_hosts` work exactly as in their terminal.
 
 - **What:** "Rust File Dialog" — the operating system's native open / save / folder dialogs
   (Windows common dialogs, macOS `NSOpenPanel`, GTK / portal on Linux).
-- **Who:** `telepad-gui`.
-- **Where:** `runtime.rs` only (`rfd::FileDialog::new()…pick_file()` / `save_file()`).
+- **Who:** `telepad-runtime`.
+- **Where:** `src/lib.rs` (`rfd::FileDialog::new()…pick_file()` / `save_file()`).
 - **When:** choosing an IdentityFile, importing / exporting hosts, `.rdp` files, keys,
   database import / export files, table exports, the Host Management config file.
 - **Why:** users expect their own OS dialog (favourites, network drives, recent places);
@@ -134,8 +135,8 @@ and `known_hosts` work exactly as in their terminal.
 ### arboard
 
 - **What:** cross-platform access to the system clipboard (text and images).
-- **Who:** `telepad-gui`.
-- **Where:** `runtime.rs` (`arboard::Clipboard::new()`, `set_text`, `get_text`).
+- **Who:** `telepad-runtime`.
+- **Where:** `src/lib.rs` (`arboard::Clipboard::new()`, `set_text`, `get_text`).
 - **When:** copy buttons (Copy as JSON from a table, copy paths in the file window, copy a
   key in My keys) and "Paste from clipboard" buttons (pasted host import, #42).
 - **Why:** Ctrl+C / Ctrl+V inside text fields go through eframe's `clipboard` feature (#71),
@@ -487,7 +488,7 @@ and `known_hosts` work exactly as in their terminal.
   with the helper travels gzip + base64 so it fits a Windows command line).
 - **Why:** a small PDF with exactly the UI's fonts (so every character, arrow and icon prints
   the same as on screen) without a PDF engine, a browser or a system font lookup.
-- **How:** the GUI passes the fonts it already uses (`runtime::pdf_fonts`: Ubuntu-Light, Hack,
+- **How:** the GUI passes the fonts it already uses (`Window::pdf_fonts`, in `telepad-gui/src/window.rs`: Ubuntu-Light, Hack,
   Noto Emoji, Phosphor). `ttf-parser` gives glyph ids and widths for each character (first font
   that has it), `pdf-writer` writes A4 / landscape pages with the header repeated, embedded
   CID fonts with a ToUnicode map (text can be copied out of the PDF), and `miniz_oxide`

@@ -1,0 +1,13 @@
+[package]
+name = "telepad-runtime"
+description = "Runs Telepad's effects (database, ssh, files, dialogs, updates) for any window (no GUI toolkit)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+telepad-core.workspace = true
+telepad-app.workspace = true
+rfd.workspace = true
+arboard.workspace = true
