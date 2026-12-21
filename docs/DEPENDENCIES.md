@@ -35,6 +35,7 @@ library at all in `telepad-app`), and add an entry here in the same PR.
 | [arboard](#arboard) | gui | system clipboard |
 | [rusqlite](#rusqlite) | core | `telepad.db`, `preference.db`, `history.db`, `update.db` |
 | [serde / serde_json](#serde-and-serde_json) | core, check | JSON import / export, `--json`, Portainer API, saved facts |
+| [trash](#trash) | core | Recycle Bin / Trash of this computer |
 | [toml](#toml) | core | application rules of the Security page (#240) |
 | [thiserror](#thiserror) | core | typed error enums |
 | [regex](#regex) | core | editor find / replace; security masking, STIX patterns, log lines |
@@ -165,6 +166,18 @@ and `known_hosts` work exactly as in their terminal.
 - **How:** feature `derive`. Remote JSON (Portainer, Docker) is read into small structs with
   only the fields we need, so unknown fields are ignored and secrets such as stack `Env`
   values are never even parsed.
+
+### trash
+
+- **What:** moves files to the Recycle Bin (Windows), the Trash (macOS) or the freedesktop.org
+  trash (Linux), and takes them out again (not on macOS).
+- **Who:** `telepad-core`.
+- **Where:** `files/trash.rs` only, behind `put` and `restore`.
+- **When:** a delete on this computer in a file window, and its undo (#255).
+- **Why:** each system has its own API for this. Version 5.4.2 leaves an item where it is when the
+  Recycle Bin cannot take it, and says why; the plain Windows calls delete it for good instead.
+- **Watch:** upstream declared 5.4.2 its last release (no further fixes). It is small and MIT
+  licensed; if it has to go, `files/trash.rs` is the only file to change.
 
 ### toml
 

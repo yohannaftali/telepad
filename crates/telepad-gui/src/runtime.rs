@@ -133,27 +133,33 @@ fn run_file_op(
     stop: &AtomicBool,
 ) -> Result<FmOpOut, String> {
     use telepad_core::files::ops::{self, Report};
-    let one = |select: String| {
-        (
-            Report {
-                done: 1,
-                errors: vec![],
-            },
-            Some(select),
-        )
+    let one = |changes, select: String| {
+        let done = Report {
+            done: 1,
+            changes,
+            ..Default::default()
+        };
+        (done, Some(select))
     };
     Ok(match op {
         FileOp::NewFolder { dir, name } => {
-            FmOpOut::Done(ops::new_folder(fs, &dir, &name, local).map(|_| one(name)))
+            FmOpOut::Done(ops::new_folder(fs, &dir, &name, local).map(|c| one(c, name)))
         }
         FileOp::NewFile { dir, name } => {
-            FmOpOut::Done(ops::new_file(fs, &dir, &name, local).map(|_| one(name)))
+            FmOpOut::Done(ops::new_file(fs, &dir, &name, local).map(|c| one(c, name)))
         }
         FileOp::Rename { dir, from, to } => {
-            FmOpOut::Done(ops::rename(fs, &dir, &from, &to, local).map(|()| one(to)))
+            FmOpOut::Done(ops::rename(fs, &dir, &from, &to, local).map(|c| one(c, to)))
         }
         FileOp::Delete { dir, items } => {
             FmOpOut::Done(Ok((ops::delete(fs, &dir, &items, stop), None)))
+        }
+        FileOp::Recycle { dir, items } if local => {
+            FmOpOut::Done(Ok((ops::recycle(fs, &dir, &items, stop), None)))
+        }
+        FileOp::Recycle { .. } => return Err("A host has no Recycle Bin".into()),
+        FileOp::Undo { changes, redo } => {
+            FmOpOut::Undone(telepad_core::files::undo::apply(fs, &changes, redo, stop))
         }
         FileOp::Chmod {
             dir,
@@ -248,6 +254,7 @@ type OpDoneResult = Result<(telepad_core::files::ops::Report, Option<String>), S
 
 enum FmOpOut {
     Done(OpDoneResult),
+    Undone(telepad_core::files::ops::Report),
     Measured(Result<Vec<telepad_core::files::ops::Measure>, String>),
 }
 
@@ -1248,6 +1255,7 @@ impl Runtime {
                                 continue;
                             }
                             FileJob::Op(side, op) => {
+                                let undo = matches!(op, FileOp::Undo { .. });
                                 let out = match (on(side), sftp.as_mut()) {
                                     (Side::Local, _) => run_file_op(
                                         &mut telepad_core::files::ops::LocalFs,
@@ -1265,6 +1273,8 @@ impl Runtime {
                                         FmMsg::Measured { id, side, result }
                                     }
                                     Ok(FmOpOut::Done(result)) => FmMsg::OpDone { id, side, result },
+                                    Ok(FmOpOut::Undone(r)) => FmMsg::Undone { id, result: Ok(r) },
+                                    Err(e) if undo => FmMsg::Undone { id, result: Err(e) },
                                     Err(e) => FmMsg::OpDone {
                                         id,
                                         side,
@@ -3180,8 +3190,9 @@ mod tests {
     }
 
     impl Rig {
-        fn new(config: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("telepad-rig-{}", std::process::id()));
+        fn new(config: &str, name: &str) -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("telepad-rig-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             let p = |n: &str| Some(dir.join(n).display().to_string());
@@ -3285,7 +3296,7 @@ mod tests {
         };
         let mut it = v.split('|');
         let (config, one) = (it.next().unwrap(), it.next().unwrap());
-        let mut r = Rig::new(config);
+        let mut r = Rig::new(config, "move");
         let (l, h) = (Side::Local, Side::Remote);
         let work = r.dir.join("work");
         std::fs::create_dir_all(work.join("site/sub")).unwrap();
@@ -3375,6 +3386,102 @@ mod tests {
             });
             assert!(!r.names(id, h).contains(&names));
         }
+        let dir = r.dir.clone();
+        drop(r);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    impl Rig {
+        fn op(&mut self, id: FmId, side: Side, op: telepad_app::files::OpKind, name: &str) {
+            self.send(FmMsg::Ask { id, side, op });
+            self.st.drafts.files.get_mut(&id).unwrap().name = name.into();
+            self.send(FmMsg::Confirm(id));
+            self.settle();
+        }
+
+        fn undo(&mut self, id: FmId, redo: bool) -> Vec<String> {
+            self.send(if redo {
+                FmMsg::Redo(id)
+            } else {
+                FmMsg::Undo(id)
+            });
+            self.settle();
+            let f = self.st.model.files.iter().find(|f| f.id == id).unwrap();
+            f.op_errors.clone()
+        }
+
+        fn settle(&mut self) {
+            self.wait("the operation", |s| {
+                s.model.files.iter().all(|f| {
+                    f.undoing.is_none()
+                        && f.dialog.as_ref().is_none_or(|d| !d.busy)
+                        && !f.local.loading
+                        && !f.remote.loading
+                })
+            });
+        }
+    }
+
+    #[test]
+    fn live_file_windows_undo() {
+        use telepad_app::files::OpKind;
+        let Ok(v) = std::env::var("TELEPAD_TEST_SSH") else {
+            eprintln!("TELEPAD_TEST_SSH not set: skipped");
+            return;
+        };
+        let mut it = v.split('|');
+        let (config, one) = (it.next().unwrap(), it.next().unwrap());
+        let mut r = Rig::new(config, "undo");
+        let h = Side::Remote;
+        let a = r.open(one);
+        let home = r.st.model.files[0].remote_home.clone();
+        r.op(a, h, OpKind::NewFolder, "rig 255");
+        r.go(a, h, &format!("{home}/rig 255"));
+        for n in ["a", "b"] {
+            r.op(a, h, OpKind::NewFile, n);
+        }
+        // Rename, permissions, and two files into a new folder.
+        r.select(a, h, &["a"]);
+        r.op(a, h, OpKind::Rename, "c");
+        r.select(a, h, &["b"]);
+        r.send(FmMsg::Ask {
+            id: a,
+            side: h,
+            op: OpKind::Permissions,
+        });
+        r.st.drafts.files.get_mut(&a).unwrap().mode_text = "600".into();
+        r.send(FmMsg::Confirm(a));
+        r.settle();
+        r.select(a, h, &["b", "c"]);
+        r.op(a, h, OpKind::MoveToNew, "box");
+        assert_eq!(r.names(a, h), ["box"]);
+        let mode = |r: &Rig| {
+            let v = &r.st.model.files[0].remote.entries;
+            v.iter().find(|e| e.name == "b").unwrap().perm.unwrap() & 0o777
+        };
+        assert!(r.undo(a, false).is_empty());
+        assert_eq!((r.names(a, h), mode(&r)), (vec!["b", "c"], 0o600));
+        assert!(r.undo(a, false).is_empty());
+        assert_ne!(mode(&r), 0o600);
+        assert!(r.undo(a, false).is_empty());
+        assert_eq!(r.names(a, h), ["a", "b"]);
+        // Forward again, all of it.
+        for _ in 0..3 {
+            assert!(r.undo(a, true).is_empty());
+        }
+        assert_eq!(r.names(a, h), ["box"]);
+        for _ in 0..3 {
+            assert!(r.undo(a, false).is_empty());
+        }
+        // The new files, then their folder: gone as they came.
+        for _ in 0..2 {
+            assert!(r.undo(a, false).is_empty());
+        }
+        assert!(r.names(a, h).is_empty());
+        r.go(a, h, &home);
+        assert!(r.undo(a, false).is_empty());
+        assert!(!r.names(a, h).contains(&"rig 255"));
+        assert!(r.st.model.files[0].undo.is_empty());
         let dir = r.dir.clone();
         drop(r);
         let _ = std::fs::remove_dir_all(dir);

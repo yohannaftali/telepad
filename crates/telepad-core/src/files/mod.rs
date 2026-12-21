@@ -22,6 +22,8 @@ pub mod sftp;
 pub mod syntax;
 pub mod text;
 pub mod transfer;
+pub mod trash;
+pub mod undo;
 
 use std::path::{Path, PathBuf};
 

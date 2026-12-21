@@ -386,7 +386,8 @@ fn sftp_file_operations_new_rename_chmod_measure_delete() {
         ops::delete(&mut c, &home, &[e], &cancel);
     }
 
-    let base = ops::new_folder(&mut c, &home, "ops ü 'test'", false).unwrap();
+    ops::new_folder(&mut c, &home, "ops ü 'test'", false).unwrap();
+    let base = sftp::join(&home, "ops ü 'test'");
     assert!(
         ops::new_folder(&mut c, &home, "ops ü 'test'", false)
             .unwrap_err()

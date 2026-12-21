@@ -2,6 +2,16 @@
 
 Newest first.
 
+## [2026-12-21] — feat(files): undo / redo and the Recycle Bin (#255)
+- Operations report `undo::Change`s (rename, new folder / file, permissions with each item's old mode, moves by rename, recycled items); `undo::apply` looks at each item first and refuses when it is no longer as left. App: undo / redo list per window, history entries, all panes of that computer listed again.
+- Deletes on this computer go to the Recycle Bin (`files/trash.rs`, crate `trash` 5.4.2); refused items are asked about with the reason; Shift+Del deletes for good.
+- The `trash` crate is unmaintained since its last release; it is used in one file only (docs/DEPENDENCIES.md).
+- Verified: fmt, clippy, all workspace tests; the real Recycle Bin on Windows 11 and the Trash on Linux (`TELEPAD_TEST_TRASH=1`: put, restore, name taken meanwhile, link); undo / redo end to end on a lab host (`live_file_windows_undo`).
+- Not verified: an item the Recycle Bin refuses on a real network drive (behaviour tests only); macOS; by hand in a window.
+
+## [2026-12-21] — Tested and merged: #254 cut, copy, paste, move
+- Merged in #263 (a1e192e); CI green on Windows, macOS and Linux.
+
 ## [2026-12-21] — feat(files): cut, copy, paste, move and duplicate, drop from the file manager (#254)
 - Core `files/between.rs`: plan and run a copy or move between any two computers (this one, hosts over SFTP): rename inside one file system (`statvfs` id, drive or device), else copy to `.telepad-part`, size check, then delete the original; replaced files are set aside until the new one is in place. `ops::move_into_new`.
 - App: shared clipboard (`Clip`), paste of files from the file manager, Duplicate, Move over, drops with a Copy / Move menu, folder moves on a host confirmed, both folders listed again in every open window, history of both hosts.
