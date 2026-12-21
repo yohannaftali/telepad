@@ -7,11 +7,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::{Duration, Instant};
 
-use telepad_core::config::HostEntry;
+use telepad_core::config::{HostEntry, LOCAL_ALIAS};
 use telepad_core::db::human_size;
 use telepad_core::files::compare::{Gone, SyncPlan, SyncRequest};
 use telepad_core::files::edit::Stamp;
 use telepad_core::files::ops::{Measure, Report, check_name};
+use telepad_core::files::places::{Favorite, Places};
 use telepad_core::files::transfer::{Decision, Direction, Event, Item, Options, Source};
 use telepad_core::files::{Entry, Kind, Space, local_join, local_parent, sftp};
 
@@ -48,6 +49,17 @@ pub enum SortCol {
     Owner,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Nav {
+    #[default]
+    New,
+    Back,
+    Forward,
+}
+
+/// Folders kept for Back.
+const HISTORY_MAX: usize = 100;
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Pane {
     /// Absolute folder shown.
@@ -57,11 +69,42 @@ pub struct Pane {
     pub error: Option<String>,
     pub sort: SortCol,
     pub descending: bool,
+    /// Folders shown before and, after Back, those to go forward to (#249).
+    pub back: Vec<String>,
+    pub forward: Vec<String>,
+    /// How the folder being listed was asked for.
+    nav: Nav,
+    /// The favorite being opened, and the last one that could not be.
+    favorite: Option<String>,
+    pub gone: Option<String>,
     /// Room on the drive / file system shown (#250), when it can be read.
     pub space: Option<Space>,
 }
 
 impl Pane {
+    /// The listing of another folder than before arrived.
+    fn went_to(&mut self, nav: Nav, path: &str) {
+        let from = std::mem::replace(&mut self.path, path.to_string());
+        match nav {
+            Nav::Back => drop(self.back.pop()),
+            Nav::Forward => drop(self.forward.pop()),
+            Nav::New => {}
+        }
+        if from.is_empty() || from == path {
+            return;
+        }
+        match nav {
+            Nav::Back => self.forward.push(from),
+            Nav::Forward => self.back.push(from),
+            Nav::New => {
+                self.forward.clear();
+                self.back.push(from);
+                if self.back.len() > HISTORY_MAX {
+                    self.back.remove(0);
+                }
+            }
+        }
+    }
     /// Status row (#250): how many items, and what is selected.
     pub fn status_text(&self, shown: usize, selected: &BTreeSet<String>) -> String {
         let items = |n: usize| format!("{n} item{}", if n == 1 { "" } else { "s" });
@@ -444,8 +487,10 @@ pub struct FileDraft {
     /// Letters typed to jump to a name, and when the last one came.
     pub typed: String,
     pub typed_at: Option<Instant>,
-    /// Folder just left with Up: the cursor goes on it once listed.
-    came_from: BTreeMap<Side, String>,
+    /// Panes whose path is a text box now, not its clickable parts (#249).
+    pub edit_path: BTreeSet<Side>,
+    /// The Edit favorites dialog and its rows.
+    pub fav_form: Option<(Side, Vec<Favorite>)>,
     /// Compare directories (#131) is on, and identical entries are hidden.
     pub compare: bool,
     pub hide_same: bool,
@@ -476,7 +521,6 @@ impl FileDraft {
         self.parent_selected.remove(&side);
         self.anchor.remove(&side);
         self.cursor.remove(&side);
-        self.came_from.remove(&side);
         self.typed.clear();
     }
     /// Select only `name` and put the cursor on it.
@@ -667,18 +711,53 @@ fn names_of(order: &[&str]) -> BTreeSet<String> {
         .collect()
 }
 
-/// Last part of a folder's path.
-fn folder_name(local: bool, path: &str) -> Option<String> {
+/// The parts of a folder's path, each with the folder it stands for (#249).
+pub fn crumbs(local: bool, path: &str) -> Vec<(String, String)> {
     if local {
-        std::path::Path::new(path)
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
+        let mut v: Vec<(String, String)> = std::path::Path::new(path)
+            .ancestors()
+            .filter(|a| !a.as_os_str().is_empty())
+            .map(|a| {
+                let full = a.display().to_string();
+                let name = a.file_name().map(|n| n.to_string_lossy().into_owned());
+                (name.unwrap_or_else(|| full.clone()), full)
+            })
+            .collect();
+        v.reverse();
+        return v;
+    }
+    let mut v = Vec::new();
+    let mut full = String::new();
+    if path.starts_with('/') {
+        v.push(("/".to_string(), "/".to_string()));
+    }
+    for part in path.split('/').filter(|p| !p.is_empty()) {
+        full = format!("{full}/{part}");
+        v.push((part.to_string(), full.clone()));
+    }
+    v
+}
+
+/// Name for a new favorite: the folder's own.
+fn folder_name(local: bool, path: &str) -> String {
+    crumbs(local, path)
+        .pop()
+        .map_or_else(|| path.to_string(), |(n, _)| n)
+}
+
+/// `old` lies below `new`: the folder of `new` on the way to it.
+fn child_towards(local: bool, new: &str, old: &str) -> Option<String> {
+    let (n, o) = (crumbs(local, new), crumbs(local, old));
+    let inside = n.len() < o.len() && n.iter().zip(&o).all(|(a, b)| a.1 == b.1);
+    inside.then(|| o[n.len()].0.clone())
+}
+
+/// The computer a pane shows, as its places are kept by.
+pub fn place_key(s: &FileSession, side: Side) -> &str {
+    if s.local_side(side) {
+        LOCAL_ALIAS
     } else {
-        path.trim_end_matches('/')
-            .rsplit('/')
-            .next()
-            .filter(|n| !n.is_empty())
-            .map(str::to_string)
+        &s.host.alias
     }
 }
 
@@ -742,6 +821,38 @@ pub enum FmMsg {
         id: FmId,
         side: Side,
         result: Result<(String, Vec<Entry>), String>,
+    },
+    /// Back / Forward in a pane's own history (#249).
+    Go {
+        id: FmId,
+        side: Side,
+        back: bool,
+    },
+    OpenFavorite {
+        id: FmId,
+        side: Side,
+        path: String,
+    },
+    AddFavorite {
+        id: FmId,
+        side: Side,
+        path: String,
+    },
+    RemoveFavorite {
+        id: FmId,
+        side: Side,
+        path: String,
+    },
+    /// Open the Edit favorites dialog (names, order, remove).
+    EditFavorites {
+        id: FmId,
+        side: Side,
+    },
+    SaveFavorites(FmId),
+    /// Favorites and visited folders of a computer, from `telepad.db`.
+    PlacesLoaded {
+        alias: String,
+        places: Places,
     },
     /// Room on the file system of a listed folder (#250).
     Space {
@@ -934,6 +1045,11 @@ pub enum FmEffect {
     },
     /// Close both connections.
     Close(FmId),
+    /// Keep a computer's favorites and visited folders in `telepad.db`.
+    SavePlaces {
+        alias: String,
+        places: Places,
+    },
     SavePaths {
         alias: String,
         local: String,
@@ -1000,6 +1116,9 @@ fn list(fx: &mut Vec<FmEffect>, s: &mut FileSession, d: &mut FileDraft, side: Si
     let p = s.pane_mut(side);
     p.loading = true;
     p.error = None;
+    p.nav = Nav::New;
+    p.favorite = None;
+    p.gone = None;
     *d.path_mut(side) = path.clone();
     fx.push(FmEffect::List {
         id: s.id,
@@ -1009,7 +1128,7 @@ fn list(fx: &mut Vec<FmEffect>, s: &mut FileSession, d: &mut FileDraft, side: Si
 }
 
 /// `local`: a path of this computer (see [`FileSession::local_side`]).
-pub(crate) fn join(local: bool, dir: &str, name: &str) -> String {
+pub fn join(local: bool, dir: &str, name: &str) -> String {
     if local {
         local_join(dir, name)
     } else {
@@ -1156,6 +1275,7 @@ pub fn update(
     sessions: &mut Vec<FileSession>,
     drafts: &mut BTreeMap<FmId, FileDraft>,
     next_id: &mut FmId,
+    places: &mut BTreeMap<String, Places>,
     host_entry: &dyn Fn(&str) -> Option<HostEntry>,
     msg: FmMsg,
     now: Instant,
@@ -1268,6 +1388,10 @@ pub fn update(
         fx.push(FmEffect::Connect { id, host });
         return fx;
     }
+    if let FmMsg::PlacesLoaded { alias, places: p } = msg {
+        places.insert(alias, p);
+        return fx;
+    }
     let id = msg_id(&msg);
     let Some(pos) = sessions.iter().position(|s| s.id == id) else {
         return fx;
@@ -1342,6 +1466,7 @@ pub fn update(
         | FmMsg::Discard(_)
         | FmMsg::Background(_)
         | FmMsg::OpenFile { .. }
+        | FmMsg::PlacesLoaded { .. }
         | FmMsg::Close(_)
         | FmMsg::Editor { .. } => {}
         FmMsg::Connected {
@@ -1408,9 +1533,7 @@ pub fn update(
         }
         FmMsg::Up { side, .. } => {
             if let Some(p) = parent(s.local_side(side), &s.pane(side).path) {
-                let left = folder_name(s.local_side(side), &s.pane(side).path);
                 d.clear_selection(side);
-                d.came_from.extend(left.map(|n| (side, n)));
                 list(&mut fx, s, d, side, p);
             }
         }
@@ -1426,26 +1549,87 @@ pub fn update(
             let p = s.pane(side).path.clone();
             list(&mut fx, s, d, side, p);
         }
+        FmMsg::Go { side, back, .. } => {
+            let p = s.pane(side);
+            let to = if back {
+                p.back.last()
+            } else {
+                p.forward.last()
+            };
+            // One step at a time: the next only once this one is shown.
+            if let Some(path) = to.filter(|_| !p.loading).cloned() {
+                d.clear_selection(side);
+                list(&mut fx, s, d, side, path);
+                s.pane_mut(side).nav = if back { Nav::Back } else { Nav::Forward };
+            }
+        }
+        FmMsg::OpenFavorite { side, path, .. } => {
+            d.clear_selection(side);
+            list(&mut fx, s, d, side, path.clone());
+            s.pane_mut(side).favorite = Some(path);
+        }
+        FmMsg::AddFavorite { side, path, .. } => {
+            let name = folder_name(s.local_side(side), &path);
+            change_places(s, side, places, host_entry, &mut fx, |p| {
+                p.add(&name, &path)
+            });
+        }
+        FmMsg::RemoveFavorite { side, path, .. } => {
+            change_places(s, side, places, host_entry, &mut fx, |p| p.remove(&path));
+            let p = s.pane_mut(side);
+            if p.gone.as_ref() == Some(&path) {
+                p.gone = None;
+                p.error = None;
+            }
+        }
+        FmMsg::EditFavorites { side, .. } => {
+            let rows = places.get(place_key(s, side)).map(|p| p.favorites.clone());
+            d.fav_form = Some((side, rows.unwrap_or_default()));
+        }
+        FmMsg::SaveFavorites(_) => {
+            if let Some((side, mut rows)) = d.fav_form.take() {
+                let local = s.local_side(side);
+                for f in &mut rows {
+                    f.name = f.name.trim().to_string();
+                    if f.name.is_empty() {
+                        f.name = folder_name(local, &f.path);
+                    }
+                }
+                change_places(s, side, places, host_entry, &mut fx, |p| {
+                    let changed = p.favorites != rows;
+                    p.favorites = rows;
+                    changed
+                });
+            }
+        }
         FmMsg::Listed { side, result, .. } => {
+            let local = s.local_side(side);
             let p = s.pane_mut(side);
             p.loading = false;
+            let nav = std::mem::take(&mut p.nav);
+            let favorite = p.favorite.take();
             match result {
                 Ok((path, entries)) => {
-                    if p.path != path {
+                    let from = (p.path != path).then(|| {
                         p.space = None;
-                    }
-                    p.path = path.clone();
+                        p.path.clone()
+                    });
+                    p.went_to(nav, &path);
                     p.entries = entries;
                     p.error = None;
-                    *d.path_mut(side) = path;
+                    *d.path_mut(side) = path.clone();
                     let names: BTreeSet<String> =
                         p.entries.iter().map(|e| e.name.clone()).collect();
                     d.selected_mut(side).retain(|n| names.contains(n));
-                    if let Some(n) = d.came_from.remove(&side)
-                        && names.contains(&n)
-                        && d.selected(side).is_empty()
-                    {
-                        d.select_one(side, &n);
+                    if let Some(from) = from {
+                        // Up or back: the cursor on the folder come from.
+                        if let Some(n) = child_towards(local, &path, &from)
+                            && names.contains(&n)
+                            && d.selected(side).is_empty()
+                        {
+                            d.select_one(side, &n);
+                        }
+                        change_places(s, side, places, host_entry, &mut fx, |p| p.visit(&path));
                     }
                 }
                 Err(e) if p.path.is_empty() => {
@@ -1468,6 +1652,13 @@ pub fn update(
                 Err(e) => {
                     // Keep showing the folder that worked; the path bar goes back to it.
                     p.error = Some(e);
+                    p.gone = favorite;
+                    // Back does not try this one again.
+                    match nav {
+                        Nav::Back => drop(p.back.pop()),
+                        Nav::Forward => drop(p.forward.pop()),
+                        Nav::New => {}
+                    }
                     *d.path_mut(side) = p.path.clone();
                 }
             }
@@ -1915,6 +2106,26 @@ pub fn update(
     fx
 }
 
+/// Change the places of a pane's computer and keep them, unless its host was
+/// deleted meanwhile. `f` says whether anything changed.
+fn change_places(
+    s: &FileSession,
+    side: Side,
+    places: &mut BTreeMap<String, Places>,
+    host_entry: &dyn Fn(&str) -> Option<HostEntry>,
+    fx: &mut Vec<FmEffect>,
+    f: impl FnOnce(&mut Places) -> bool,
+) {
+    let alias = place_key(s, side).to_string();
+    let p = places.entry(alias.clone()).or_default();
+    if f(p) && host_entry(&alias).is_some() {
+        fx.push(FmEffect::SavePlaces {
+            alias,
+            places: p.clone(),
+        });
+    }
+}
+
 /// Run a previewed Synchronize plan: one transfer each way (existing files
 /// replaced without asking: the preview showed them), and the deletes.
 fn run_sync(
@@ -2299,7 +2510,8 @@ fn confirm(s: &mut FileSession, d: &FileDraft, fx: &mut Vec<FmEffect>) {
 fn msg_id(m: &FmMsg) -> FmId {
     use FmMsg::*;
     match m {
-        Open(_) | Restore { .. } | OpenFile { .. } => 0,
+        Open(_) | Restore { .. } | OpenFile { .. } | PlacesLoaded { .. } => 0,
+        SaveFavorites(id) => *id,
         Discard(id) | Background(id) | HistoryClear(id) | HistoryExport(id) => *id,
         HistoryLoaded { id, .. } | HistoryOpenFolder { id, .. } => *id,
         Connected { id, .. }
@@ -2310,6 +2522,11 @@ fn msg_id(m: &FmMsg) -> FmId {
         | Refresh { id, .. }
         | Listed { id, .. }
         | Space { id, .. }
+        | Go { id, .. }
+        | OpenFavorite { id, .. }
+        | AddFavorite { id, .. }
+        | RemoveFavorite { id, .. }
+        | EditFavorites { id, .. }
         | Sort { id, .. }
         | Copy { id, .. }
         | Planned { id, .. }

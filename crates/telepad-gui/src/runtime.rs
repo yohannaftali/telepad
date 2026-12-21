@@ -1047,6 +1047,15 @@ impl Runtime {
                     .ws
                     .as_ref()
                     .and_then(|ws| ws.store.files_paths(&host.alias).ok().flatten());
+                // Favorites and visited folders of both sides (#249).
+                for alias in [telepad_core::config::LOCAL_ALIAS, &host.alias] {
+                    if let Ok(places) = self.with_store(|s| s.files_places(alias)) {
+                        let _ = self.tx.send(fm(FmMsg::PlacesLoaded {
+                            alias: alias.to_string(),
+                            places,
+                        }));
+                    }
+                }
                 // Transfer settings of this host (#131).
                 if let Some(o) = self
                     .ws
@@ -1538,6 +1547,10 @@ impl Runtime {
                 remote,
             } => self
                 .with_store(|s| s.set_files_paths(&alias, &local, &remote))
+                .err()
+                .map(Msg::Notice),
+            FmEffect::SavePlaces { alias, places } => self
+                .with_store(|s| s.set_files_places(&alias, &places))
                 .err()
                 .map(Msg::Notice),
             FmEffect::SaveOptions { alias, opts } => self

@@ -7,6 +7,7 @@ use telepad_core::authorized_keys::{KeyOutcome, PublicKey};
 use telepad_core::collector::{self, Job, Scope};
 use telepad_core::config::{Access, HostEntry};
 use telepad_core::docker_actions::{ComposeProject, Plan};
+use telepad_core::files::places;
 use telepad_core::model::{Container, Manager};
 use telepad_core::store::{ImportMode, ImportSummary};
 use telepad_core::update::{CHECK_EVERY, CURRENT_VERSION, RETRY_AFTER_FAILURE, UpdateConfig};
@@ -1169,6 +1170,7 @@ pub fn update(state: &mut State, msg: Msg, now: Instant) -> Vec<Effect> {
                     &mut m.files,
                     &mut d.files,
                     &mut m.files_next,
+                    &mut m.file_places,
                     &entry,
                     fm,
                     now,
@@ -1776,6 +1778,7 @@ fn start_pending_files(m: &mut Model, d: &mut crate::Drafts, now: Instant) -> Ve
                 &mut m.files,
                 &mut d.files,
                 &mut m.files_next,
+                &mut m.file_places,
                 &entry,
                 FmMsg::Restore {
                     alias,
@@ -1904,6 +1907,7 @@ fn close_finished_background(m: &mut Model, d: &mut crate::Drafts, now: Instant)
                 &mut m.files,
                 &mut d.files,
                 &mut m.files_next,
+                &mut m.file_places,
                 &entry,
                 crate::files::FmMsg::Discard(id),
                 now,
@@ -2518,6 +2522,17 @@ fn reconcile(m: &mut Model, entries: Vec<HostEntry>, now: Instant, fx: &mut Vec<
         {
             crate::security::renamed(m, &p.entry.alias, &entry.alias, fx);
         }
+        // Renamed: its favorites and open file window follow (#249).
+        if let Some(p) = &prev
+            && p.entry.alias != entry.alias
+        {
+            if let Some(f) = m.file_places.remove(&p.entry.alias) {
+                m.file_places.insert(entry.alias.clone(), f);
+            }
+            for s in m.files.iter_mut().filter(|s| s.host.id == entry.id) {
+                s.host = entry.clone();
+            }
+        }
         // Renamed: the pause follows the host.
         if let Some(p) = &prev
             && p.entry.alias != entry.alias
@@ -2999,6 +3014,16 @@ fn config_msg(state: &mut State, msg: crate::config::CfgMsg, now: Instant) -> Ve
                         });
                     }
                     m.paused_hosts = after.into_iter().collect();
+                    // Favorites of open file windows (#249).
+                    if p.mode == telepad_core::store::ImportMode::Replace {
+                        m.file_places.clear();
+                    }
+                    for (k, v) in &c.settings {
+                        if let Some(alias) = k.strip_prefix(places::KEY) {
+                            m.file_places
+                                .insert(alias.to_string(), places::Places::from_setting(v));
+                        }
+                    }
                     let merged = cb::merge_workspaces(&m.wss, &c.workspaces, p.mode);
                     if merged != m.wss {
                         let was = m.wss.current.clone();

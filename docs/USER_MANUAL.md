@@ -1665,9 +1665,24 @@ windows can be open at once, one per host.
   - **Hidden files** shows names starting with `.`.
   - **Use rsync** — only shown when rsync is installed both on this computer and on the
     host (otherwise the reason, for example *rsync is not installed on this computer*).
-- **Panes**: each has **Up**, **Home** and **Refresh**, the folder path (type a path and
-  press Enter to go there; on this computer `~` is your home folder) and a filter box that narrows the list
-  by name. The columns are Name, Size, Modified (UTC) and Permissions, plus Owner on the
+- **Panes**: each has a filter box in its title row that narrows the list by name, and a row to
+  move between folders:
+  - **Back** and **Forward** through the folders shown in this pane (also Alt+Left / Alt+Right
+    and the side buttons of the mouse), **Up**, **Home** and **Refresh**. After Up or Back the
+    folder you came from is selected.
+  - The **path**: click a part to open that folder; **…** holds the parts that do not fit. Click
+    beside the parts, or press Ctrl+L, to type a path and press Enter (Esc goes back; on this
+    computer `~` is your home folder).
+  - The **clock** lists the last 15 folders visited on that computer.
+  - The **star** holds your **favorites**. **Add this folder** adds the folder shown; **Add to
+    favorites** on the right-click menu adds a folder of the list. **Edit favorites…** renames,
+    reorders and removes them; nothing changes before **Save**. When a favorite cannot be
+    opened, the error is shown with **Remove from favorites** next to it.
+  - Visited folders and favorites are kept per computer: those of a host follow it when it is
+    renamed and go when it is deleted, those of this computer are the same in every file window.
+    They are part of **Export all…** on the [Config page](#config-all-settings-export--import).
+
+  The columns are Name, Size, Modified (UTC) and Permissions, plus Owner on the
   host side; click a header (anywhere in it) to sort, click it again to reverse. Folders are listed first.
   - Click anywhere on a row (icon, name, size, date, permissions) to select it; Ctrl+click
     adds or removes rows, Shift+click selects every row from the one clicked last. The **..** row can be highlighted too, but it is
@@ -1764,6 +1779,8 @@ open, they do nothing to the files. On macOS use Cmd for Ctrl.
 | letters | Jump to the next name that starts with them; the same letter again goes to the next one |
 | Enter | Open the folder, or the file in the editor |
 | Backspace, Alt+Up | Up one folder; the folder you left is selected |
+| Alt+Left / Alt+Right | Back / forward |
+| Ctrl+L | Type a path |
 | Ctrl+F | Type in the filter; Down or Enter goes back to the list |
 | Esc | Clear the filter, then the selection |
 | F5 | Copy the selection to the other pane |
