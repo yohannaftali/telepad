@@ -2,6 +2,9 @@
 
 Newest first.
 
+## [2026-12-21] — Tested and merged: #252 preview pane and Quick Look
+- Merged in #267; CI green on Windows, macOS and Linux (incl. files-live and all release builds).
+
 ## [2026-12-21] — feat(files): preview pane and Quick Look (#252)
 - Core `files/preview.rs`: kinds by name, read limits (text 256 KiB, pictures / archives 32 MiB, Load anyway up to the editor's limit / 256 MiB), `build`: text with charset and highlighting language, Markdown, pictures (dimensions checked before decoding, scaled to 2048 px), SVG with no outside resources, zip / tar / tar.gz lists, folders. `platform::open_file` (never programs or scripts) / `reveal`. New: `image`, `resvg` (core), `pulldown-cmark` (gui).
 - App: `Preview` per window, the latest asked for wins; `FileDraft::preview_due` delay for the pane. Runtime: a preview worker per window with its own SFTP connection; a read stops at its limit or when another preview is asked for, and the connection goes on.
