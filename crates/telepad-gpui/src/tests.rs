@@ -606,3 +606,70 @@ fn an_interval_is_typed_and_applied_on_enter(cx: &mut TestAppContext) {
         assert_eq!(secs(cx), want, "{typed}");
     }
 }
+
+/// Portainer - [name]: its stacks; Delete runs only after the stack's name
+/// is typed (#173), and a double-click opens the Stack page (#176).
+#[gpui_kit::test]
+fn a_portainer_stack_is_deleted_only_by_name(cx: &mut TestAppContext) {
+    use telepad_app::portainer::{PtEffect, PtMsg};
+    use telepad_core::portainer::{Environment, Portainer, Snapshot, Stack};
+    let (w, core, _) = window(cx);
+    let send = |m: PtMsg, cx: &mut TestAppContext| {
+        core.update(cx, |c, cx| c.send(Msg::Portainer(m), cx));
+        cx.run_until_parked();
+    };
+    let main = Portainer {
+        name: "Main".into(),
+        alias: "web-01".into(),
+        port: 9443,
+        https: true,
+        fingerprint: String::new(),
+    };
+    send(PtMsg::Loaded(Ok(vec![main])), cx);
+    send(PtMsg::Open("Main".into()), cx);
+    let env = Environment {
+        id: 1,
+        name: "local".into(),
+        kind: 1,
+        up: Some(true),
+        ..Default::default()
+    };
+    let shop = Stack {
+        id: 7,
+        name: "shop".into(),
+        kind: 2,
+        env: 1,
+        active: Some(true),
+        ..Default::default()
+    };
+    let snapshot = Snapshot {
+        version: "2.21.4".into(),
+        environments: vec![env],
+        stacks: vec![shop],
+    };
+    let read = PtMsg::Read {
+        name: "Main".into(),
+        result: Box::new(Ok((snapshot, None))),
+    };
+    send(read, cx);
+    click(w, "Maximize", cx);
+    click(w, "Delete", cx);
+    let runs = |cx: &TestAppContext| {
+        cx.read(|cx| {
+            let fx = &core.read(cx).effects;
+            fx.iter()
+                .filter(|e| matches!(e, Effect::Portainer(PtEffect::Act { .. })))
+                .count()
+        })
+    };
+    for (text, want) in [("sho", 0), ("p", 1)] {
+        type_text(w, text, cx);
+        cx.update_window(w, |_, w, cx| {
+            w.render_frame(cx);
+            w.press("enter", cx);
+        })
+        .expect("open");
+        cx.run_until_parked();
+        assert_eq!(runs(cx), want, "after {text}");
+    }
+}

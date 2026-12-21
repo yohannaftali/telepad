@@ -2,6 +2,9 @@
 
 Newest first.
 
+## [2026-12-21] — feat(gui): GPUI Portainer pages (#281)
+- Portainers, Portainer - [name], Stack page with containers, compose file and review, Variables; every confirmation as before (Delete needs the stack's name). Highlighting of the compose file comes with #283.
+
 ## [2026-12-21] — feat(gui): GPUI pages Tools (#282)
 - Authorized keys (by server, by public key, Add / revoke, My keys, All accounts), Host Management, Log info with security events, Update Strategy, Config.
 - Left for #283 (editor): editor colours and keys in Config ▸ Settings, highlighting in the JSON tab.

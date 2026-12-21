@@ -29,6 +29,7 @@ mod menu;
 mod mykeys;
 mod pages;
 mod picker;
+mod portainer;
 mod security;
 mod sets;
 mod shell;

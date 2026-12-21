@@ -136,6 +136,7 @@ impl<'a> P<'a> {
             small: false,
             rows: 1,
             mono: false,
+            locked: false,
             commit: false,
             lazy: false,
             set: Rc::new(move |text, cx| {
@@ -276,6 +277,7 @@ pub struct Field {
     masked: bool,
     small: bool,
     mono: bool,
+    locked: bool,
     /// More than one line; `MAX` = all the height there is.
     rows: usize,
     /// Leaving the field counts as Enter.
@@ -291,6 +293,12 @@ impl Field {
     /// what the draft makes of it shows then.
     pub fn lazy(mut self) -> Self {
         self.lazy = true;
+        self
+    }
+
+    /// Shown, selected and copied, but not changed.
+    pub fn read_only(mut self, yes: bool) -> Self {
+        self.locked = yes;
         self
     }
 
@@ -367,7 +375,7 @@ struct AreaState {
 
 impl Field {
     fn area(self, window: &mut Window, cx: &mut App) -> AnyElement {
-        let (value, hint, set) = (self.value, self.placeholder, self.set);
+        let (value, hint, set, focus) = (self.value, self.placeholder, self.set, self.focus);
         let st = window.use_keyed_state(self.id.clone(), cx, |w, cx: &mut Context<AreaState>| {
             let text = value.clone();
             let input = cx.new(|cx| {
@@ -375,6 +383,9 @@ impl Field {
                     .placeholder(hint)
                     .default_value(text)
             });
+            if focus {
+                input.update(cx, |i, cx| i.focus(w, cx));
+            }
             let _sub = cx.subscribe(&input, |s: &mut AreaState, input, e: &InputEvent, cx| {
                 if matches!(e, InputEvent::Change) {
                     let text = input.read(cx).value().to_string();
@@ -404,7 +415,7 @@ impl Field {
         if changed {
             input.update(cx, |i, cx| i.set_value(value, window, cx));
         }
-        let area = Textarea::new(&input);
+        let area = Textarea::new(&input).readonly(self.locked);
         let area = match self.rows {
             usize::MAX => area.h(relative(1.)),
             n => area.h(px(20. * n as f32 + 16.)),
@@ -490,8 +501,11 @@ impl RenderOnce for Field {
             input.update(cx, |i, cx| i.set_value(value, window, cx));
         }
         let small = self.small;
+        let mono = self.mono.then(|| cx.theme().mono_font_family.clone());
         Input::new(&input)
             .id(self.id)
+            .disabled(self.locked)
+            .when_some(mono, |i, f| i.font_family(f))
             // In a table's filter row the box around it draws the frame.
             .when(small, |i| i.small().appearance(false))
             .into_any_element()
@@ -679,6 +693,30 @@ impl Dialog {
             title: title.into(),
             width: px(440.),
             close: Rc::new(move |cx| core.update(cx, |c, cx| c.send(close.clone(), cx))),
+            body: Vec::new(),
+        }
+    }
+
+    /// A dialog that only the drafts know: closing changes them.
+    pub fn with(
+        p: &P<'_>,
+        id: &'static str,
+        glyph: &'static str,
+        title: impl Into<SharedString>,
+        close: impl Fn(&mut Drafts) + 'static,
+    ) -> Self {
+        let core = p.core.clone();
+        Self {
+            id: id.into(),
+            glyph,
+            title: title.into(),
+            width: px(440.),
+            close: Rc::new(move |cx| {
+                core.update(cx, |c, cx| {
+                    close(&mut c.state.drafts);
+                    cx.notify();
+                });
+            }),
             body: Vec::new(),
         }
     }

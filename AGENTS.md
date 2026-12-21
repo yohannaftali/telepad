@@ -469,7 +469,7 @@ the updater sets the execute bit on `telepad-check` (`platform::make_executable`
 | #278 | feat(gui): GPUI inner windows, workspaces and pickers | ready-for-review | 2026-12-21 |
 | #279 | feat(gui): GPUI table component with filters, value list, pager and exports | ready-for-review | 2026-12-21 |
 | #280 | feat(gui): GPUI pages - Monitor (My Computer, host page, groups, clusters, security, certificates) | ready-for-review | 2026-12-21 |
-| #281 | feat(gui): GPUI pages - Containers (Docker / Podman, Kubernetes, Docker Swarm, Portainers) | in-progress | 2026-12-21 |
+| #281 | feat(gui): GPUI pages - Containers (Docker / Podman, Kubernetes, Docker Swarm, Portainers) | ready-for-review | 2026-12-21 |
 | #282 | feat(gui): GPUI pages - Tools (keys, Host Management, Log info, Update Strategy, Config) | ready-for-review | 2026-12-21 |
 | #283 | feat(gui): GPUI text editor | open | 2026-12-21 |
 | #284 | feat(gui): GPUI Files window | open | 2026-12-21 |

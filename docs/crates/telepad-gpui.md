@@ -43,6 +43,7 @@ It opens the same `telepad.db` as Telepad: do not run both on one database, give
 | `src/security.rs`, `src/certs.rs` | Security and Certificates pages, and their sections of a host page |
 | `src/keys.rs`, `src/mykeys.rs` | Authorized keys page: by server, by key, Add / revoke with its typed word, all accounts, My keys with Generate and Convert |
 | `src/host_sync.rs`, `src/logins.rs`, `src/strategy.rs`, `src/config.rs` | Host Management, Log info with security events, Update Strategy, Config |
+| `src/portainer.rs` | Portainers, Portainer - [name], Stack page (containers, compose file, review), Variables, and their dialogs |
 | `src/docker.rs`, `src/cluster.rs` | Docker / Podman, Kubernetes and Docker Swarm pages, and their sections of a host page |
 | `src/theme.rs` | Telepad's light and dark colours as gpui-kit's theme |
 | `src/icons.rs`, `src/assets.rs` | Phosphor glyphs, system logos (files of `telepad-gui/assets`) |

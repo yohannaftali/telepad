@@ -25,8 +25,8 @@ use crate::picker::{Kind, Picker};
 use crate::theme::{self, pal};
 use crate::ui::{Act, P};
 use crate::{
-    certs, cluster, config, dialogs, docker, host, host_sync, hosts, keys, logins, security, sets,
-    strategy,
+    certs, cluster, config, dialogs, docker, host, host_sync, hosts, keys, logins, portainer,
+    security, sets, strategy,
 };
 
 pub struct Shell {
@@ -579,6 +579,10 @@ fn content(core: &Entity<Core>, win: Win, cx: &App) -> AnyElement {
         Win::Logins(id) => logins::page(&p, id),
         Win::HostSync => host_sync::page(&p),
         Win::Config => config::page(&p),
+        Win::Portainers => portainer::page(&p),
+        Win::Portainer(id) => portainer::server_page(&p, id),
+        Win::PtStack(id) => portainer::stack_page(&p, id),
+        Win::PtVars(id) => portainer::vars_page(&p, id),
         Win::Host => host::host_page(&p),
         Win::MyComputer => host::local_page(&p),
         Win::Security => security::page(&p),
