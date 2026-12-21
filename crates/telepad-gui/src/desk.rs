@@ -20,7 +20,7 @@ use telepad_core::prefs::Current;
 use crate::core::Core;
 use crate::icons::{self, icon, label};
 use crate::pages::{close_msg, default_size, title};
-use crate::ui::{P, tool};
+use crate::ui::{P, quiet_tool, tool};
 
 const TITLE_H: f32 = 28.0;
 const STRIP_H: f32 = 34.0;
@@ -451,7 +451,8 @@ impl Desk {
                 .map(Group::active_win)
                 .collect();
         let (grabbed, maximized) = (g.clone(), g.maximized);
-        let max = tool(
+        // No tooltip: the snap layouts open there.
+        let max = quiet_tool(
             "max",
             if maximized {
                 icons::CORNERS_IN

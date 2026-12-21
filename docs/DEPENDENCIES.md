@@ -476,7 +476,7 @@ and `known_hosts` work exactly as in their terminal.
 - **Why:** a small PDF with exactly the UI's fonts (so every character, arrow and icon prints
   the same as on screen) without a PDF engine, a browser or a system font lookup.
 - **How:** the GUI passes the fonts it already uses (`Window::pdf_fonts`, in `telepad-gui/src/window.rs`: Ubuntu-Light, Hack,
-  Noto Emoji, Phosphor). `ttf-parser` gives glyph ids and widths for each character (first font
+  Noto Emoji, Phosphor). `telepad-gui` uses `ttf-parser` too (menu icons as SVG). `ttf-parser` gives glyph ids and widths for each character (first font
   that has it), `pdf-writer` writes A4 / landscape pages with the header repeated, embedded
   CID fonts with a ToUnicode map (text can be copied out of the PDF), and `miniz_oxide`
   compresses the font and page streams.

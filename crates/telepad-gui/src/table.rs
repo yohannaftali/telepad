@@ -539,7 +539,7 @@ struct Grid {
     across: ScrollHandle,
     values: Option<Values>,
     /// Text widths already measured.
-    measured: HashMap<(String, bool), f32>,
+    measured: HashMap<(String, bool, bool), f32>,
 }
 
 /// A row being dragged to another place.
@@ -828,20 +828,29 @@ fn short(s: &str) -> String {
 }
 
 impl Grid {
-    fn measure(&mut self, text: &str, bold: bool, window: &Window) -> f32 {
+    fn measure(
+        &mut self,
+        text: &str,
+        bold: bool,
+        mono: Option<&SharedString>,
+        window: &Window,
+    ) -> f32 {
         if text.is_empty() {
             return 0.0;
         }
         if self.measured.len() > 20_000 {
             self.measured.clear();
         }
-        let key = (text.to_string(), bold);
+        let key = (text.to_string(), bold, mono.is_some());
         if let Some(w) = self.measured.get(&key) {
             return *w;
         }
         let mut style = window.text_style();
         if bold {
             style.font_weight = FontWeight::SEMIBOLD;
+        }
+        if let Some(font) = mono {
+            style.font_family = font.clone();
         }
         let size = style.font_size.to_pixels(window.rem_size());
         let line: SharedString = text.replace(['\n', '\r'], " ").into();
@@ -883,12 +892,13 @@ impl RenderOnce for Table {
             })
             .collect();
         let filter_row = ctl.filters.is_some() && self.cols.iter().any(|c| c.filter);
+        let mono = cx.theme().mono_font_family.clone();
         let widths = st.update(cx, |s, _| {
             s.manual.resize(n, None);
             let (mut want, mut least) = (Vec::new(), Vec::new());
             for (c, col) in self.cols.iter().enumerate() {
                 let caret = if col.sort { 18.0 } else { 2.0 };
-                let head = s.measure(&col.title, true, window) + caret + 2.0 * CELL_PAD;
+                let head = s.measure(&col.title, true, None, window) + caret + 2.0 * CELL_PAD;
                 match col.width {
                     Some(w) => {
                         want.push(w);
@@ -899,12 +909,13 @@ impl RenderOnce for Table {
                         });
                     }
                     None => {
+                        let font = col.mono.then_some(&mono);
                         let body = sample
                             .iter()
-                            .map(|r| s.measure(&r[c], false, window))
+                            .map(|r| s.measure(&r[c], false, font, window))
                             .fold(0.0, f32::max)
-                            // Bold and monospace cells run a little wider.
-                            * if col.mono { 1.15 } else { 1.05 }
+                            // Bold cells run a little wider.
+                            * if col.mono { 1.0 } else { 1.05 }
                             + col.beside
                             + 2.0 * CELL_PAD
                             + 2.0;

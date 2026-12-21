@@ -513,6 +513,24 @@ fn a_host_is_edited_in_its_dialog(cx: &mut TestAppContext) {
     assert!(saved.contains('9') && saved.contains("web-01"), "{saved}");
 }
 
+/// The question before closing lies over a dialog that is open.
+#[gpui_kit::test]
+fn closing_is_asked_over_an_open_dialog(cx: &mut TestAppContext) {
+    let (w, core, _) = window(cx);
+    core.update(cx, |c, cx| {
+        c.send(Msg::UpdateWindow(true), cx);
+        c.state.drafts.ws_leave = Some(telepad_app::LeaveAsk {
+            to: None,
+            delete: None,
+            items: vec![("Authorized keys".into(), "Unsaved form".into())],
+            background: 0,
+        });
+        cx.notify();
+    });
+    press(w, "Back", MouseButton::Left, cx);
+    assert!(cx.read(|cx| core.read(cx).state.drafts.ws_leave.is_none()));
+}
+
 #[gpui_kit::test]
 fn a_group_is_added_and_deleted_after_asking(cx: &mut TestAppContext) {
     use telepad_app::sets::StMsg;

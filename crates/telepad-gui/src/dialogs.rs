@@ -30,7 +30,6 @@ pub fn all(p: &P<'_>) -> Vec<AnyElement> {
         update_window(p),
         add_workspace(p),
         delete_workspace(p),
-        leave(p),
         export_pdf(p),
     ]
     .into_iter()
@@ -42,6 +41,8 @@ pub fn all(p: &P<'_>) -> Vec<AnyElement> {
     .chain(crate::files_dialogs::dialogs(p).into_iter().map(Some))
     .chain(crate::database_dialogs::dialogs(p).into_iter().map(Some))
     .chain(crate::text_editor::dialogs(p).into_iter().map(Some))
+    // Closing Telepad is asked over whatever else is open.
+    .chain([leave(p)])
     .flatten()
     .map(IntoElement::into_any_element)
     .collect()

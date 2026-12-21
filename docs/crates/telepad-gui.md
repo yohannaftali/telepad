@@ -49,7 +49,7 @@ outside libraries: [DEPENDENCIES.md](../DEPENDENCIES.md)
 | `src/portainer.rs` | Portainers, Portainer - [name], Stack page (containers, compose file, review), Variables, and their dialogs |
 | `src/docker.rs`, `src/cluster.rs` | Docker / Podman, Kubernetes and Docker Swarm pages, and their sections of a host page |
 | `src/theme.rs` | Telepad's light and dark colours as gpui-kit's theme |
-| `src/icons.rs`, `src/assets.rs` | Phosphor glyphs, system logos  |
+| `src/icons.rs`, `src/assets.rs` | Phosphor glyphs (also as SVG for menus), system logos |
 | `src/tests.rs` | Headless window tests (`#[gpui_kit::test]`): the real pages clicked, typed into and dragged |
 | `assets/` | Fonts (Phosphor icons, Hack, Ubuntu for PDF exports), system logos, app icon (`.png`, `.ico`, `.icns`) |
 | `build.rs` | Windows only: embeds `telepad.ico` and version info into `telepad.exe` with `winresource` |

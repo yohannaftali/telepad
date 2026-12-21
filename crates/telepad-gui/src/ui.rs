@@ -667,11 +667,20 @@ pub fn tool(
 ) -> impl Part {
     let tip = tip.into();
     let shown = tip.clone();
+    quiet_tool(id, glyph, tip).tooltip(move |w, cx| Tooltip::new(shown.clone()).build(w, cx))
+}
+
+/// `tool` without a tooltip: `name` is only for screen readers.
+pub fn quiet_tool(
+    id: impl Into<ElementId>,
+    glyph: &'static str,
+    name: impl Into<SharedString>,
+) -> impl Part {
     div()
         .id(id)
         .role(Role::Button)
         .test_support()
-        .aria_label(tip)
+        .aria_label(name)
         .flex()
         .flex_none()
         .items_center()
@@ -683,7 +692,6 @@ pub fn tool(
         // A press on it is not the start of dragging what lies below.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(icon(glyph).text_size(px(14.)))
-        .tooltip(move |w, cx| Tooltip::new(shown.clone()).build(w, cx))
 }
 
 /// A dialog over the whole window: centred, dragged by its title. Escape and

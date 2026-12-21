@@ -463,7 +463,7 @@ OS password store (Windows Credential Manager, macOS Keychain, Linux Secret Serv
    how many environments and stacks it has, without saving anything. Fix the port or token
    until it says OK, then **Save**.
 
-![Add Portainer: name, host, port, HTTPS, a hidden token, and a successful Test](images/portainer-add.png)
+![The Portainer form (Edit): name, host, port, HTTPS, the token kept, and a successful Test](images/portainer-add.png)
 
 **Portainers page**
 
@@ -492,7 +492,7 @@ renewed certificate). Changing a Portainer's host, port or HTTPS forgets the fin
 **Portainer - [name]** (one page per Portainer, several can be open; an open one comes to the
 front; they come back with the [workspace](#workspaces) as portainer:<name>):
 
-![Portainer - Main: its environment and the stacks in it](images/portainer-page.png)
+![Portainer - Shop lab: its environment and the stacks in it](images/portainer-page.png)
 
 - The header: **Refresh**, **Open in Portainer** (its web UI at the host's address), host,
   port, Portainer version and when it was read. An error shows above the tables, with **Edit…**
@@ -796,7 +796,7 @@ exported, imported or written into `telepad.ssh_config`. It shows the same secti
   listed twice is shown once. Like every table it sorts, filters and exports (right-click).
   A name with characters outside the console's code page may show `�`.
 
-  ![Installed applications, filtered to one program](images/my-computer-apps.png)
+  ![Installed applications, filtered to one developer](images/my-computer-apps.png)
 - On Windows, **Sensors** shows an NVIDIA graphics card's temperature, fan and power
   (`nvidia-smi`, part of the NVIDIA driver) and the board's thermal zone when it has one.
   CPU and board temperatures sit behind the hardware, where only a kernel driver can read

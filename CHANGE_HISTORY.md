@@ -2,8 +2,15 @@
 
 Newest first.
 
+## [2026-12-22] — release 0.11.0
+- **New window**: Telepad is drawn with GPUI instead of egui (#273). Same pages, data and settings, a modern look, text of the system's own font, an editor with undo per step, right-click menu, and SQL queries in the same editor. An idle window costs almost nothing.
+- Linux without a graphics driver works (X11 / XWayland with software OpenGL). Linux needs fontconfig and libxkbcommon-x11.
+- No change to `telepad.db`, `preference.db`, `history.db`, `update.db`: 0.10.0 and 0.11.0 open the same files.
+
 ## [2026-12-22] — feat(gui): Telepad's window is GPUI, egui is gone (#286)
 - `crates/telepad-gpui` became `crates/telepad-gui` (binary `telepad`); one workspace and one `Cargo.lock` again; eframe / egui_extras removed. App icon and version info, `--open-ssh`, fonts of PDF exports (Ubuntu, Hack), the screen for a database of a newer Telepad (#180).
+- Found while taking new pictures of every page of the real window and fixed: submenus showed an empty box instead of their icon (menu icons are now pictures made from the icon font); the "Close Telepad?" question lay behind an open dialog; dates in monospace were cut; tables with short columns did not fill the width; the snap layouts were covered by a tooltip.
+- Manual, README, developer guide, crate pages and library list rewritten for the GPUI window; all screenshots new (demo lab with Docker, Swarm and Portainer).
 - Every text of the old window's code compared with the new one: no function is missing.
 - CI starts the window on Windows, macOS and Linux (`scripts/try-window.sh`), also from the release packages.
 
