@@ -146,13 +146,14 @@ pub struct RowClick {
     pub row: usize,
     pub col: usize,
     pub count: usize,
-    #[allow(dead_code, reason = "the file panes select with Ctrl and Shift (#284)")]
     pub modifiers: Modifiers,
 }
 
 type TextFn = Rc<dyn Fn(usize, usize, &App) -> String>;
 type CellFn = Rc<dyn Fn(usize, usize, &P<'_>) -> Option<AnyElement>>;
 type MenuFn = Rc<dyn Fn(usize, usize, &P<'_>) -> Vec<Item>>;
+/// Adds to a row what only its page knows (dragging, an outline).
+type RowFn = Rc<dyn Fn(Stateful<Div>, usize, &P<'_>) -> Stateful<Div>>;
 type ClickFn = Rc<dyn Fn(&RowClick, &mut Window, &mut App)>;
 type SetFilter = Rc<dyn Fn(&mut Drafts, usize, String)>;
 /// Runs a change on the pager wherever the view keeps it.
@@ -171,6 +172,14 @@ pub struct Controlled {
     pub all: Option<Rc<Vec<usize>>>,
     /// Text of (source row, column).
     pub text: TextFn,
+}
+
+/// For rows that are also dragged with the right button: `down` when it is
+/// pressed on a row; the menu opens when it is let go and `menu` agrees.
+#[derive(Clone)]
+struct Right {
+    down: Rc<dyn Fn(usize, &MouseDownEvent, &mut Window, &mut App)>,
+    menu: Rc<dyn Fn(usize, &App) -> bool>,
 }
 
 struct Paging {
@@ -194,6 +203,8 @@ pub struct Table {
     export_rows: Option<Rc<Vec<usize>>>,
     cell: Option<CellFn>,
     menu: Option<MenuFn>,
+    right: Option<Right>,
+    decorate: Option<RowFn>,
     click: Option<ClickFn>,
     selected: Option<Rc<dyn Fn(usize, &App) -> bool>>,
     reorder: Option<Rc<dyn Fn(usize, usize, bool) -> Option<Msg>>>,
@@ -272,6 +283,8 @@ impl Table {
             export_rows: None,
             cell: None,
             menu: None,
+            right: None,
+            decorate: None,
             click: None,
             selected: None,
             reorder: None,
@@ -337,6 +350,35 @@ impl Table {
     /// The page's own menu items of a row, before the table's.
     pub fn menu(mut self, f: impl Fn(usize, usize, &P<'_>) -> Vec<Item> + 'static) -> Self {
         self.menu = Some(Rc::new(f));
+        self
+    }
+
+    /// Adds to the element of each row.
+    pub fn rows_with(
+        mut self,
+        f: impl Fn(Stateful<Div>, usize, &P<'_>) -> Stateful<Div> + 'static,
+    ) -> Self {
+        self.decorate = Some(Rc::new(f));
+        self
+    }
+
+    /// The menu opens when the right button is let go, so that rows can be
+    /// dragged with it.
+    pub fn right_drag(
+        mut self,
+        down: impl Fn(usize, &MouseDownEvent, &mut Window, &mut App) + 'static,
+        menu: impl Fn(usize, &App) -> bool + 'static,
+    ) -> Self {
+        self.right = Some(Right {
+            down: Rc::new(down),
+            menu: Rc::new(menu),
+        });
+        self
+    }
+
+    /// The rows exports write (others are drawn that are no data).
+    pub fn export(mut self, rows: Rc<Vec<usize>>) -> Self {
+        self.export_rows = Some(rows);
         self
     }
 
@@ -489,6 +531,8 @@ struct Rows {
     text: TextFn,
     cell: Option<CellFn>,
     menu: Option<MenuFn>,
+    right: Option<Right>,
+    decorate: Option<RowFn>,
     click: Option<ClickFn>,
     selected: Option<Rc<dyn Fn(usize, &App) -> bool>>,
     reorder: Option<Rc<dyn Fn(usize, usize, bool) -> Option<Msg>>>,
@@ -634,6 +678,16 @@ impl Rows {
                             .into_any_element()
                     });
                 let (click, me) = (self.click.clone(), self.clone());
+                let open = move |at: Point<Pixels>, w: &mut Window, cx: &mut App| {
+                    let p = P::new(&me.core, cx);
+                    let mut items = me.menu.as_ref().map(|f| f(src, c, &p)).unwrap_or_default();
+                    if !items.is_empty() {
+                        items.push(Item::Sep);
+                    }
+                    items.extend(me.default_items(Some((src, c)), cx));
+                    menu::open(&me.core, &items, at, w, cx);
+                    cx.stop_propagation();
+                };
                 div()
                     .id(("cell", c))
                     .role(Role::Cell)
@@ -658,15 +712,19 @@ impl Rows {
                             f(&click, w, cx);
                         })
                     })
-                    .on_mouse_down(MouseButton::Right, move |e, w, cx| {
-                        let p = P::new(&me.core, cx);
-                        let mut items = me.menu.as_ref().map(|f| f(src, c, &p)).unwrap_or_default();
-                        if !items.is_empty() {
-                            items.push(Item::Sep);
-                        }
-                        items.extend(me.default_items(Some((src, c)), cx));
-                        menu::open(&me.core, &items, e.position, w, cx);
-                        cx.stop_propagation();
+                    .map(|d| match self.right.clone() {
+                        None => d.on_mouse_down(MouseButton::Right, move |e, w, cx| {
+                            open(e.position, w, cx);
+                        }),
+                        Some(right) => d
+                            .on_mouse_down(MouseButton::Right, move |e, w, cx| {
+                                (right.down)(src, e, w, cx);
+                            })
+                            .on_mouse_up(MouseButton::Right, move |e, w, cx| {
+                                if (right.menu)(src, cx) {
+                                    open(e.position, w, cx);
+                                }
+                            }),
                     })
             }))
             .when_some(self.reorder.clone(), |d, f| {
@@ -689,6 +747,10 @@ impl Rows {
                             me.core.update(cx, |c, cx| c.send(msg, cx));
                         }
                     })
+            })
+            .map(|d| match &self.decorate {
+                Some(f) => f(d, src, &p),
+                None => d,
             })
             .into_any_element()
     }
@@ -815,7 +877,7 @@ impl RenderOnce for Table {
             });
         }
         if let Some(i) = self.scroll_to {
-            list.scroll_to_item(i, ScrollStrategy::Top);
+            list.scroll_to_item(i, ScrollStrategy::Nearest);
         }
         let kind = self.kind;
         let rows = Rc::new(Rows {
@@ -830,6 +892,8 @@ impl RenderOnce for Table {
             text: ctl.text,
             cell: self.cell,
             menu: self.menu,
+            right: self.right,
+            decorate: self.decorate,
             click: self.click,
             selected: self.selected,
             reorder: self.reorder,

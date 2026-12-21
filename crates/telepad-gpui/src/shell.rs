@@ -587,6 +587,7 @@ fn content(core: &Entity<Core>, win: Win, cx: &App) -> AnyElement {
         Win::Logins(id) => logins::page(&p, id),
         Win::HostSync => host_sync::page(&p),
         Win::Config => config::page(&p),
+        Win::Files(id) => crate::files::page(&p, id),
         Win::Editor(id) => crate::text_editor::page(&p, id),
         Win::Portainers => portainer::page(&p),
         Win::Portainer(id) => portainer::server_page(&p, id),

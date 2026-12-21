@@ -4,7 +4,9 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::base::Root;
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
-use gpui_kit::{AnyWindowHandle, AppContext, Entity, MouseButton, TestAppContext, px, size};
+use gpui_kit::{
+    AnyWindowHandle, AppContext, Entity, MouseButton, Pixels, Point, TestAppContext, px, size,
+};
 use telepad_app::workspace::Win;
 use telepad_app::{Effect, HostState, Msg, SortKey, State};
 use telepad_core::config::HostEntry;
@@ -840,4 +842,306 @@ fn a_compare_and_a_reload_show_the_right_text(cx: &mut TestAppContext) {
     keys(w, &["ctrl-end"], cx);
     type_text(w, "x", cx);
     assert_eq!(edited(&core, cx), "new\nx");
+}
+
+/// A file window of a host: `docs`, `a.txt` and 60 numbered files on both
+/// sides.
+fn files(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Core>, u64) {
+    use telepad_app::files::{FmMsg, Mode, Side};
+    use telepad_core::files::{Entry, Kind};
+    let (w, core, _) = window(cx);
+    let send = |m: FmMsg, cx: &mut TestAppContext| {
+        core.update(cx, |c, cx| c.send(Msg::Files(m), cx));
+        cx.run_until_parked();
+    };
+    send(FmMsg::Open("web-01".into()), cx);
+    let id = cx.read(|cx| core.read(cx).state.model.files[0].id);
+    let result = Ok((Mode::Sftp, "/srv".into(), None));
+    let local_home = "/home/me".into();
+    send(
+        FmMsg::Connected {
+            id,
+            result,
+            local_home,
+        },
+        cx,
+    );
+    let entry = |name: String, kind| Entry {
+        name,
+        kind,
+        size: 5,
+        ..Default::default()
+    };
+    let mut entries = vec![
+        entry("docs".into(), Kind::Dir),
+        entry("a.txt".into(), Kind::File),
+    ];
+    entries.extend((0..60).map(|i| entry(format!("f{i:03}"), Kind::File)));
+    for (side, path) in [(Side::Local, "/home/me"), (Side::Remote, "/srv")] {
+        let result = Ok((path.to_string(), entries.clone()));
+        send(FmMsg::Listed { id, side, result }, cx);
+    }
+    click(w, "Maximize", cx);
+    core.update(cx, |c, _| c.effects.clear());
+    cx.update_window(w, |_, w, cx| w.render_frame(cx))
+        .expect("open");
+    cx.run_until_parked();
+    (w, core, id)
+}
+
+fn picked(core: &Entity<Core>, side: telepad_app::files::Side, cx: &TestAppContext) -> Vec<String> {
+    cx.read(|cx| {
+        let d = core.read(cx).state.drafts.files.values().next();
+        d.expect("a draft").selected(side).iter().cloned().collect()
+    })
+}
+
+/// The effects of the file windows since the last look.
+fn asked(core: &Entity<Core>, cx: &mut TestAppContext) -> Vec<String> {
+    core.update(cx, |c, _| {
+        let fx = std::mem::take(&mut c.effects);
+        fx.iter()
+            .filter_map(|e| match e {
+                Effect::Files(f) => Some(format!("{f:?}")),
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+/// Keys act on the pane's list (#250), not while a field has the keyboard.
+#[gpui_kit::test]
+fn file_panes_follow_the_keys(cx: &mut TestAppContext) {
+    use telepad_app::files::Side::{Local, Remote};
+    let (w, core, _) = files(cx);
+    keys(w, &["home", "down"], cx);
+    assert_eq!(picked(&core, Local, cx), ["docs"]);
+    keys(w, &["down", "shift-down"], cx);
+    assert_eq!(picked(&core, Local, cx), ["a.txt", "f000"]);
+    keys(w, &["end"], cx);
+    assert_eq!(picked(&core, Local, cx), ["f059"]);
+    type_text(w, "a", cx);
+    assert_eq!(
+        picked(&core, Local, cx),
+        ["a.txt"],
+        "a letter jumps to the name"
+    );
+    // The other pane.
+    keys(w, &["tab", "home", "down"], cx);
+    assert_eq!(picked(&core, Remote, cx), ["docs"]);
+    asked(&core, cx);
+    keys(w, &["enter"], cx);
+    let fx = asked(&core, cx);
+    assert!(fx.iter().any(|e| e.contains("/srv/docs")), "{fx:?}");
+    // Ctrl+F: typing goes to the filter, Delete does nothing to the files.
+    keys(w, &["tab", "end", "ctrl-f"], cx);
+    type_text(w, "a.t", cx);
+    keys(w, &["delete"], cx);
+    let (filter, dialog) = cx.read(|cx| {
+        let s = &core.read(cx).state;
+        let f = &s.model.files[0];
+        (
+            s.drafts.files[&f.id].local_filter.clone(),
+            f.dialog.is_some(),
+        )
+    });
+    assert_eq!((filter.as_str(), dialog), ("a.t", false));
+    // Back in the list Escape clears the filter.
+    keys(w, &["escape", "escape"], cx);
+    let filter = cx.read(|cx| {
+        let s = &core.read(cx).state;
+        s.drafts.files[&s.model.files[0].id].local_filter.clone()
+    });
+    assert_eq!(filter, "");
+    keys(w, &["home", "down", "down", "delete"], cx);
+    let dialog = cx.read(|cx| core.read(cx).state.model.files[0].dialog.is_some());
+    assert!(dialog, "Delete asks first");
+}
+
+/// Files dragged onto the other pane are copied; the right button asks.
+#[gpui_kit::test]
+fn files_are_dragged_between_panes(cx: &mut TestAppContext) {
+    use telepad_app::files::Side;
+    let (w, core, _) = files(cx);
+    // Where a name is drawn: the left pane's row and the right pane's.
+    let rows = |name: &str, cx: &mut TestAppContext| {
+        cx.update_window(w, |_, w, cx| {
+            w.render_frame(cx);
+            let mut v: Vec<_> = w
+                .find_all_by_label(name)
+                .iter()
+                .map(|e| e.bounds().center())
+                .collect();
+            v.sort_by(|a, b| f32::from(a.x).total_cmp(&f32::from(b.x)));
+            v
+        })
+        .expect("open")
+    };
+    let file = rows("a.txt", cx);
+    let docs = rows("docs", cx);
+    let drag = |from: Point<Pixels>, to: Point<Pixels>, button, cx: &mut TestAppContext| {
+        cx.update_window(w, |_, w, cx| {
+            w.pointer_move(from, None, cx);
+            w.pointer_down(from, button, cx);
+            for k in 1..=4 {
+                let t = k as f32 / 4.0;
+                let at =
+                    gpui_kit::point(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+                w.pointer_move(at, Some(button), cx);
+                w.render_frame(cx);
+            }
+            w.pointer_up(to, button, cx);
+        })
+        .expect("open");
+        cx.run_until_parked();
+    };
+    drag(file[0], file[1], MouseButton::Left, cx);
+    let fx = asked(&core, cx);
+    assert!(
+        fx.iter()
+            .any(|e| e.starts_with("Plan") && e.contains("a.txt")),
+        "copied to the host: {fx:?}"
+    );
+    drag(file[0], docs[1], MouseButton::Right, cx);
+    assert!(asked(&core, cx).is_empty(), "nothing before the answer");
+    assert_eq!(picked(&core, Side::Local, cx), ["a.txt"]);
+    click(w, "Move here", cx);
+    let state = cx.read(|cx| {
+        let s = &core.read(cx).state.model.files[0];
+        s.dialog.is_some() || !s.transfers.is_empty()
+    });
+    assert!(state, "asked or planned");
+}
+
+/// The icons view (#260): the arrows go sideways, groups fold.
+#[gpui_kit::test]
+fn the_icons_view_moves_and_folds(cx: &mut TestAppContext) {
+    use telepad_app::files::{FmMsg, Side};
+    use telepad_core::files::view::{GroupBy, Mode};
+    let (w, core, id) = files(cx);
+    core.update(cx, |c, cx| {
+        let mut look = c.state.model.files[0].local.look.clone();
+        look.mode = Mode::Icons;
+        look.group = GroupBy::Type;
+        let side = Side::Local;
+        c.send(Msg::Files(FmMsg::Look { id, side, look }), cx);
+    });
+    cx.run_until_parked();
+    keys(w, &["home", "right", "right"], cx);
+    assert_eq!(picked(&core, Side::Local, cx), ["a.txt"]);
+    keys(w, &["end"], cx);
+    assert_eq!(picked(&core, Side::Local, cx), ["f059"]);
+    keys(w, &["home"], cx);
+    click(w, "Folders", cx);
+    let folded = cx.read(|cx| {
+        let d = &core.read(cx).state.drafts.files[&id];
+        d.folded.contains(&(Side::Local, "Folders".to_string()))
+    });
+    assert!(folded);
+    keys(w, &["home", "right"], cx);
+    assert_eq!(picked(&core, Side::Local, cx), ["a.txt"], "docs is folded");
+}
+
+/// Every tab of the lower panel and every dialog can be drawn.
+#[gpui_kit::test]
+fn file_dialogs_and_panels_are_drawn(cx: &mut TestAppContext) {
+    use telepad_app::files::{Dialog, DialogKind, FileDraft, Side};
+    use telepad_core::files::{Entry, Kind};
+    let (w, core, id) = files(cx);
+    let draw = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        cx.update_window(w, |_, w, cx| w.render_frame(cx))
+            .expect("open");
+    };
+    let sets: [fn(&mut FileDraft); 5] = [
+        |d| d.show_history = true,
+        |d| d.show_shelf = true,
+        |d| d.show_search = true,
+        |d| d.show_usage = true,
+        |d| {
+            d.show_opts = true;
+            d.show_preview = true;
+            d.compare = true;
+        },
+    ];
+    for set in sets {
+        core.update(cx, |c, cx| {
+            let d = c.state.drafts.files.get_mut(&id).expect("a draft");
+            (d.show_history, d.show_shelf) = (false, false);
+            (d.show_search, d.show_usage) = (false, false);
+            set(d);
+            cx.notify();
+        });
+        draw(cx);
+    }
+    let item = Entry {
+        name: "a.txt".into(),
+        kind: Kind::File,
+        size: 5,
+        perm: Some(0o644),
+        owner: "me".into(),
+        ..Default::default()
+    };
+    let items = vec![item.clone()];
+    let kinds = [
+        DialogKind::NewFolder,
+        DialogKind::NewFile,
+        DialogKind::Rename {
+            from: "a.txt".into(),
+        },
+        DialogKind::Delete {
+            items: items.clone(),
+            measure: None,
+            forever: true,
+            refused: vec!["a.txt: too big".into()],
+        },
+        DialogKind::BatchRename {
+            items: items.clone(),
+        },
+        DialogKind::Permissions {
+            items: items.clone(),
+        },
+        DialogKind::Properties {
+            item,
+            path: "/srv/a.txt".into(),
+            measure: None,
+            sums: None,
+            summing: false,
+        },
+        DialogKind::Compress {
+            items: vec!["a.txt".into()],
+        },
+        DialogKind::ArchivePassword {
+            name: "x.zip".into(),
+        },
+        DialogKind::ArchiveExisting {
+            existing: vec!["a.txt".into()],
+            files: 3,
+            bytes: 10,
+        },
+    ];
+    for kind in kinds {
+        core.update(cx, |c, cx| {
+            c.state
+                .drafts
+                .files
+                .get_mut(&id)
+                .expect("a draft")
+                .show_opts = false;
+            c.state.model.files[0].dialog = Some(Dialog {
+                side: Side::Remote,
+                dir: "/srv".into(),
+                kind,
+                error: Some("example".into()),
+                busy: false,
+            });
+            cx.notify();
+        });
+        draw(cx);
+        cx.update_window(w, |_, w, _| {
+            let n = w.find_all_by_label("Close").len();
+            assert!(n >= 2, "the window's and the dialog's x");
+        })
+        .ok();
+    }
 }

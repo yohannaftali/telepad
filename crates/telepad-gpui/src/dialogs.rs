@@ -39,6 +39,7 @@ pub fn all(p: &P<'_>) -> Vec<AnyElement> {
     .chain(crate::mykeys::dialogs(p))
     .chain(crate::host_sync::dialogs(p))
     .chain(crate::portainer::dialogs(p).into_iter().map(Some))
+    .chain(crate::files_dialogs::dialogs(p).into_iter().map(Some))
     .chain(crate::text_editor::dialogs(p).into_iter().map(Some))
     .flatten()
     .map(IntoElement::into_any_element)

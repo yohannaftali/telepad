@@ -537,27 +537,7 @@ impl Ed {
         let text = text.unwrap_or_default();
         let indent = indent.unwrap_or_else(|| Indent::detect(&text));
         let marks = Rc::new(RefCell::new(Marks::default()));
-        let input = cx.new(|cx| {
-            let mut i = EditorState::new(window, cx)
-                .language(lang.name())
-                .soft_wrap(false)
-                .folding(false)
-                .searchable(false)
-                .auto_close(false)
-                .tab_size(tab_size(indent))
-                .default_value(text.clone());
-            i.set_highlighter_factory(
-                Rc::new(|name| {
-                    let lang = Lang::ALL.into_iter().find(|l| l.name() == name)?;
-                    Some(Box::new(Colours {
-                        lang,
-                        spans: Vec::new(),
-                    }))
-                }),
-                cx,
-            );
-            i
-        });
+        let input = new_input(text.clone(), lang, indent, window, cx);
         let found = input.update(cx, |i, cx| {
             i.create_line_decorations_collection(Rc::new(LineMarks(marks.clone())), cx);
             i.create_range_decorations_collection(Vec::new(), cx)
@@ -1076,20 +1056,10 @@ impl Ed {
     /// Brings the text areas to be drawn up to date.
     fn prepare(&mut self, shown: &[u64], cx: &mut Context<Self>) {
         self.count(cx);
-        let style = self.scheme(cx).style();
+        let scheme = self.core.read(cx).state.drafts.editor_scheme.clone();
         for id in shown {
             if let Some(t) = self.tabs.get(id) {
-                let (style, locked) = (style.clone(), !self.editable);
-                t.input.update(cx, |i, cx| {
-                    i.set_editor_style(style);
-                    i.set_editor_paddings(Edges {
-                        top: px(4.),
-                        right: px(8.),
-                        bottom: px(4.),
-                        left: px(6.),
-                    });
-                    i.set_readonly(locked, cx);
-                });
+                dress(&t.input, &scheme, !self.editable, cx);
             }
         }
     }
@@ -1100,9 +1070,6 @@ impl Ed {
             return div().into_any_element();
         };
         let s = self.scheme(p.cx);
-        let gutter = GutterStyle::default()
-            .with_line_number_color(rgb(s.line_no).into())
-            .with_active_line_number_color(rgb(s.line_no_current).into());
         let profile = self.profile(p.cx);
         let item = |glyph, name: &str, c: Cmd, edits: bool| {
             let keys = keymap::keys_of(profile, c);
@@ -1128,19 +1095,11 @@ impl Ed {
             item(icons::ROWS, "Go to line", Cmd::GotoLine, false),
         ];
         let core = p.core.clone();
-        div()
-            .id(("text", id as usize))
-            .size_full()
-            .bg(rgb(s.bg))
-            .text_color(rgb(s.text))
-            .font_family(p.cx.theme().mono_font_family.clone())
-            .text_size(px(13.))
-            .line_height(relative(1.5))
+        paper(p, s, &t.input)
             .on_mouse_down(MouseButton::Right, move |e, w, cx| {
                 cx.stop_propagation();
                 menu::open(&core, &items, e.position, w, cx);
             })
-            .child(base::Editor::new(&t.input).with_line_number_renderer(gutter))
             .into_any_element()
     }
 
@@ -1997,6 +1956,82 @@ fn tab_size(i: Indent) -> TabSize {
         tab_size: i.size,
         hard_tabs: i.tabs,
     }
+}
+
+fn new_input(
+    text: String,
+    lang: Lang,
+    indent: Indent,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<EditorState> {
+    cx.new(|cx| {
+        let mut i = EditorState::new(window, cx)
+            .language(lang.name())
+            .soft_wrap(false)
+            .folding(false)
+            .searchable(false)
+            .auto_close(false)
+            .tab_size(tab_size(indent))
+            .default_value(text);
+        i.set_highlighter_factory(
+            Rc::new(|name| {
+                let lang = Lang::ALL.into_iter().find(|l| l.name() == name)?;
+                Some(Box::new(Colours {
+                    lang,
+                    spans: Vec::new(),
+                }))
+            }),
+            cx,
+        );
+        i
+    })
+}
+
+/// A text to read, select and copy (the previews).
+pub fn reader(text: String, lang: Lang, window: &mut Window, cx: &mut App) -> Entity<EditorState> {
+    new_input(text, lang, Indent::default(), window, cx)
+}
+
+/// The colours of the chosen scheme, before the text is drawn.
+pub fn dress(input: &Entity<EditorState>, scheme: &str, locked: bool, cx: &mut App) {
+    let style = schemes::current(scheme, cx.theme().is_dark()).style();
+    input.update(cx, |i, cx| {
+        i.set_editor_style(style);
+        i.set_editor_paddings(Edges {
+            top: px(4.),
+            right: px(8.),
+            bottom: px(4.),
+            left: px(6.),
+        });
+        i.set_readonly(locked, cx);
+    });
+}
+
+/// Draws a [`reader`].
+pub fn show(p: &P<'_>, input: &Entity<EditorState>) -> AnyElement {
+    paper(
+        p,
+        schemes::current(&p.d.editor_scheme, p.cx.theme().is_dark()),
+        input,
+    )
+    .into_any_element()
+}
+
+/// The text area on the background of its scheme.
+fn paper(p: &P<'_>, s: &'static Scheme, input: &Entity<EditorState>) -> Stateful<Div> {
+    let gutter = GutterStyle::default()
+        .with_line_number_color(rgb(s.line_no).into())
+        .with_active_line_number_color(rgb(s.line_no_current).into());
+    div()
+        .id(("text", input.entity_id()))
+        .size_full()
+        .bg(rgb(s.bg))
+        .text_color(rgb(s.text))
+        .font_family(p.cx.theme().mono_font_family.clone())
+        .text_size(px(13.))
+        .line_height(relative(1.5))
+        .child(base::Editor::new(input).with_line_number_renderer(gutter))
 }
 
 /// A whole new text, as one step to undo; cursor and scroll position stay.
