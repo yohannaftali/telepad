@@ -1793,6 +1793,29 @@ item of that name that is not selected. Existing files are never replaced, and i
 names. If one item cannot be renamed, the others still are, and a red list names the failed ones.
 Undo takes the whole rename back.
 
+### Tabs and the shelf
+
+Each pane can hold several folders as **tabs**. The tab bar appears above the pane's path as soon
+as it has more than one.
+
+- **Ctrl+T** (or **New tab** on the right-click menu) opens the folder shown in a new tab;
+  **Ctrl+Enter** (or **Open in new tab**) opens the selected folder in one. A middle click on a
+  folder opens it in a tab behind the others.
+- Click a tab to show it. Each tab keeps its own folder, selection, sort, filter and Back / Forward;
+  shown again, its folder is listed again.
+- **Ctrl+W** or a middle click on a tab closes it; the last tab of a pane stays. The tab's
+  right-click menu has **Pin** / **Unpin**, **Move left** / **Move right** and **Close**. Pinned
+  tabs stay at the front and cannot be closed.
+- The tabs are saved with the workspace and come back with it.
+
+The **shelf** collects files and folders from different folders, file windows and computers.
+**Add to shelf** on the right-click menu (Ctrl+Shift+A) puts the selection on it. The **Shelf** tab
+of the panel at the bottom lists each item with its computer and folder; **×** takes one off,
+**Clear shelf** empties it. **Copy all to the left / right folder** copies everything into that
+pane's folder, like a paste: files that exist bring the usual question, items that are gone are
+named in the transfer's errors and skipped. The shelf never changes or moves the originals, and it
+is emptied when Telepad closes.
+
 ### Move, copy, paste and duplicate
 
 Files and folders can be copied and moved within a pane, between the panes, and between the file
@@ -1849,6 +1872,9 @@ open, they do nothing to the files. On macOS use Cmd for Ctrl.
 | F5 / Shift+F5 | Copy / move the selection to the other pane |
 | Ctrl+C / Ctrl+X / Ctrl+V | Copy / cut / paste |
 | Ctrl+D | Duplicate |
+| Ctrl+T / Ctrl+W | New tab / close the tab |
+| Ctrl+Enter | Open the folder in a new tab |
+| Ctrl+Shift+A | Add to the shelf |
 | F6, Ctrl+R | Refresh |
 | F2 / F4 / Del | Rename (several items: batch rename) / edit / delete |
 | Shift+Del | Delete for good, not into the Recycle Bin |

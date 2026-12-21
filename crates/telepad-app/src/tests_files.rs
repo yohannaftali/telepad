@@ -2227,3 +2227,299 @@ fn several_items_are_renamed_by_rule() {
     assert_eq!(fs(&s).undo.last().unwrap().label, "Rename 1 items");
     assert!(draft(&mut s).selected(side).contains("notes_002.txt"));
 }
+
+fn tab_ids(s: &State, side: Side) -> Vec<u64> {
+    fs(s).pane_tabs(side).iter().map(|t| t.id).collect()
+}
+
+fn tab_paths(s: &State, side: Side) -> Vec<String> {
+    let f = fs(s);
+    (0..f.pane_tabs(side).len())
+        .map(|i| f.tab_path(side, i).to_string())
+        .collect()
+}
+
+#[test]
+fn each_pane_has_tabs_that_keep_their_own_state() {
+    let (mut s, id) = opened(Mode::Sftp);
+    let side = Side::Remote;
+    select(&mut s, side, &["notes.txt"]);
+    draft(&mut s).remote_filter = "no".into();
+    // Ctrl+Enter on a folder: a new tab, shown and listed.
+    let path = Some("/home/ops/logs".to_string());
+    let fx = send(
+        &mut s,
+        FmMsg::TabNew {
+            id,
+            side,
+            path,
+            show: true,
+        },
+    );
+    assert_eq!(lists(&fx), ["/home/ops/logs"]);
+    assert_eq!(tab_paths(&s, side), ["/home/ops", "/home/ops/logs"]);
+    assert_eq!(fs(&s).shown_tab(side), 1);
+    assert!(draft(&mut s).selected(side).is_empty() && draft(&mut s).remote_filter.is_empty());
+    listed(&mut s, id, side, "/home/ops/logs", &["old"]);
+    // Back to the first: its selection and filter come back, it is listed again.
+    let first = tab_ids(&s, side)[0];
+    let fx = send(
+        &mut s,
+        FmMsg::TabShow {
+            id,
+            side,
+            tab: first,
+        },
+    );
+    assert_eq!(lists(&fx), ["/home/ops"]);
+    let d = draft(&mut s);
+    assert_eq!(
+        (d.remote_filter.as_str(), d.selected(side).len()),
+        ("no", 1)
+    );
+    assert!(
+        fs(&s).local.path == "/home/me",
+        "the other pane is not touched"
+    );
+    listed(&mut s, id, side, "/home/ops", &["notes.txt", "logs"]);
+    // The answer for a tab that is not shown goes to that tab.
+    let second = tab_ids(&s, side)[1];
+    send(
+        &mut s,
+        FmMsg::TabShow {
+            id,
+            side,
+            tab: second,
+        },
+    );
+    send(
+        &mut s,
+        FmMsg::TabShow {
+            id,
+            side,
+            tab: first,
+        },
+    );
+    // Answers come in the order asked: the first is the hidden tab's.
+    listed(&mut s, id, side, "/home/ops/logs", &["new"]);
+    assert_eq!(
+        fs(&s).remote.path,
+        "/home/ops",
+        "the shown tab is not touched"
+    );
+    let kept = fs(&s).pane_tabs(side)[1].kept.as_deref().unwrap();
+    assert_eq!(kept.0.entries[0].name, "new");
+    assert!(!kept.0.loading);
+    listed(&mut s, id, side, "/home/ops", &["x"]);
+    assert_eq!(fs(&s).remote.entries[0].name, "x");
+
+    // Middle click: behind the others, listed when shown.
+    let path = Some("/srv".to_string());
+    let fx = send(
+        &mut s,
+        FmMsg::TabNew {
+            id,
+            side,
+            path,
+            show: false,
+        },
+    );
+    assert!(lists(&fx).is_empty());
+    assert_eq!(fs(&s).shown_tab(side), 0);
+    assert_eq!(tab_paths(&s, side).len(), 3);
+}
+
+#[test]
+fn tabs_are_closed_pinned_and_moved() {
+    let (mut s, id) = opened(Mode::Sftp);
+    let side = Side::Local;
+    for p in ["/a", "/b"] {
+        let path = Some(p.to_string());
+        send(
+            &mut s,
+            FmMsg::TabNew {
+                id,
+                side,
+                path,
+                show: false,
+            },
+        );
+    }
+    // New ones go right after the tab shown.
+    assert_eq!(tab_paths(&s, side), ["/home/me", "/b", "/a"]);
+    let [home, b, a] = tab_ids(&s, side)[..] else {
+        panic!()
+    };
+    send(&mut s, FmMsg::TabPin { id, side, tab: a });
+    assert_eq!(tab_ids(&s, side), [a, home, b], "pinned first");
+    assert_eq!(fs(&s).shown_tab(side), 1, "still the same tab shown");
+    send(&mut s, FmMsg::TabClose { id, side, tab: a });
+    assert_eq!(tab_ids(&s, side).len(), 3, "a pinned tab stays");
+    send(
+        &mut s,
+        FmMsg::TabMove {
+            id,
+            side,
+            tab: home,
+            by: -1,
+        },
+    );
+    assert_eq!(tab_ids(&s, side), [a, home, b], "not among the pinned");
+    send(
+        &mut s,
+        FmMsg::TabMove {
+            id,
+            side,
+            tab: home,
+            by: 1,
+        },
+    );
+    assert_eq!(tab_ids(&s, side), [a, b, home]);
+    // Closing the shown tab shows a neighbour.
+    let fx = send(
+        &mut s,
+        FmMsg::TabClose {
+            id,
+            side,
+            tab: home,
+        },
+    );
+    assert_eq!(lists(&fx), ["/b"]);
+    assert_eq!(tab_ids(&s, side), [a, b]);
+    assert_eq!(fs(&s).shown_tab_id(side), b);
+    send(&mut s, FmMsg::TabPin { id, side, tab: a });
+    send(&mut s, FmMsg::TabClose { id, side, tab: a });
+    send(&mut s, FmMsg::TabClose { id, side, tab: b });
+    assert_eq!(tab_ids(&s, side).len(), 1, "the last tab stays");
+}
+
+#[test]
+fn tabs_are_saved_with_the_layout_and_come_back() {
+    let (mut s, id) = opened(Mode::Sftp);
+    let side = Side::Remote;
+    let layout = |s: &State| crate::workspace::layout(&s.model);
+    assert!(!layout(&s).contains("R1"), "one tab each: the old form");
+    let path = Some("/srv/my, app".to_string());
+    send(
+        &mut s,
+        FmMsg::TabNew {
+            id,
+            side,
+            path,
+            show: false,
+        },
+    );
+    let tab = tab_ids(&s, side)[1];
+    send(&mut s, FmMsg::TabPin { id, side, tab });
+    let saved = fs(&s).saved_tabs();
+    let tokens: Vec<String> = saved.iter().map(SavedTab::token).collect();
+    assert_eq!(tokens, ["L1/home/me", "R2/srv/my, app", "R1/home/ops"]);
+    for t in &saved {
+        assert_eq!(SavedTab::parse(&t.token()).as_ref(), Some(t));
+    }
+    assert!(layout(&s).contains("R2/srv/my%2C app"), "{}", layout(&s));
+    assert_eq!(SavedTab::parse("X1/a"), None);
+    assert_eq!(SavedTab::parse("L9/a"), None);
+    assert_eq!(SavedTab::parse("L1"), None);
+
+    // A window opened from it has the same tabs; the hidden one is listed
+    // when shown.
+    let mut t = state();
+    let tabs = saved.clone();
+    let fx = send(
+        &mut t,
+        FmMsg::Restore {
+            alias: "web1".into(),
+            folders: Some(("/home/me".into(), "/home/ops".into())),
+            tabs,
+            edit: vec![],
+        },
+    );
+    assert!(matches!(&fx[..], [FmEffect::Connect { .. }]));
+    let id2 = fs(&t).id;
+    let fx = send(
+        &mut t,
+        FmMsg::Connected {
+            id: id2,
+            result: Ok((Mode::Sftp, "/home/ops".into(), None)),
+            local_home: "/x".into(),
+        },
+    );
+    assert_eq!(lists(&fx), ["/home/me", "/home/ops"]);
+    listed(&mut t, id2, Side::Local, "/home/me", &[]);
+    listed(&mut t, id2, side, "/home/ops", &[]);
+    assert_eq!(fs(&t).saved_tabs(), saved);
+    let first = tab_ids(&t, side)[0];
+    let fx = send(
+        &mut t,
+        FmMsg::TabShow {
+            id: id2,
+            side,
+            tab: first,
+        },
+    );
+    assert_eq!(lists(&fx), ["/srv/my, app"]);
+}
+
+#[test]
+fn the_shelf_collects_and_copies_into_a_folder() {
+    let (mut s, id) = opened(Mode::Sftp);
+    let local = telepad_core::config::LOCAL_ALIAS;
+    select(&mut s, Side::Local, &["notes.txt", "site"]);
+    send(
+        &mut s,
+        FmMsg::ShelfAdd {
+            id,
+            side: Side::Local,
+        },
+    );
+    send(
+        &mut s,
+        FmMsg::ShelfAdd {
+            id,
+            side: Side::Local,
+        },
+    );
+    assert_eq!(s.model.file_shelf.len(), 2, "once each");
+    select(&mut s, Side::Remote, &["logs"]);
+    send(
+        &mut s,
+        FmMsg::ShelfAdd {
+            id,
+            side: Side::Remote,
+        },
+    );
+    let x = &s.model.file_shelf[2];
+    assert_eq!(
+        (x.alias.as_str(), x.name.as_str(), x.is_dir),
+        ("web1", "logs", true)
+    );
+    send(&mut s, FmMsg::ShelfRemove { id, index: 0 });
+    assert_eq!(s.model.file_shelf[0].name, "notes.txt");
+    // One copy per computer into the folder shown; nothing moves.
+    let fx = send(
+        &mut s,
+        FmMsg::ShelfCopy {
+            id,
+            side: Side::Remote,
+        },
+    );
+    let jobs: Vec<_> = fx
+        .iter()
+        .filter_map(|e| match e {
+            FmEffect::PlanBetween { from, to, job, .. } => {
+                Some((from.alias.clone(), to.alias.clone(), job.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(jobs.len(), 2);
+    assert_eq!((jobs[0].0.as_str(), jobs[1].0.as_str()), (local, "web1"));
+    assert!(
+        jobs.iter()
+            .all(|(_, to, j)| to == "web1" && !j.mv && j.dest == "/home/ops")
+    );
+    assert_eq!(s.model.file_shelf.len(), 2, "the shelf keeps them");
+    send(&mut s, FmMsg::ShelfClear(id));
+    assert!(s.model.file_shelf.is_empty());
+}

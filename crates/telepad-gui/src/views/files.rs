@@ -11,8 +11,8 @@ use egui_extras::Column;
 use telepad_app::editor::EdMsg;
 use telepad_app::files::{
     Clip, DialogKind, DropMenu, FileDraft, FileSession, FmMsg, Mode, Move, OpKind, PARENT, Pane,
-    Side, SortCol, Status, TState, batch_preview, crumbs, history_shown, op_blocked, other,
-    parse_mode, place_key, relocate_blocked,
+    ShelfItem, Side, SortCol, Status, TState, batch_preview, crumbs, history_shown, op_blocked,
+    other, parse_mode, place_key, relocate_blocked,
 };
 use telepad_app::{Drafts, Model, Msg};
 use telepad_core::db::human_size;
@@ -256,6 +256,7 @@ pub fn files_page(
     let shared = Shared {
         places: &m.file_places,
         clip: m.file_clip.as_ref(),
+        shelf: &m.file_shelf,
     };
     window(ui, s, dr, &shared, &mut d.tables, focused, out, now);
     drop_menu(ui, s, dr, out);
@@ -272,6 +273,7 @@ pub fn files_page(
 struct Shared<'a> {
     places: &'a std::collections::BTreeMap<String, Places>,
     clip: Option<&'a Clip>,
+    shelf: &'a [ShelfItem],
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -373,7 +375,7 @@ fn window(
         .resizable(true)
         .default_size(190.0f32.min(max_queue))
         .max_size(max_queue)
-        .show(ui, |ui| queue(ui, s, d, tables, out, now));
+        .show(ui, |ui| queue(ui, s, d, shared.shelf, tables, out, now));
     egui::CentralPanel::default().show(ui, |ui| {
         if let Some(e) = &s.error {
             ui.colored_label(red(), format!("{} {e}", icons::X_CIRCLE));
@@ -583,6 +585,41 @@ fn list_keys(
         };
         match (key, ctrl, m.alt, m.shift) {
             // Not while held down: one press opens one folder.
+            (Key::Enter, true, false, false) if !repeat => {
+                let dir = d.open_target(side).and_then(|n| {
+                    let e = s.pane(side).entries.iter().find(|e| e.name == n)?;
+                    e.is_dir().then(|| folder_path(s, side, &e.name))
+                });
+                if let Some(path) = dir {
+                    let path = Some(path);
+                    send(
+                        out,
+                        FmMsg::TabNew {
+                            id,
+                            side,
+                            path,
+                            show: true,
+                        },
+                    );
+                }
+            }
+            (Key::T, true, false, false) if !repeat => {
+                let path = None;
+                send(
+                    out,
+                    FmMsg::TabNew {
+                        id,
+                        side,
+                        path,
+                        show: true,
+                    },
+                );
+            }
+            (Key::W, true, false, false) if !repeat => {
+                let tab = s.shown_tab_id(side);
+                send(out, FmMsg::TabClose { id, side, tab });
+            }
+            (Key::A, true, false, true) if !repeat => send(out, FmMsg::ShelfAdd { id, side }),
             (Key::Enter, false, false, false) if !repeat => match d.open_target(side).as_deref() {
                 Some(PARENT) => send(out, FmMsg::Up { id, side }),
                 Some(n) => {
@@ -902,6 +939,187 @@ fn edit_path(ctx: &egui::Context, s: &FileSession, d: &mut FileDraft, side: Side
     ctx.memory_mut(|m| m.request_focus(text_id));
 }
 
+/// Full path of an item of the folder shown.
+fn folder_path(s: &FileSession, side: Side, name: &str) -> String {
+    telepad_app::files::join(s.local_side(side), &s.pane(side).path, name)
+}
+
+/// The tabs of a pane (#251): click shows, middle click closes, the
+/// right-click menu pins, moves and closes.
+fn pane_tabs(ui: &mut egui::Ui, s: &FileSession, side: Side, out: &mut Vec<Msg>) {
+    let id = s.id;
+    let tabs = s.pane_tabs(side);
+    let shown = s.shown_tab(side);
+    let local = s.local_side(side);
+    crate::widgets::tab_bar(ui, |ui| {
+        for (i, t) in tabs.iter().enumerate() {
+            let path = s.tab_path(side, i);
+            let name = crumbs(local, path)
+                .pop()
+                .map_or_else(|| path.to_string(), |(n, _)| n);
+            let text = if t.pinned {
+                format!("{} {name}", icons::LOCK)
+            } else {
+                name
+            };
+            let tab = t.id;
+            let r = crate::widgets::tab(ui, i == shown, text).on_hover_text(path);
+            if r.clicked() {
+                send(out, FmMsg::TabShow { id, side, tab });
+            }
+            if r.middle_clicked() {
+                send(out, FmMsg::TabClose { id, side, tab });
+            }
+            r.context_menu(|ui| {
+                let pin = if t.pinned { "Unpin" } else { "Pin" };
+                let items = [
+                    (il(icons::LOCK, pin), true, FmMsg::TabPin { id, side, tab }),
+                    (
+                        il(icons::CARET_LEFT, "Move left"),
+                        i > 0 && tabs[i - 1].pinned == t.pinned,
+                        FmMsg::TabMove {
+                            id,
+                            side,
+                            tab,
+                            by: -1,
+                        },
+                    ),
+                    (
+                        il(icons::CARET_RIGHT, "Move right"),
+                        i + 1 < tabs.len() && tabs[i + 1].pinned == t.pinned,
+                        FmMsg::TabMove {
+                            id,
+                            side,
+                            tab,
+                            by: 1,
+                        },
+                    ),
+                    (
+                        il(icons::X, "Close (Ctrl+W, middle click)"),
+                        !t.pinned,
+                        FmMsg::TabClose { id, side, tab },
+                    ),
+                ];
+                for (text, on, msg) in items {
+                    let b = ui.add_enabled(on, egui::Button::new(text));
+                    let b = if t.pinned && !on {
+                        b.on_disabled_hover_text("Unpin it first")
+                    } else {
+                        b
+                    };
+                    if b.clicked() {
+                        send(out, msg);
+                        ui.close();
+                    }
+                }
+            });
+        }
+    });
+}
+
+/// The shelf (#251): items from anywhere, copied into a pane's folder.
+fn shelf_view(
+    ui: &mut egui::Ui,
+    s: &FileSession,
+    shelf: &[ShelfItem],
+    tables: &mut std::collections::BTreeMap<String, telepad_app::grid::TableState>,
+    out: &mut Vec<Msg>,
+) {
+    use crate::table::{self, Col as TCol, Ev, Kind as TKind, Spec};
+    let id = s.id;
+    ui.horizontal_wrapped(|ui| {
+        for side in [Side::Local, Side::Remote] {
+            let arrow = if side == Side::Local {
+                icons::ARROW_LEFT
+            } else {
+                icons::ARROW_RIGHT
+            };
+            let place = if side == Side::Local { "left" } else { "right" };
+            let why = if shelf.is_empty() {
+                Some("The shelf is empty")
+            } else {
+                relocate_blocked(s, side)
+            };
+            let text = il(arrow, &format!("Copy all to the {place} folder"));
+            let r = ui.add_enabled(why.is_none(), egui::Button::new(text));
+            let r = match why {
+                Some(w) => r.on_disabled_hover_text(w),
+                None => r.on_hover_text(format!(
+                    "Copy everything on the shelf into {}; files that exist are asked about",
+                    s.pane(side).path
+                )),
+            };
+            if r.clicked() {
+                send(out, FmMsg::ShelfCopy { id, side });
+            }
+        }
+        if act_button(
+            ui,
+            !shelf.is_empty(),
+            Act::Danger,
+            &il(icons::ERASER, "Clear shelf"),
+        )
+        .on_hover_text("Empties the shelf; the files stay where they are")
+        .clicked()
+        {
+            send(out, FmMsg::ShelfClear(id));
+        }
+    });
+    if shelf.is_empty() {
+        ui.label(
+            RichText::new(
+                "Select files or folders and choose Add to shelf (Ctrl+Shift+A) to collect them here, from any folder and any file window.",
+            )
+            .weak(),
+        );
+        return;
+    }
+    let cells: Vec<Vec<String>> = shelf
+        .iter()
+        .map(|x| {
+            let dir = x.path.strip_suffix(x.name.as_str()).unwrap_or(&x.path);
+            vec![
+                x.name.clone(),
+                x.alias.clone(),
+                dir.to_string(),
+                String::new(),
+            ]
+        })
+        .collect();
+    let cols = [
+        TCol::new("Name").initial(200.0),
+        TCol::new("Computer"),
+        TCol::new("Folder").remainder(),
+        TCol::action(""),
+    ];
+    let spec = Spec::new(("files-shelf", id), "Shelf", &cols)
+        .kind(TKind::Fill)
+        .row_h(ROW);
+    let st = table::state_in(tables, format!("files-shelf:{id}"));
+    let o = table::show(ui, &spec, st, &cells, |ui, ev| {
+        if let Ev::Cell { row, col } = ev {
+            let x = &shelf[row];
+            match col {
+                0 => {
+                    let icon = if x.is_dir { icons::FOLDER } else { icons::INFO };
+                    cell(ui, format!("{icon} {}", x.name));
+                }
+                3 => {
+                    if ui
+                        .small_button(icons::X)
+                        .on_hover_text("Take it off the shelf")
+                        .clicked()
+                    {
+                        send(out, FmMsg::ShelfRemove { id, index: row });
+                    }
+                }
+                c => table::weak(ui, &cells[row][c]),
+            }
+        }
+    });
+    out.extend(o.msgs);
+}
+
 /// Batch rename (#257): the rules on top, old and new names below.
 fn batch_dialog(
     ui: &mut egui::Ui,
@@ -1208,6 +1426,9 @@ fn pane(
             }
         });
     });
+    if s.pane_tabs(side).len() > 1 {
+        pane_tabs(ui, s, side, out);
+    }
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         let none = Places::default();
@@ -1262,15 +1483,20 @@ fn pane(
     let frame = egui::Frame::new()
         .inner_margin(2.0)
         .fill(ui.visuals().extreme_bg_color);
-    // Room for the status row under the list (#250).
+    // The status row keeps the bottom of the pane (#250); the list gets
+    // what is above it and is clipped there, whatever it asks for.
     let status_h = ui.text_style_height(&egui::TextStyle::Body) + 2.0 * ui.spacing().item_spacing.y;
-    let list = egui::vec2(
-        ui.available_width(),
-        (ui.available_height() - status_h).max(3.0 * ROW),
+    let room = ui.available_rect_before_wrap();
+    let bottom = room.bottom().max(room.top() + 3.0 * ROW + status_h);
+    let status_rect = egui::Rect::from_min_max(
+        egui::pos2(room.left(), bottom - status_h),
+        egui::pos2(room.right(), bottom),
     );
+    let list_rect = egui::Rect::from_min_max(room.min, egui::pos2(room.right(), status_rect.top()));
     let mut shown = 0;
     let dropped = ui
-        .allocate_ui(list, |ui| {
+        .scope_builder(egui::UiBuilder::new().max_rect(list_rect), |ui| {
+            ui.set_clip_rect(list_rect.intersect(ui.clip_rect()));
             ui.dnd_drop_zone::<DragFiles, ()>(frame, |ui| {
                 shown = table(
                     ui,
@@ -1289,15 +1515,20 @@ fn pane(
             .1
         })
         .inner;
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(p.status_text(shown, d.selected(side))).weak());
-        if let Some(sp) = p.space {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let t = format!("{} free of {}", human_size(sp.free), human_size(sp.total));
-                ui.add(egui::Label::new(RichText::new(t).weak()).truncate());
-            });
-        }
-    });
+    let layout = egui::Layout::left_to_right(egui::Align::Center);
+    ui.scope_builder(
+        egui::UiBuilder::new().max_rect(status_rect).layout(layout),
+        |ui| {
+            ui.label(RichText::new(p.status_text(shown, d.selected(side))).weak());
+            if let Some(sp) = p.space {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let t = format!("{} free of {}", human_size(sp.free), human_size(sp.total));
+                    ui.add(egui::Label::new(RichText::new(t).weak()).truncate());
+                });
+            }
+        },
+    );
+    ui.advance_cursor_after_rect(egui::Rect::from_min_max(room.min, status_rect.max));
     if let Some(drag) = dropped
         && drag.window == id
         && drag.from == other(side)
@@ -1383,7 +1614,7 @@ fn table(
             v
         })
         .collect();
-    let key = format!("files:{id}:{side:?}");
+    let key = format!("files:{id}:{side:?}:{}", s.shown_tab_id(side));
     let st = tables.entry(key).or_default();
     if st.filters.len() < cols.len() {
         st.filters.resize(cols.len(), String::new());
@@ -1565,6 +1796,43 @@ fn table(
                 toolbar_menu(ui, s, d, side, out);
                 ui.separator();
                 clip_menu(ui, s, side, out);
+                if ui
+                    .button(il(icons::FOLDERS, "Add to shelf (Ctrl+Shift+A)"))
+                    .clicked()
+                {
+                    send(out, FmMsg::ShelfAdd { id, side });
+                    ui.close();
+                }
+                if rows[row].is_dir()
+                    && ui
+                        .button(il(icons::BROWSERS, "Open in new tab (Ctrl+Enter)"))
+                        .clicked()
+                {
+                    let path = Some(folder_path(s, side, &rows[row].name));
+                    send(
+                        out,
+                        FmMsg::TabNew {
+                            id,
+                            side,
+                            path,
+                            show: true,
+                        },
+                    );
+                    ui.close();
+                }
+                if ui.button(il(icons::PLUS, "New tab (Ctrl+T)")).clicked() {
+                    let path = None;
+                    send(
+                        out,
+                        FmMsg::TabNew {
+                            id,
+                            side,
+                            path,
+                            show: true,
+                        },
+                    );
+                    ui.close();
+                }
                 if rows[row].is_dir() && ui.button(il(icons::STAR, "Add to favorites")).clicked() {
                     let name = &rows[row].name;
                     let path = telepad_app::files::join(s.local_side(side), &p.path, name);
@@ -1685,6 +1953,19 @@ fn table(
         if resp.dragged() {
             resp.ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
         }
+        // Middle click on a folder: a new tab behind the others.
+        if resp.middle_clicked() && e.is_dir() {
+            let path = Some(folder_path(s, side, &e.name));
+            send(
+                out,
+                FmMsg::TabNew {
+                    id,
+                    side,
+                    path,
+                    show: false,
+                },
+            );
+        }
         if resp.secondary_clicked() {
             if !selected {
                 // Right-click acts on the row under the mouse.
@@ -1718,6 +1999,7 @@ fn queue(
     ui: &mut egui::Ui,
     s: &FileSession,
     d: &mut FileDraft,
+    shelf: &[ShelfItem],
     tables: &mut std::collections::BTreeMap<String, telepad_app::grid::TableState>,
     out: &mut Vec<Msg>,
     now: Instant,
@@ -1779,8 +2061,9 @@ fn queue(
             );
         }
         ui.separator();
-        if crate::widgets::tab(ui, !d.show_history, "Transfers").clicked() {
+        if crate::widgets::tab(ui, !d.show_history && !d.show_shelf, "Transfers").clicked() {
             d.show_history = false;
+            d.show_shelf = false;
         }
         if crate::widgets::tab(ui, d.show_history, format!("History ({})", s.history.len()))
             .on_hover_text(
@@ -1789,14 +2072,29 @@ fn queue(
             .clicked()
         {
             d.show_history = true;
+            d.show_shelf = false;
+        }
+        if crate::widgets::tab(ui, d.show_shelf, format!("Shelf ({})", shelf.len()))
+            .on_hover_text(
+                "Files and folders collected from several folders and computers (Ctrl+Shift+A)",
+            )
+            .clicked()
+        {
+            d.show_shelf = true;
+            d.show_history = false;
         }
         if !d.show_history
+            && !d.show_shelf
             && s.transfers.iter().any(|t| t.state.finished())
             && ui.small_button("Clear finished").clicked()
         {
             send(out, FmMsg::ClearFinished(id));
         }
     });
+    if d.show_shelf {
+        shelf_view(ui, s, shelf, tables, out);
+        return;
+    }
     if d.show_history {
         history_view(ui, s, d, tables, out);
         return;
@@ -2864,6 +3162,7 @@ mod tests {
             let shared = Shared {
                 places: &places,
                 clip: None,
+                shelf: &[],
             };
             let mut o = ctx.run_ui(input, |ui| {
                 outside_events(ui.ctx());
@@ -2994,6 +3293,7 @@ mod tests {
             let shared = Shared {
                 places: &places,
                 clip: None,
+                shelf: &[],
             };
             let mut id = egui::Id::NULL;
             let mut o = ctx.run_ui(egui::RawInput::default(), |ui| {
@@ -3404,5 +3704,33 @@ mod tests {
             .unwrap()
             .1;
         assert!(click(&mut w, at).is_empty());
+    }
+
+    #[test]
+    fn tab_and_shelf_keys() {
+        let ctrl = Modifiers::COMMAND;
+        let mut w = Win::new();
+        let m = w.press(Key::T, ctrl);
+        assert!(matches!(
+            &m[..],
+            [FmMsg::TabNew {
+                path: None,
+                show: true,
+                ..
+            }]
+        ));
+        assert!(matches!(
+            &w.press(Key::W, ctrl)[..],
+            [FmMsg::TabClose { .. }]
+        ));
+        w.press(Key::Home, Modifiers::NONE);
+        w.press(Key::ArrowDown, Modifiers::NONE);
+        let m = w.press(Key::Enter, ctrl);
+        assert!(
+            matches!(&m[..], [FmMsg::TabNew { path: Some(p), show: true, .. }] if p.ends_with("docs")),
+            "{m:?}"
+        );
+        let m = w.press(Key::A, ctrl | Modifiers::SHIFT);
+        assert!(matches!(&m[..], [FmMsg::ShelfAdd { .. }]));
     }
 }

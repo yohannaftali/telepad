@@ -2,6 +2,12 @@
 
 Newest first.
 
+## [2026-12-21] — feat(files): tabs in each pane and a shelf (#251)
+- App: `PaneTab` per pane (the shown tab is the pane; hidden ones keep their `Pane` and `TabView`: path, filter, selection, cursor); listings answered in the order asked go to their tab; new / show / close / pin / move; tabs saved in the layout as `SavedTab` tokens after the two folders (older layouts open as before). Shelf: `Model::file_shelf`, add / remove / clear, Copy all through the #254 copy (one per computer, the usual overwrite question, gone items reported).
+- GUI: tab bar (shared `widgets::tab_bar`), Ctrl+T / Ctrl+W / Ctrl+Enter / Ctrl+Shift+A, middle click, menu items, Shelf tab in the bottom panel. Fixed while testing: the pane's status row could be pushed under the bottom panel (#250); the list and the status row now have fixed areas.
+- Verified: fmt, clippy, all workspace tests (new ones for tab state, routing of listings, pin / move / close, saved layout round trip, shelf); Windows 11 real window with throwaway data: Ctrl+Enter and Ctrl+T tabs, shelf add and Copy all, tabs back after a restart.
+- Not verified: macOS / Linux GUI; the shelf with items on a host (the same copy as #254, tested live there).
+
 ## [2026-12-21] — Tested and merged: #257 batch rename
 - Merged in #265; CI green on Windows, macOS and Linux.
 
