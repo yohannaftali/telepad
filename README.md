@@ -206,6 +206,9 @@ and update with the same `cargo install` command instead of the in-app updater.
 - **Key-based** SSH access to your hosts. Password logins are not supported: Telepad
   never shows a password prompt, it reports "authentication failed" instead.
 - Windows Terminal is recommended for **Open SSH** (otherwise a console window opens).
+- Linux: an X11 or Wayland desktop with fontconfig and `libxkbcommon-x11` (on every common desktop).
+  A graphics card is not needed: without Vulkan Telepad draws through X11 / XWayland with OpenGL (Mesa),
+  also in software (virtual machines).
 
 ### Requirements on the hosts
 
@@ -275,7 +278,7 @@ The **top bar** holds the tools for those windows:
 ![Authorized keys, by server](docs/images/authorized-keys.png)
 
 **Buttons tell you what they do by colour:** red deletes or revokes, yellow edits, green
-adds, amber opens a session (SSH / RDP). **☰ → Settings → Theme** switches System / Light /
+adds, amber opens a session (SSH / RDP). **☰ → Theme** switches System / Light /
 Dark:
 
 ![The Hosts page in the light theme](docs/images/hosts-light.png)
@@ -381,7 +384,7 @@ Read it when you want to know what a button does, what a message means, or how t
 The walk-through of how Telepad is built. It shows the five crates and the one rule that keeps
 them manageable (all behaviour is in `telepad-app`, testable without a window, network or disk),
 explains Model–View–Update with a real feature traced end to end, and then the parts that are
-not plain egui: inner windows and workspaces, the shared table component (sort, filter row,
+not plain GPUI: inner windows and workspaces, the shared table component (sort, filter row,
 searchable value list, paging and continuous mode, exports), and the text editor (highlighting,
 colour schemes, indentation). It also explains how Telepad authorizes against hosts, databases
 and the Portainer API (SSH options, tunnels, the OS password store, the pinned certificate),
@@ -407,7 +410,7 @@ it is tested.
   per-feature models and their tests; no GUI, no I/O, no outside libraries.
 - **telepad-runtime** — runs the effects (database, ssh, files, dialogs) on threads, for any window;
   no GUI toolkit.
-- **telepad-gui** — the `telepad` executable: the eframe window, the views, the table component, widgets and themes.
+- **telepad-gui** — the `telepad` executable: the GPUI window, the pages, the table component, the editor and themes.
 - **telepad-check** — the headless `telepad-check` command: every command, its exit codes and how
   to add one.
 
@@ -417,7 +420,7 @@ Read the page of the crate you are about to change; it tells you where code belo
 
 **Link:** [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) · **For:** developers and reviewers
 
-Every library Telepad depends on directly — eframe / egui, egui_extras, rfd, arboard, rusqlite,
+Every library Telepad depends on directly — gpui-kit, rfd, arboard, rusqlite,
 serde, regex, ureq, rustls, keyring, the MySQL and PostgreSQL drivers, the CSV / Excel / PDF
 export crates, the key-format and cryptography crates, sysinfo, windows-sys, winresource —
 each answered the same way: **what** it is, **who** (which crate) uses it, **where** (which

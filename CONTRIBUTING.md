@@ -3,7 +3,7 @@
 Issues and pull requests are welcome. This page covers building from source, the
 rules every change keeps, and how releases are made. The architecture and full list
 of conventions are in [AGENTS.md](AGENTS.md) (written for humans and coding agents alike);
-how the code works — the Model–View–Update core, the egui window and table components, the
+how the code works — the Model–View–Update core, the GPUI window and table components, the
 editor, and how Telepad authorizes against hosts, databases and Portainer — is walked through
 in the [developer guide](docs/DEVELOPER_GUIDE.md).
 
@@ -55,8 +55,8 @@ CI runs the same checks on Windows, Linux and macOS for every pull request.
 |---|---|
 | All | Current stable Rust via [rustup](https://rustup.rs) |
 | Windows | **Visual Studio Build Tools** with *Desktop development with C++* (the MSVC linker and C compiler for the bundled SQLite and TLS code); use the default `x86_64-pc-windows-msvc` toolchain |
-| Debian / Ubuntu | `sudo apt install build-essential pkg-config libgtk-3-dev libxkbcommon-dev libwayland-dev` |
-| Fedora | `sudo dnf install gcc pkgconf-pkg-config gtk3-devel libxkbcommon-devel wayland-devel` |
+| Debian / Ubuntu | `sudo apt install build-essential pkg-config clang cmake libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev` |
+| Fedora | `sudo dnf install gcc gcc-c++ pkgconf-pkg-config clang cmake fontconfig-devel libxkbcommon-devel libxkbcommon-x11-devel libxcb-devel wayland-devel` |
 | macOS | Xcode Command Line Tools: `xcode-select --install` |
 
 ### Build and run

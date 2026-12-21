@@ -66,7 +66,7 @@ Pages            | +-[Hosts]-[Docker / Podman]---------- _ □ × ⧉ + |
 
 | Area | What it shows |
 |---|---|
-| **Top bar** | **Refresh all**, the **workspace** dropdown and the **window picker** (the window in front and how many are open; see below), **Arrange**, up/down/total counts, a spinner while hosts load, an **Update X available** button when a new release exists, and at the top right the **☰** menu (**Settings ▸ Theme**, **Update Strategy…**, **Software update…**; Host Management and Authorized keys are in the sidebar, adding, importing and exporting hosts is on the Host Management page) |
+| **Top bar** | **Refresh all**, the **workspace** dropdown and the **window picker** (the window in front and how many are open; see below), **Arrange**, up/down/total counts, a spinner while hosts load, an **Update X available** button when a new release exists, and at the top right the **☰** menu (**Theme**, **Editor colours**, **Update Strategy…**, **Software update…**; Host Management and Authorized keys are in the sidebar, adding, importing and exporting hosts is on the Host Management page) |
 | **Pages** (left sidebar) | One row per page in three sections: **Monitor** (**My Computer**, **Groups**, **Clusters**, **Hosts**), **Containers** (**Docker / Podman**, **Kubernetes**, **Docker Swarm**, **Portainers**) and **Tools** (**This computer files**, **Authorized keys**, **Host Management**, **Config**). The page in front is navy with a blue bar on its left edge; the others light up under the mouse. **This computer files** opens the file window of this computer (both panes this computer, the same as **Open files…** on My Computer). Host file and database windows open from a host: right-click its row, or use its window or a container's menu. The **▯** button at the top folds the sidebar to centred icons (sections become thin lines, the page name shows on hover); Telepad remembers it |
 | **Workspace** | The open windows. Minimized windows wait in a strip at its bottom |
 | **Status bar** (bottom) | Path of the database in use (hover: the generated ssh config), the Telepad version, and short messages |
@@ -304,7 +304,7 @@ window narrower than 768 points. In a narrow window the footer wraps onto a seco
 
 ## Theme
 
-**☰ → Settings → Theme** switches between **System** (follows the Windows / macOS / desktop
+**☰ → Theme** switches between **System** (follows the Windows / macOS / desktop
 setting, the default), **Light** and **Dark**. The choice is saved in the database. The light
 theme uses a blue-grey (slate) background, sidebar and top bar behind white windows with a
 border, and blue-grey buttons and input boxes, so every layer stands apart (#167). Both themes
@@ -463,7 +463,7 @@ OS password store (Windows Credential Manager, macOS Keychain, Linux Secret Serv
    how many environments and stacks it has, without saving anything. Fix the port or token
    until it says OK, then **Save**.
 
-![Add Portainer: name, host, port, HTTPS, a hidden token, and a successful Test](images/portainer-add.png)
+![The Portainer form (Edit): name, host, port, HTTPS, the token kept, and a successful Test](images/portainer-add.png)
 
 **Portainers page**
 
@@ -492,7 +492,7 @@ renewed certificate). Changing a Portainer's host, port or HTTPS forgets the fin
 **Portainer - [name]** (one page per Portainer, several can be open; an open one comes to the
 front; they come back with the [workspace](#workspaces) as portainer:<name>):
 
-![Portainer - Main: its environment and the stacks in it](images/portainer-page.png)
+![Portainer - Shop lab: its environment and the stacks in it](images/portainer-page.png)
 
 - The header: **Refresh**, **Open in Portainer** (its web UI at the host's address), host,
   port, Portainer version and when it was read. An error shows above the tables, with **Edit…**
@@ -796,7 +796,7 @@ exported, imported or written into `telepad.ssh_config`. It shows the same secti
   listed twice is shown once. Like every table it sorts, filters and exports (right-click).
   A name with characters outside the console's code page may show `�`.
 
-  ![Installed applications, filtered to one program](images/my-computer-apps.png)
+  ![Installed applications, filtered to one developer](images/my-computer-apps.png)
 - On Windows, **Sensors** shows an NVIDIA graphics card's temperature, fan and power
   (`nvidia-smi`, part of the NVIDIA driver) and the board's thermal zone when it has one.
   CPU and board temperatures sit behind the hardware, where only a kernel driver can read
@@ -1858,7 +1858,7 @@ is emptied when Telepad closes.
 **View** in a pane's toolbar chooses how its folder is shown:
 
 - **Show as**: **Details** (the table) or **Icons**. In the icons view the size is set in the menu
-  or with Ctrl + mouse wheel, and the arrow keys go in all four directions; everything else
+  (64 to 192 pixels) or in finer steps with Ctrl + mouse wheel, and the arrow keys go in all four directions; everything else
   (selecting, dragging, right-click, keys) works as in the table. It has no column filters; the
   **filter** box above the list works in both.
 - **Groups**: by **Type** (folders, documents, pictures, code …), **Date modified** (today,
@@ -2156,7 +2156,8 @@ full path). Opening a file that already has a tab switches to it.
   `.md`, `.rs`), else from a `#!` first line (`#!/bin/sh`); the status bar's language menu
   changes it. Files over 2 MiB are shown without colours.
 - **Tabs**: a tab with changes that are not saved shows **●**; **×** (or a middle click,
-  or Ctrl+W) closes it.
+  or Ctrl+W) closes it. **Right-click** the text for Undo, Cut, Copy, Paste, Find and Go to line with
+  their keys.
 - **Status bar**: *Saved* / *Not saved* / *Saving…*, then `Ln 12, Col 5` (and how many
   characters are selected), the indentation (*Spaces: 2* or *Tab size: 4*, found in the file),
   the language, the line endings (**LF** or **CRLF**) and the encoding (**UTF-8**, **UTF-8
@@ -2165,9 +2166,9 @@ full path). Opening a file that already has a tab switches to it.
   (suggested; Linux, macOS and most tools) or **CRLF** (Windows). The tab shows *Not saved*;
   **Save** writes every line with the chosen ending. A file that had both shows a hover note
   and is saved with the one it had most of.
-- **Encoding** (#203): click the encoding:
+- **Encoding** (#203): click the encoding (each opens a searchable list):
   - **Reopen with Encoding** reads the file again from disk / the host as the encoding you
-    pick (searchable list: UTF-8, UTF-16 LE / BE, ISO-8859-1, Windows-1250 … 1258,
+    pick (UTF-8, UTF-16 LE / BE, ISO-8859-1, Windows-1250 … 1258,
     ISO-8859-x, KOI8, Shift_JIS, GBK, Big5, EUC-KR, …). With unsaved changes it asks first:
     **Discard and reopen** or **Keep editing**.
   - **Save with Encoding** sets the encoding the next **Save** writes (also **UTF-8 with
@@ -2177,28 +2178,25 @@ full path). Opening a file that already has a tab switches to it.
     or change those characters.
   - UTF-8 and UTF-16 files with a byte order mark are recognised by it; other files are read
     as UTF-8, else as Windows-1252.
-- **Colour scheme** (#183): the palette button in the status bar (also in the Portainer stack
-  editor's header and ☰ ▸ Settings ▸ **Editor colours**) picks the editor's colours for every
+- **Colour scheme** (#183): the scheme's name in the status bar (also of the Portainer stack
+  editor, and ☰ ▸ **Editor colours**) picks the editor's colours for every
   editor: **Follow app theme** (the default: Dark Modern in the dark theme, Light Modern in the
   light one), **Dark Modern**, **Dark (Visual Studio)**, **Light Modern**, **Light (Visual
   Studio)**, **Monokai**, **Solarized Dark**, **Solarized Light**, **Red**, **Tomorrow Night
   Blue**, **Quiet Light** or **High Contrast**. It sets the background, text, line numbers,
   current line, selection, find matches and syntax colours; the choice is saved. Colours that
   were too faint in the original themes are a little stronger, so text stays readable.
-- **Language** (#183): the language box (YAML, Shell, …) chooses the syntax colours of the tab;
+- **Language** (#183): the language in the status bar (YAML, Shell, …) chooses the syntax colours of the tab;
   **Auto detect** goes back to the language found from the file name and first line. Only the
   colours change, never the file.
 
   ![The colour scheme list](images/editor-schemes.png)
 
   ![The same compose file in Monokai](images/editor-monokai.png)
-- **Indentation** (#182): click *Spaces: 4* (also in the Portainer stack editor's header):
-  - **Indent using spaces** / **Indent using tabs** and **Size** (**Tab size** with tabs) change
-    only what Tab and Shift+Tab insert and how wide a tab is drawn; the text stays as it is.
-  - **Size** (#201) is a field with a dropdown: pick 2, 4 or 8 from the ▾ button, or type any size
-    from 1 to 16 and press Enter (or click elsewhere). Text that is not a size from 1 to 16 gets a
-    red outline (hover: *1 to 16*) and is not used; Esc puts the current size back. A file
-    indented with another size, e.g. 3 spaces, opens as *Spaces: 3* and keeps it.
+- **Indentation** (#182): click *Spaces: 4* in the status bar:
+  - **Indent using spaces** / **Indent using tabs** and **Size** change only what Tab and Shift+Tab insert and how wide a tab is drawn; the text stays as it is.
+  - **Size 2** / **4** / **8**, or **Other size…** for any size from 1 to 16 (#201). A file indented
+    with another size, e.g. 3 spaces, opens as *Spaces: 3* and keeps it.
   - **Convert indentation to spaces / to tabs** rewrites the leading whitespace of every line
     (only the selected lines when text is selected); a rest that is not a whole level (6 spaces
     at size 4) stays as spaces.
@@ -2207,10 +2205,9 @@ full path). Opening a file that already has a tab switches to it.
   - Conversions mark the tab *Not saved* and are undone with Ctrl+Z; nothing is written before
     Save. YAML files cannot use tabs (not valid YAML), so those choices are off there.
 
-  ![The indentation menu of a YAML file indented with 3 spaces: Size field and its 2 / 4 / 8 dropdown; tabs are off](images/editor-indent.png)
+  ![The indentation menu of a YAML file indented with 3 spaces: the sizes, converting and re-indenting; tabs are off](images/editor-indent.png)
 
-- **Keyboard shortcuts** (#205): the key button in the status bar (also in the Portainer stack
-  editor's header) picks the shortcut style for every editor: **VS Code** (the default),
+- **Keyboard shortcuts** (#205): the style's name in the status bar picks the shortcut style for every editor: **VS Code** (the default),
   **Sublime Text**, **JetBrains**, **Notepad++**, **Emacs** or **nano**; the choice is saved.
   **Show all shortcuts** (or the style's help key, e.g. Ctrl+G in nano, Ctrl+K Ctrl+S in VS Code)
   lists the keys of the chosen style in a searchable table. Two-key shortcuts such as Emacs'
@@ -2558,7 +2555,7 @@ cannot reach the database address, the dialog says so.
 - **Custom WHERE**: the box in the toolbar takes your own SQL condition, e.g.
   `city = 'Springfield'`; it is applied together with the filter boxes. **Filter** (or Enter)
   applies, **Clear filters** removes both.
-- **Columns ▾**: search the columns and tick the ones to show; **Show all** / **Hide all**.
+- **Columns**: search the columns and tick the ones to show; **Show all** / **Hide all**.
   Kept for this table of this connection.
 - **Pager** (footer under the grid, it stays visible while the rows scroll): *Record [1 -
   100] of 2 345* (*of many* when the count is not available) on the left; on the right
@@ -2584,7 +2581,8 @@ cannot reach the database address, the dialog says so.
 
 **Query tab**
 
-- Several query tabs (**+**, and the close button for the current tab). Queries run in
+- Several query tabs (**+**, and the close button for the current tab), each with the
+  [editor](#editor) of Telepad: SQL colours, line numbers, find and replace, undo. Queries run in
   the database (PostgreSQL: and schema) chosen in the tree.
 - **Run** (F9 or Ctrl+Enter) runs the selection, or everything when nothing is selected;
   **Run current statement** (Shift+F9 or Ctrl+Shift+Enter) runs the statement at the
@@ -2821,6 +2819,7 @@ also pauses automatic installs until the next start.
 
 | Message | What to check |
 |---|---|
+| `Telepad cannot open its window` (Linux, in the terminal) | Neither OpenGL nor Vulkan was found. Install Mesa (Debian / Ubuntu: `sudo apt install libegl1 libgl1-mesa-dri`); a graphics card is not needed. |
 | `authentication failed` | The key is not accepted or the host wants a password. Try `ssh <alias>` in a terminal; check IdentityFile and the server's `authorized_keys`. A key with a passphrase must be loaded in the ssh agent first (macOS: `ssh-add --apple-use-keychain ~/.ssh/id_ed25519`). |
 | `private key … is readable by other users` | ssh ignores private keys that others can read (common after copying keys from another computer). Run the `chmod 600 <key>` shown in the message, and `chmod 700 ~/.ssh`. |
 | `host key mismatch` | The host's key changed. Verify why, then remove the old line from `~/.ssh/known_hosts`. |

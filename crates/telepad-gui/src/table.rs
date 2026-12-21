@@ -1,95 +1,119 @@
-//! The table component every table is built from (#153).
+//! The table every page uses (#153): sort by a header click, a filter row
+//! with a value list per column (#170), widths that fit the page (#156),
+//! pager (#138, #152), row drag, and the right-click menu with Filter by,
+//! exports and Copy as JSON.
 //!
-//! Two kinds of table, one look and one behaviour:
-//! - **simple** ([`Kind::Simple`] / [`Kind::Fill`]): every row, no pager;
-//! - **paged** ([`Kind::Paged`]): the pager footer under the table.
-//!
-//! Both sort on a header click (ascending → descending → the table's own
-//! order), have a filter row above the titles (wtbapp rules, see
-//! [`telepad_app::grid::filter_match`]) and a right-click menu: the table's
-//! own items first, then Filter by, Clear All Filters, Export as CSV / Excel
-//! / PDF and Copy as JSON (as the wtbapp table menu, #341). Exports take the
-//! whole filtered and sorted list, not only the page on screen.
-//!
-//! [`show`] keeps sort, filters and page in a [`TableState`] and filters /
-//! sorts the rows in memory. [`controlled`] draws the same table for views
-//! that keep their own order (Hosts, file panes, database grid, Log info):
-//! the view gets the header clicks, filter changes and menu picks back in
-//! [`Output`].
+//! [`Table::new`] takes the cells as text and keeps sort, filters and page in
+//! `Drafts::tables`. [`Table::controlled`] is for views that keep their own
+//! order (Hosts, file panes, database grid, Log info).
 
-use eframe::egui::{self, Response, RichText, Ui};
-use egui_extras::{Column, TableBuilder};
-use telepad_app::Msg;
-use telepad_app::grid::{self, Dir, Format, TableData, TableMsg, TableState};
+use std::collections::HashMap;
+use std::rc::Rc;
 
-use crate::icons::{self, label as il};
+use gpui_kit::component::ActiveTheme;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::scroll::ScrollableElement;
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+use telepad_app::grid::{self, Dir, TableMsg, TableState};
+use telepad_app::pager::{Go, Pager};
+use telepad_app::{Drafts, Msg};
+use telepad_core::table_export::{Format, TableData};
 
-/// One column.
+use crate::core::Core;
+use crate::icons::{self, icon};
+use crate::menu::{self, Item};
+use crate::theme::pal;
+use crate::ui::P;
+
+const ROW_H: f32 = 26.0;
+const FILTER_H: f32 = 32.0;
+const PAGER_H: f32 = 36.0;
+/// Space left and right of a cell's content.
+const CELL_PAD: f32 = 6.0;
+const HINT: &str = "Filter: text = contains · =x equal · !x not equal · >x / <x (numbers by \
+                    value) · NULL empty · !NULL has a value";
+
+/// Widest a column gets by itself; as `least` it marks a column of names.
+const KEEP: f32 = 420.0;
+
 #[derive(Clone)]
 pub struct Col {
-    pub title: String,
-    /// Name in exports and the menu when the title is only an icon.
-    pub name: Option<String>,
-    pub width: Column,
-    /// A header click sorts by it.
-    pub sort: bool,
-    /// It has a box in the filter row.
-    pub filter: bool,
-    /// Exports include it (icon / button columns do not).
-    pub export: bool,
-    /// Width from its text (title and cells), not from `width`.
-    pub fit: bool,
-    /// Its cells are monospace (addresses, ports): measured that way.
-    pub mono: bool,
-    /// Sized by its content (buttons, icons): the header takes no more room
-    /// than its title, so the column can shrink to its buttons.
-    pub auto: bool,
-    /// Header hover text.
-    pub tip: Option<String>,
+    title: SharedString,
+    /// Name in exports and menus when the title is empty or an icon.
+    name: Option<SharedString>,
+    /// `None`: as wide as its text.
+    width: Option<f32>,
+    /// Takes part of the spare room.
+    grow: bool,
+    /// Narrowest width: `Some(0)` = its title, `None` = the usual one.
+    least: Option<f32>,
+    sort: bool,
+    filter: bool,
+    export: bool,
+    mono: bool,
+    /// Room for icons beside the text.
+    beside: f32,
+    tip: Option<SharedString>,
 }
 
 impl Col {
-    /// Sized to its content, sortable, filterable, exported.
-    pub fn new(title: impl Into<String>) -> Self {
+    /// As wide as its text, sortable, filterable, exported.
+    pub fn new(title: impl Into<SharedString>) -> Self {
         Self {
             title: title.into(),
             name: None,
-            width: Column::auto().at_least(36.0).clip(true),
+            width: None,
+            grow: false,
+            least: None,
             sort: true,
             filter: true,
             export: true,
-            fit: true,
             mono: false,
-            auto: false,
+            beside: 0.0,
             tip: None,
         }
     }
 
-    /// Buttons / icons only: no sort, filter or export.
-    pub fn action(title: impl Into<String>) -> Self {
+    /// Buttons or icons: a fixed width, no sort, filter or export.
+    pub fn action(title: impl Into<SharedString>, width: f32) -> Self {
         Self {
+            width: Some(width),
             sort: false,
             filter: false,
             export: false,
-            fit: false,
-            auto: true,
-            width: Column::auto(),
             ..Self::new(title)
         }
     }
 
-    pub fn width(mut self, w: Column) -> Self {
-        self.fit = false;
-        self.width = w;
+    pub fn width(mut self, w: f32) -> Self {
+        self.width = Some(w);
         self
     }
 
-    pub fn initial(self, w: f32) -> Self {
-        self.width(Column::initial(w).at_least(36.0_f32.min(w)).clip(true))
+    /// Long text: this column takes the spare room before others.
+    pub fn grow(mut self) -> Self {
+        self.grow = true;
+        self
     }
 
-    pub fn remainder(self) -> Self {
-        self.width(Column::remainder().at_least(60.0).clip(true))
+    /// Its text is never cut to make room for others (names).
+    pub fn keep(mut self) -> Self {
+        self.least = Some(KEEP);
+        self
+    }
+
+    /// A column of fixed width that may shrink to `least` (bars).
+    pub fn least(mut self, least: f32) -> Self {
+        self.least = Some(least);
+        self
+    }
+
+    /// Room for icons drawn beside the text.
+    pub fn beside(mut self, w: f32) -> Self {
+        self.beside = w;
+        self
     }
 
     pub fn mono(mut self) -> Self {
@@ -97,34 +121,18 @@ impl Col {
         self
     }
 
-    pub fn no_sort(mut self) -> Self {
-        self.sort = false;
-        self
-    }
-
-    pub fn no_filter(mut self) -> Self {
-        self.filter = false;
-        self
-    }
-
-    pub fn no_export(mut self) -> Self {
-        self.export = false;
-        self
-    }
-
-    pub fn named(mut self, n: impl Into<String>) -> Self {
+    pub fn named(mut self, n: impl Into<SharedString>) -> Self {
         self.name = Some(n.into());
         self
     }
 
-    /// Exports and the menu call it this.
-    pub fn label(&self) -> &str {
-        self.name.as_deref().unwrap_or(&self.title)
-    }
-
-    pub fn tip(mut self, t: impl Into<String>) -> Self {
+    pub fn tip(mut self, t: impl Into<SharedString>) -> Self {
         self.tip = Some(t.into());
         self
+    }
+
+    fn label(&self) -> &str {
+        self.name.as_ref().unwrap_or(&self.title)
     }
 }
 
@@ -132,72 +140,178 @@ impl Col {
 pub enum Kind {
     /// As tall as its rows, inside the page's own scrolling.
     Simple,
-    /// Fills the height left and scrolls itself; no pager.
+    /// Takes the height that is left and scrolls itself.
     Fill,
-    /// Fills the height left above the pager footer.
-    Paged,
 }
 
-/// How a table looks; [`Spec::new`] gives the defaults.
-pub struct Spec<'a> {
-    /// Keeps the table's widths and menu apart from other tables.
-    pub id: egui::Id,
-    /// Ids of the filter boxes and the menu: stable even when `id` changes
-    /// (the Hosts table renews `id` when its widths are fitted again, which
-    /// must not take the focus out of a box being typed in).
-    pub stable: egui::Id,
-    /// Export title (PDF heading, file name).
-    pub title: &'a str,
-    pub cols: &'a [Col],
-    pub kind: Kind,
-    pub row_h: f32,
-    /// The drawn row with this source index is highlighted.
-    pub selected: Option<usize>,
-    /// Wider than the window: scrolls sideways (0 = never).
-    pub min_width: f32,
-    pub filter_row: bool,
-    pub resizable: bool,
-    /// Rows highlight on hover and report clicks.
-    pub sense: bool,
-    /// Rows can also be dragged (file panes).
-    pub drag: bool,
-    /// Every source row in here is highlighted too (multi-select).
-    pub selected_set: Option<&'a dyn Fn(usize) -> bool>,
-    /// Scroll this drawn row into view (#250).
-    pub scroll_to: Option<usize>,
+/// A click on a row (source row, column).
+pub struct RowClick {
+    pub row: usize,
+    pub col: usize,
+    pub count: usize,
+    pub modifiers: Modifiers,
 }
 
-impl<'a> Spec<'a> {
+type TextFn = Rc<dyn Fn(usize, usize, &App) -> String>;
+type CellFn = Rc<dyn Fn(usize, usize, &P<'_>) -> Option<AnyElement>>;
+type MenuFn = Rc<dyn Fn(usize, usize, &P<'_>) -> Vec<Item>>;
+/// Adds to a row what only its page knows (dragging, an outline).
+type RowFn = Rc<dyn Fn(Stateful<Div>, usize, &P<'_>) -> Stateful<Div>>;
+type ClickFn = Rc<dyn Fn(&RowClick, &mut Window, &mut App)>;
+type SetFilter = Rc<dyn Fn(&mut Drafts, usize, String)>;
+/// Runs a change on the pager wherever the view keeps it.
+type PagerEdit = Rc<dyn Fn(&mut Drafts, &mut dyn FnMut(&mut Pager))>;
+
+/// The view's own order.
+pub struct Controlled {
+    pub sort: Option<(usize, Dir)>,
+    pub on_sort: Rc<dyn Fn(usize, &mut App)>,
+    /// One per column; `None`: no filter row.
+    pub filters: Option<Vec<String>>,
+    pub set_filter: SetFilter,
+    /// Source row of each drawn row.
+    pub rows: Rc<Vec<usize>>,
+    /// Every source row before the filter boxes (value lists).
+    pub all: Option<Rc<Vec<usize>>>,
+    /// Text of (source row, column).
+    pub text: TextFn,
+}
+
+/// For rows that are also dragged with the right button: `down` when it is
+/// pressed on a row; the menu opens when it is let go and `menu` agrees.
+#[derive(Clone)]
+struct Right {
+    down: Rc<dyn Fn(usize, &MouseDownEvent, &mut Window, &mut App)>,
+    menu: Rc<dyn Fn(usize, &App) -> bool>,
+}
+
+struct Paging {
+    pager: Pager,
+    total: Option<usize>,
+    edit: PagerEdit,
+    /// Sent after a change (the server reads the page).
+    changed: Option<Msg>,
+    /// Continuous mode: asks the server for the rows after these.
+    load: Option<Msg>,
+}
+
+/// What a view does itself with the filter boxes and exports.
+#[derive(Clone)]
+struct Own {
+    /// Sent when a filter counts: Enter, a value picked, Clear All Filters.
+    filter: Msg,
+    cleared: Rc<dyn Fn(&mut Drafts)>,
+    /// `true`: the view has taken this export.
+    export: Rc<dyn Fn(Format, &mut App) -> bool>,
+}
+
+#[derive(IntoElement)]
+pub struct Table {
+    core: Entity<Core>,
+    key: SharedString,
+    title: String,
+    cols: Rc<Vec<Col>>,
+    kind: Kind,
+    row_h: f32,
+    ctl: Controlled,
+    /// Every filtered row, for exports, when `ctl.rows` is one page of them.
+    export_rows: Option<Rc<Vec<usize>>>,
+    cell: Option<CellFn>,
+    menu: Option<MenuFn>,
+    right: Option<Right>,
+    decorate: Option<RowFn>,
+    click: Option<ClickFn>,
+    selected: Option<Rc<dyn Fn(usize, &App) -> bool>>,
+    reorder: Option<Rc<dyn Fn(usize, usize, bool) -> Option<Msg>>>,
+    paging: Option<Paging>,
+    scroll_to: Option<usize>,
+    own: Option<Own>,
+}
+
+fn table_state<'a>(d: &'a mut Drafts, key: &str) -> &'a mut TableState {
+    d.tables.entry(key.to_string()).or_default()
+}
+
+impl Table {
+    /// Rows in memory: `cells[row][column]`.
     pub fn new(
-        id: impl std::hash::Hash + std::fmt::Debug,
-        title: &'a str,
-        cols: &'a [Col],
+        p: &P<'_>,
+        key: impl Into<SharedString>,
+        title: impl Into<String>,
+        cols: Vec<Col>,
+        cells: Vec<Vec<String>>,
     ) -> Self {
-        Self {
-            id: egui::Id::unique("tp-table").with(&id),
-            stable: egui::Id::unique("tp-table-stable").with(id),
+        let key = key.into();
+        let st = p.d.tables.get(key.as_ref()).cloned().unwrap_or_default();
+        let rows = grid::view(&cells, &st);
+        let cells = Rc::new(cells);
+        let (core, sort_key, filter_key) = (p.core.clone(), key.clone(), key.clone());
+        let mut filters = st.filters;
+        filters.resize(cols.len(), String::new());
+        let all = Rc::new((0..cells.len()).collect());
+        Self::controlled(
+            p,
+            key,
             title,
             cols,
+            Controlled {
+                sort: st.sort,
+                on_sort: Rc::new(move |c, cx| {
+                    core.update(cx, |core, cx| {
+                        table_state(&mut core.state.drafts, &sort_key).click(c);
+                        cx.notify();
+                    });
+                }),
+                filters: Some(filters),
+                set_filter: Rc::new(move |d, c, text| {
+                    let st = table_state(d, &filter_key);
+                    *st.filter_mut(c) = text;
+                    st.pager.reset();
+                }),
+                rows: Rc::new(rows),
+                all: Some(all),
+                text: Rc::new(move |r, c, _| {
+                    cells
+                        .get(r)
+                        .and_then(|row| row.get(c))
+                        .cloned()
+                        .unwrap_or_default()
+                }),
+            },
+        )
+    }
+
+    pub fn controlled(
+        p: &P<'_>,
+        key: impl Into<SharedString>,
+        title: impl Into<String>,
+        cols: Vec<Col>,
+        ctl: Controlled,
+    ) -> Self {
+        Self {
+            core: p.core.clone(),
+            key: key.into(),
+            title: title.into(),
+            cols: Rc::new(cols),
             kind: Kind::Simple,
-            row_h: 22.0,
+            row_h: ROW_H,
+            ctl,
+            export_rows: None,
+            cell: None,
+            menu: None,
+            right: None,
+            decorate: None,
+            click: None,
             selected: None,
-            min_width: 0.0,
-            filter_row: true,
-            resizable: true,
-            sense: true,
-            drag: false,
-            selected_set: None,
+            reorder: None,
+            paging: None,
             scroll_to: None,
+            own: None,
         }
     }
 
-    pub fn drag(mut self) -> Self {
-        self.drag = true;
-        self
-    }
-
-    pub fn selected_set(mut self, f: &'a dyn Fn(usize) -> bool) -> Self {
-        self.selected_set = Some(f);
+    pub fn kind(mut self, k: Kind) -> Self {
+        self.kind = k;
         self
     }
 
@@ -207,114 +321,506 @@ impl<'a> Spec<'a> {
         self
     }
 
-    /// Keeps filter boxes and the menu across `id` changes.
-    pub fn stable(mut self, id: impl std::hash::Hash + std::fmt::Debug) -> Self {
-        self.stable = egui::Id::unique("tp-table-stable").with(id);
-        self
-    }
-
-    pub fn kind(mut self, k: Kind) -> Self {
-        self.kind = k;
-        self
-    }
-
     pub fn row_h(mut self, h: f32) -> Self {
         self.row_h = h;
         self
     }
 
-    pub fn selected(mut self, r: Option<usize>) -> Self {
-        self.selected = r;
+    /// Fills the height left above a pager, over the rows of [`Table::new`].
+    pub fn paged(self, p: &P<'_>) -> Self {
+        let st = p.d.tables.get(self.key.as_ref()).cloned();
+        let pager = st.unwrap_or_default().pager;
+        let key = self.key.clone();
+        self.paged_by(&pager, move |d, f| f(&mut table_state(d, &key).pager))
+    }
+
+    /// The same with a pager the view keeps (`edit` finds it).
+    pub fn paged_by(
+        mut self,
+        pager: &Pager,
+        edit: impl Fn(&mut Drafts, &mut dyn FnMut(&mut Pager)) + 'static,
+    ) -> Self {
+        let total = self.ctl.rows.len();
+        let (a, b, _) = pager.range(total);
+        let all = self.ctl.rows.clone();
+        self.ctl.rows = Rc::new(all[a.min(total)..b.min(total)].to_vec());
+        self.export_rows = Some(all);
+        self.kind = Kind::Fill;
+        self.paging = Some(Paging {
+            pager: pager.clone(),
+            total: Some(total),
+            edit: Rc::new(edit),
+            changed: None,
+            load: None,
+        });
         self
     }
 
-    pub fn min_width(mut self, w: f32) -> Self {
-        self.min_width = w;
+    /// The rows are one page a server sent: `changed` asks for another one,
+    /// `load` for the rows after these (`None`: there are no more).
+    pub fn served(
+        mut self,
+        pager: &Pager,
+        total: Option<usize>,
+        edit: impl Fn(&mut Drafts, &mut dyn FnMut(&mut Pager)) + 'static,
+        changed: Msg,
+        load: Option<Msg>,
+    ) -> Self {
+        let mut pager = pager.clone();
+        pager.loaded = self.ctl.rows.len();
+        self.kind = Kind::Fill;
+        self.paging = Some(Paging {
+            pager,
+            total,
+            edit: Rc::new(edit),
+            changed: Some(changed),
+            load,
+        });
+        self
+    }
+
+    /// The filters count only when `filter` is sent (Enter, a value picked);
+    /// `cleared` runs with Clear All Filters; `export` may take an export.
+    pub fn filters_sent(
+        mut self,
+        filter: Msg,
+        cleared: impl Fn(&mut Drafts) + 'static,
+        export: impl Fn(Format, &mut App) -> bool + 'static,
+    ) -> Self {
+        self.own = Some(Own {
+            filter,
+            cleared: Rc::new(cleared),
+            export: Rc::new(export),
+        });
+        self
+    }
+
+    /// Draws a cell; `None`: its text.
+    pub fn cell(
+        mut self,
+        f: impl Fn(usize, usize, &P<'_>) -> Option<AnyElement> + 'static,
+    ) -> Self {
+        self.cell = Some(Rc::new(f));
+        self
+    }
+
+    /// The page's own menu items of a row, before the table's.
+    pub fn menu(mut self, f: impl Fn(usize, usize, &P<'_>) -> Vec<Item> + 'static) -> Self {
+        self.menu = Some(Rc::new(f));
+        self
+    }
+
+    /// Adds to the element of each row.
+    pub fn rows_with(
+        mut self,
+        f: impl Fn(Stateful<Div>, usize, &P<'_>) -> Stateful<Div> + 'static,
+    ) -> Self {
+        self.decorate = Some(Rc::new(f));
+        self
+    }
+
+    /// The menu opens when the right button is let go, so that rows can be
+    /// dragged with it.
+    pub fn right_drag(
+        mut self,
+        down: impl Fn(usize, &MouseDownEvent, &mut Window, &mut App) + 'static,
+        menu: impl Fn(usize, &App) -> bool + 'static,
+    ) -> Self {
+        self.right = Some(Right {
+            down: Rc::new(down),
+            menu: Rc::new(menu),
+        });
+        self
+    }
+
+    /// The rows exports write (others are drawn that are no data).
+    pub fn export(mut self, rows: Rc<Vec<usize>>) -> Self {
+        self.export_rows = Some(rows);
+        self
+    }
+
+    pub fn on_row(mut self, f: impl Fn(&RowClick, &mut Window, &mut App) + 'static) -> Self {
+        self.click = Some(Rc::new(f));
+        self
+    }
+
+    /// A single click on a cell.
+    pub fn on_click(self, f: impl Fn(usize, usize, &P<'_>) -> Option<Msg> + 'static) -> Self {
+        let core = self.core.clone();
+        self.on_row(move |e, _, cx| {
+            if e.count == 1
+                && let Some(msg) = f(e.row, e.col, &P::new(&core, cx))
+            {
+                core.update(cx, |c, cx| c.send(msg, cx));
+            }
+        })
+    }
+
+    pub fn selected(mut self, f: impl Fn(usize, &App) -> bool + 'static) -> Self {
+        self.selected = Some(Rc::new(f));
+        self
+    }
+
+    /// A double-click on a row.
+    pub fn on_double(self, f: impl Fn(usize, usize, &P<'_>) -> Option<Msg> + 'static) -> Self {
+        let core = self.core.clone();
+        self.on_row(move |e, _, cx| {
+            if e.count == 2
+                && let Some(msg) = f(e.row, e.col, &P::new(&core, cx))
+            {
+                core.update(cx, |c, cx| c.send(msg, cx));
+            }
+        })
+    }
+
+    /// Rows are dragged to another place: (from, onto, below its middle).
+    pub fn reorder(mut self, f: impl Fn(usize, usize, bool) -> Option<Msg> + 'static) -> Self {
+        self.reorder = Some(Rc::new(f));
         self
     }
 }
 
-/// What the view draws for the component.
-pub enum Ev {
-    /// The content of a cell (source row, column).
-    Cell { row: usize, col: usize },
-    /// The table's own menu items for a right-click on this cell.
-    Menu { row: usize, col: usize },
-    /// The table's own items of the header menu.
-    HeaderMenu,
+/// Widths of the columns for `room` points (#156): each wants its text, a
+/// column sized by hand keeps that width; spare room goes to the columns that
+/// grow, too little room shrinks the text columns toward their titles (then
+/// the table scrolls sideways).
+pub fn fill_widths(
+    want: &[f32],
+    least: &[f32],
+    manual: &[Option<f32>],
+    grow: &[bool],
+    room: f32,
+) -> Vec<f32> {
+    let n = want.len();
+    let by_hand = |i: usize| manual.get(i).copied().flatten();
+    let mut w: Vec<f32> = (0..n)
+        .map(|i| by_hand(i).unwrap_or(want[i]).max(least[i]))
+        .collect();
+    let free: Vec<usize> = (0..n).filter(|&i| by_hand(i).is_none()).collect();
+    let total: f32 = w.iter().sum();
+    if total < room {
+        let mut wide: Vec<usize> = free.iter().copied().filter(|&i| grow[i]).collect();
+        if wide.is_empty() {
+            // No column asks for it: those with long text.
+            wide = free.iter().copied().filter(|&i| want[i] >= 100.0).collect();
+        }
+        let weight: f32 = wide.iter().map(|&i| w[i]).sum();
+        if weight > 0.0 {
+            let spare = room - total;
+            for i in wide {
+                w[i] += spare * w[i] / weight;
+            }
+        }
+    } else {
+        let give: f32 = free.iter().map(|&i| w[i] - least[i]).sum();
+        if give > 0.0 {
+            let k = ((total - room) / give).min(1.0);
+            for i in free {
+                w[i] -= (w[i] - least[i]) * k;
+            }
+        }
+    }
+    w.iter().map(|w| w.floor()).collect()
 }
 
-/// What happened this frame. Row numbers are source rows.
-#[derive(Default)]
-pub struct Output {
-    pub clicked: Option<(usize, usize)>,
-    pub double_clicked: Option<(usize, usize)>,
-    /// Every drawn row's response (drag and drop, hover).
-    pub rows: Vec<(usize, Response)>,
-    /// Header cells as drawn.
-    pub header: Vec<egui::Rect>,
-    /// A header click on this column ([`controlled`] only; [`show`] sorts).
-    pub sort: Option<usize>,
-    /// Typing in a filter box.
-    pub filter_changed: bool,
-    /// Enter in a box, Filter by or Clear All Filters: apply now.
-    pub filter_enter: bool,
-    pub cleared: bool,
-    /// Export picked ([`controlled`] only; [`show`] puts it in `msgs`).
-    pub export: Option<Format>,
-    /// Messages for the update loop (exports).
-    pub msgs: Vec<Msg>,
-    /// The rows are scrolled within reach of their bottom (#152).
-    pub near_bottom: bool,
-    /// Every row fits: no vertical scrolling yet (#152).
-    pub fits: bool,
-}
-
-/// The view's own order for [`controlled`].
-pub struct Controlled<'a> {
-    pub sort: Option<(usize, Dir)>,
-    /// One per column (at least as many as columns); `None`: no filter row.
-    pub filters: Option<&'a mut [String]>,
-    /// Source row of each drawn row, in order.
-    pub rows: &'a [usize],
-    /// A cell's text (Filter by): (source row, column).
-    pub text: &'a dyn Fn(usize, usize) -> String,
-    /// Every source row before the filter boxes (#170: a column's value
-    /// dropdown lists the rows the other boxes let through); `None`: the
-    /// drawn `rows` (e.g. the database grid, filtered by the server).
-    pub all: Option<&'a [usize]>,
-}
-
-/// An open value dropdown of a filter box (#170).
-#[derive(Clone, Default)]
-struct Dropdown {
-    query: String,
-    /// Highlighted entry: 0 = Clear, then the shown values.
-    sel: usize,
+/// The open value list of a filter box (#170).
+struct Values {
+    col: usize,
+    query: Entity<InputState>,
+    /// 0 = Clear, then the shown values.
+    at: usize,
     values: Vec<String>,
-    focused: bool,
 }
 
-/// Rows the value dropdown shows at a time (#170).
-const DROPDOWN_ROWS: f32 = 5.0;
-
-/// A menu pick.
-enum Pick {
-    FilterBy(usize, String),
-    Clear,
-    Export(Format),
+struct Grid {
+    /// Width the page gives the table.
+    room: f32,
+    manual: Vec<Option<f32>>,
+    /// Border being dragged: column, mouse and width when it began.
+    drag: Option<(usize, Pixels, f32)>,
+    list: UniformListScrollHandle,
+    across: ScrollHandle,
+    values: Option<Values>,
+    /// Text widths already measured.
+    measured: HashMap<(String, bool, bool), f32>,
 }
 
-const HINT: &str = "Filter: text = contains · =x equal · !x not equal · >x / <x (numbers by value) · NULL empty · !NULL has a value";
-
-/// Where the pointer is for a row's click: a right-click reports no
-/// interact position, so the latest pointer position stands in.
-fn pointer(resp: &Response) -> Option<egui::Pos2> {
-    resp.interact_pointer_pos()
-        .or_else(|| resp.ctx.input(|i| i.pointer.latest_pos()))
+/// A row being dragged to another place.
+struct RowDrag {
+    table: SharedString,
+    row: usize,
 }
 
-/// Shortened for the menu label, as wtbapp (30 characters).
+struct DragHint(SharedString);
+
+impl Render for DragHint {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .rounded(px(4.))
+            .bg(cx.theme().popover)
+            .border_1()
+            .border_color(cx.theme().border)
+            .shadow_md()
+            .child(self.0.clone())
+    }
+}
+
+/// What the rows need while the list draws them.
+struct Rows {
+    core: Entity<Core>,
+    key: SharedString,
+    title: String,
+    cols: Rc<Vec<Col>>,
+    widths: Vec<f32>,
+    row_h: f32,
+    rows: Rc<Vec<usize>>,
+    export: Option<Rc<Vec<usize>>>,
+    text: TextFn,
+    cell: Option<CellFn>,
+    menu: Option<MenuFn>,
+    right: Option<Right>,
+    decorate: Option<RowFn>,
+    click: Option<ClickFn>,
+    selected: Option<Rc<dyn Fn(usize, &App) -> bool>>,
+    reorder: Option<Rc<dyn Fn(usize, usize, bool) -> Option<Msg>>>,
+    filters: Option<Vec<String>>,
+    set_filter: SetFilter,
+    own: Option<Own>,
+}
+
+impl Rows {
+    /// The filters changed for good.
+    fn filter_done(&self, cx: &mut App) {
+        let msg = self.own.as_ref().map(|o| o.filter.clone());
+        self.core.update(cx, |c, cx| match msg {
+            Some(m) => c.send(m, cx),
+            None => cx.notify(),
+        });
+    }
+
+    fn filtered(&self) -> bool {
+        self.filters
+            .as_ref()
+            .is_some_and(|f| f.iter().any(|f| !f.trim().is_empty()))
+    }
+
+    /// The whole filtered and sorted list, not only the page on screen.
+    fn data(&self, cx: &App) -> TableData {
+        let keep: Vec<usize> = (0..self.cols.len())
+            .filter(|&c| self.cols[c].export)
+            .collect();
+        let rows = self.export.as_ref().unwrap_or(&self.rows);
+        TableData {
+            title: self.title.clone(),
+            columns: keep
+                .iter()
+                .map(|&c| self.cols[c].label().to_string())
+                .collect(),
+            rows: rows
+                .iter()
+                .map(|&r| keep.iter().map(|&c| (self.text)(r, c, cx)).collect())
+                .collect(),
+        }
+    }
+
+    /// The table's own items: Filter by, Clear All Filters, exports.
+    fn default_items(self: &Rc<Self>, cell: Option<(usize, usize)>, cx: &App) -> Vec<Item> {
+        let mut items = Vec::new();
+        if self.filters.is_some() {
+            let by = cell
+                .filter(|&(_, c)| self.cols[c].filter)
+                .map(|(r, c)| (c, (self.text)(r, c, cx)))
+                .filter(|(_, v)| !v.trim().is_empty());
+            let text = match &by {
+                Some((c, v)) => {
+                    let name = match self.cols[*c].label() {
+                        "" => "this column",
+                        name => name,
+                    };
+                    format!("Filter by {name}: {}", short(v))
+                }
+                None => "Filter by".into(),
+            };
+            let (me, set) = (self.clone(), self.set_filter.clone());
+            let on = by.is_some();
+            let filter = Item::run(
+                icons::FUNNEL,
+                text,
+                Rc::new(move |cx| {
+                    if let Some((c, v)) = &by {
+                        let v = grid::filter_value(v);
+                        me.core
+                            .update(cx, |core, _| set(&mut core.state.drafts, *c, v));
+                        me.filter_done(cx);
+                    }
+                }),
+            );
+            let (me, set, n) = (self.clone(), self.set_filter.clone(), self.cols.len());
+            items.push(filter.enabled(on));
+            items.push(
+                Item::run(
+                    icons::ERASER,
+                    "Clear All Filters",
+                    Rc::new(move |cx| {
+                        me.core.update(cx, |core, _| {
+                            for c in 0..n {
+                                set(&mut core.state.drafts, c, String::new());
+                            }
+                            if let Some(o) = &me.own {
+                                (o.cleared)(&mut core.state.drafts);
+                            }
+                        });
+                        me.filter_done(cx);
+                    }),
+                )
+                .enabled(self.filtered()),
+            );
+            items.push(Item::Sep);
+        }
+        let export = |glyph, text: &str, format: Format| {
+            let me = self.clone();
+            Item::run(
+                glyph,
+                text,
+                Rc::new(move |cx| {
+                    if me.own.as_ref().is_some_and(|o| (o.export)(format, cx)) {
+                        return;
+                    }
+                    let data = me.data(cx);
+                    let msg = Msg::Table(TableMsg::Export { data, format });
+                    me.core.update(cx, |c, cx| c.send(msg, cx));
+                }),
+            )
+        };
+        items.push(export(icons::FILE_CSV, "Export as CSV…", Format::Csv));
+        items.push(export(
+            icons::FILE_XLS,
+            "Export as Excel (.xlsx)…",
+            Format::Xlsx,
+        ));
+        items.push(export(icons::FILE_PDF, "Export as PDF…", Format::Pdf));
+        items.push(Item::Sep);
+        items.push(export(icons::BRACES, "Copy as JSON", Format::Json));
+        items
+    }
+
+    fn row(self: &Rc<Self>, drawn: usize, cx: &App) -> AnyElement {
+        let Some(&src) = self.rows.get(drawn) else {
+            return div().into_any_element();
+        };
+        let p = P::new(&self.core, cx);
+        let t = cx.theme();
+        let on = self.selected.as_ref().is_some_and(|f| f(src, cx));
+        let accent = t.ring;
+        div()
+            .id(("row", src))
+            .flex()
+            .flex_none()
+            .h(px(self.row_h))
+            .w_full()
+            .map(|d| {
+                if on {
+                    d.bg(t.table_active)
+                } else {
+                    d.when(drawn % 2 == 1, |d| d.bg(t.table_even))
+                        .hover(|s| s.bg(t.table_hover))
+                }
+            })
+            .children(self.cols.iter().enumerate().map(|(c, col)| {
+                let text = (self.text)(src, c, cx);
+                let content = self
+                    .cell
+                    .as_ref()
+                    .and_then(|f| f(src, c, &p))
+                    .unwrap_or_else(|| {
+                        div()
+                            .truncate()
+                            .when(col.mono, |d| d.font_family(t.mono_font_family.clone()))
+                            .child(text.replace(['\n', '\r'], " "))
+                            .into_any_element()
+                    });
+                let (click, me) = (self.click.clone(), self.clone());
+                let open = move |at: Point<Pixels>, w: &mut Window, cx: &mut App| {
+                    let p = P::new(&me.core, cx);
+                    let mut items = me.menu.as_ref().map(|f| f(src, c, &p)).unwrap_or_default();
+                    if !items.is_empty() {
+                        items.push(Item::Sep);
+                    }
+                    items.extend(me.default_items(Some((src, c)), cx));
+                    menu::open(&me.core, &items, at, w, cx);
+                    cx.stop_propagation();
+                };
+                div()
+                    .id(("cell", c))
+                    .role(Role::Cell)
+                    .test_support()
+                    .aria_label(text)
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .w(px(self.widths[c]))
+                    .h_full()
+                    .px(px(CELL_PAD))
+                    .overflow_hidden()
+                    .child(div().w_full().min_w_0().whitespace_nowrap().child(content))
+                    .when_some(click, |d, f| {
+                        d.on_click(move |e, w, cx| {
+                            let click = RowClick {
+                                row: src,
+                                col: c,
+                                count: e.click_count(),
+                                modifiers: e.modifiers(),
+                            };
+                            f(&click, w, cx);
+                        })
+                    })
+                    .map(|d| match self.right.clone() {
+                        None => d.on_mouse_down(MouseButton::Right, move |e, w, cx| {
+                            open(e.position, w, cx);
+                        }),
+                        Some(right) => d
+                            .on_mouse_down(MouseButton::Right, move |e, w, cx| {
+                                (right.down)(src, e, w, cx);
+                            })
+                            .on_mouse_up(MouseButton::Right, move |e, w, cx| {
+                                if (right.menu)(src, cx) {
+                                    open(e.position, w, cx);
+                                }
+                            }),
+                    })
+            }))
+            .when_some(self.reorder.clone(), |d, f| {
+                let drag = RowDrag {
+                    table: self.key.clone(),
+                    row: src,
+                };
+                let name: SharedString = (self.text)(src, 1.min(self.cols.len() - 1), cx).into();
+                let (key, me) = (self.key.clone(), self.clone());
+                d.on_drag(drag, move |_, _, _, cx| cx.new(|_| DragHint(name.clone())))
+                    .can_drop({
+                        let key = key.clone();
+                        move |d, _, _| d.downcast_ref::<RowDrag>().is_some_and(|d| d.table == key)
+                    })
+                    .drag_over::<RowDrag>(move |s, _, _, _| s.border_t_2().border_color(accent))
+                    .on_drop(move |d: &RowDrag, _, cx| {
+                        // Dropped on a row: it takes that row's place.
+                        let below = d.row < src;
+                        if let Some(msg) = f(d.row, src, below) {
+                            me.core.update(cx, |c, cx| c.send(msg, cx));
+                        }
+                    })
+            })
+            .map(|d| match &self.decorate {
+                Some(f) => f(d, src, &p),
+                None => d,
+            })
+            .into_any_element()
+    }
+}
+
+/// Shortened for the menu label (30 characters).
 fn short(s: &str) -> String {
     let s = s.replace(['\n', '\r', '\t'], " ");
     if s.chars().count() > 30 {
@@ -324,1025 +830,901 @@ fn short(s: &str) -> String {
     }
 }
 
-/// The default items of every table menu.
-fn default_items(
-    ui: &mut Ui,
-    filter_by: Option<(&str, String, usize)>,
-    can_filter: bool,
-    filtered: bool,
-) -> Option<Pick> {
-    let mut pick = None;
-    if can_filter {
-        let (text, on) = match &filter_by {
-            Some((title, v, _)) if !v.trim().is_empty() => {
-                let t = if title.is_empty() {
-                    "this column"
-                } else {
-                    title
-                };
-                (format!("Filter by {t}: {}", short(v)), true)
-            }
-            _ => ("Filter by".to_string(), false),
-        };
-        if ui
-            .add_enabled(on, egui::Button::new(il(icons::FUNNEL, &text)))
-            .clicked()
-            && let Some((_, v, c)) = filter_by
-        {
-            pick = Some(Pick::FilterBy(c, v));
-            ui.close();
+impl Grid {
+    fn measure(
+        &mut self,
+        text: &str,
+        bold: bool,
+        mono: Option<&SharedString>,
+        window: &Window,
+    ) -> f32 {
+        if text.is_empty() {
+            return 0.0;
         }
-        if ui
-            .add_enabled(
-                filtered,
-                egui::Button::new(il(icons::ERASER, "Clear All Filters")),
-            )
-            .clicked()
-        {
-            pick = Some(Pick::Clear);
-            ui.close();
+        if self.measured.len() > 20_000 {
+            self.measured.clear();
         }
-        ui.separator();
-    }
-    for (f, icon, text) in [
-        (Format::Csv, icons::FILE_CSV, "Export as CSV…"),
-        (Format::Xlsx, icons::FILE_XLS, "Export as Excel (.xlsx)…"),
-        (Format::Pdf, icons::FILE_PDF, "Export as PDF…"),
-    ] {
-        if ui.button(il(icon, text)).clicked() {
-            pick = Some(Pick::Export(f));
-            ui.close();
+        let key = (text.to_string(), bold, mono.is_some());
+        if let Some(w) = self.measured.get(&key) {
+            return *w;
         }
-    }
-    ui.separator();
-    if ui
-        .button(il(icons::BRACES, "Copy as JSON"))
-        .on_hover_text(
-            "Every row of the table (all pages, as filtered and sorted) to the clipboard",
-        )
-        .clicked()
-    {
-        pick = Some(Pick::Export(Format::Json));
-        ui.close();
-    }
-    pick
-}
-
-/// Draws `f`'s own items; a separator follows when it drew any.
-fn own_items(ui: &mut Ui, f: &mut dyn FnMut(&mut Ui, Ev), ev: Ev) {
-    let before = ui.next_widget_position();
-    f(ui, ev);
-    if ui.next_widget_position() != before {
-        ui.separator();
-    }
-}
-
-/// The title line of a header cell (#151): the title on the left (cut with
-/// "…" when narrow), the sort caret on the right edge, the whole line lit
-/// up under the mouse when it sorts. Returns its click response.
-/// One line of `t` in the body font (strong for titles).
-fn text_width(ui: &Ui, t: &str, strong: bool) -> f32 {
-    measure(ui, t, strong, false)
-}
-
-fn measure(ui: &Ui, t: &str, strong: bool, mono: bool) -> f32 {
-    let mut rt = RichText::new(t);
-    if strong {
-        rt = rt.strong();
-    }
-    if mono {
-        rt = rt.monospace();
-    }
-    egui::WidgetText::from(rt)
-        .into_galley(
-            ui,
-            Some(egui::TextWrapMode::Extend),
-            f32::INFINITY,
-            egui::TextStyle::Body,
-        )
-        .size()
-        .x
-}
-
-/// Widths of the text-fitted columns: the title with room for the sort
-/// caret, or the longest value of the rows on screen (a sample of 300),
-/// whichever is wider, within 40 ..= 420 points.
-fn fit_widths(
-    ui: &Ui,
-    spec: &Spec,
-    rows: &[usize],
-    text: &dyn Fn(usize, usize) -> String,
-) -> Vec<Option<(f32, f32)>> {
-    let caret = egui::TextStyle::Body.resolve(ui.style()).size + 8.0;
-    spec.cols
-        .iter()
-        .enumerate()
-        .map(|(ci, c)| {
-            if !c.fit {
-                return None;
-            }
-            let head = text_width(ui, &c.title, true) + if c.sort { caret } else { 4.0 } + 6.0;
-            let body = rows
-                .iter()
-                .take(300)
-                .map(|&r| measure(ui, &text(r, ci), false, c.mono))
-                .fold(0.0, f32::max)
-                // Monospace and strong cells run a little wider.
-                * 1.12
-                + 10.0;
-            let want = head.max(body).clamp(40.0, 420.0).round();
-            Some((want, head.clamp(30.0, want)))
-        })
-        .collect()
-}
-
-/// Widths of the text-fitted columns for `room` points (#156, as the Hosts
-/// table #143): each wants its text, a column the user sized keeps that
-/// width; spare room goes to the long text columns (natural width of 100
-/// points or more, else all), in proportion to their text; too little room
-/// shrinks them toward their titles in proportion to the room they have
-/// above them (then the table scrolls sideways).
-pub fn fill_widths(want: &[f32], least: &[f32], manual: &[Option<f32>], room: f32) -> Vec<f32> {
-    let n = want.len();
-    let fixed = |i: usize| manual.get(i).copied().flatten();
-    let mut w: Vec<f32> = (0..n)
-        .map(|i| fixed(i).unwrap_or(want[i]).max(least[i]))
-        .collect();
-    let total: f32 = w.iter().sum();
-    let free: Vec<usize> = (0..n).filter(|&i| fixed(i).is_none()).collect();
-    if total < room {
-        let long: Vec<usize> = free.iter().copied().filter(|&i| want[i] >= 100.0).collect();
-        let grow = if long.is_empty() { free } else { long };
-        let weight: f32 = grow.iter().map(|&i| w[i]).sum();
-        if weight > 0.0 {
-            let spare = room - total;
-            for &i in &grow {
-                w[i] += spare * w[i] / weight;
-            }
+        let mut style = window.text_style();
+        if bold {
+            style.font_weight = FontWeight::SEMIBOLD;
         }
-    } else if total > room {
-        let give: f32 = free.iter().map(|&i| w[i] - least[i]).sum();
-        if give > 0.0 {
-            let k = ((total - room) / give).min(1.0);
-            for &i in &free {
-                w[i] -= (w[i] - least[i]) * k;
-            }
+        if let Some(font) = mono {
+            style.font_family = font.clone();
         }
+        let size = style.font_size.to_pixels(window.rem_size());
+        let line: SharedString = text.replace(['\n', '\r'], " ").into();
+        let run = style.to_run(line.len());
+        let w: f32 = window
+            .text_system()
+            .layout_line(line, size, &[run], None)
+            .width
+            .into();
+        self.measured.insert(key, w);
+        w
     }
-    w
 }
 
-/// Width a column that is not text-fitted needs: what it was drawn at, or
-/// its widest content when that was more (squeezed buttons), 60 at first.
-fn other_width(lay: &Layout, c: usize) -> f32 {
-    let w = lay.seen[c].max(lay.content[c]);
-    if w > 0.0 { w } else { 60.0 }
-}
-
-/// Column layout of a table with text-fitted columns, kept between frames
-/// (the Hosts table's #143 rules for every table, #156).
-#[derive(Clone, Default)]
-struct Layout {
-    /// Widths the user dragged a column to; `None` = automatic.
-    manual: Vec<Option<f32>>,
-    /// Widths given to egui_extras this frame.
-    widths: Vec<f32>,
-    /// Each column's width as last drawn.
-    seen: Vec<f32>,
-    /// Widest cell content of the columns sized by their content (buttons),
-    /// which the page may have squeezed: their real need.
-    content: Vec<f32>,
-    left: Vec<f32>,
-    header: Option<egui::Rect>,
-    pressed: bool,
-    round: u32,
-}
-
-fn title_line(ui: &mut Ui, c: &Col, dir: Option<Dir>, h: f32, id: egui::Id) -> Response {
-    let colors = crate::widgets::pal().head;
-    // A content-sized column: claim only the title, so it can shrink.
-    let w = if c.auto {
-        text_width(ui, &c.title, true).min(ui.available_width())
-    } else {
-        ui.available_width()
-    };
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
-    let resp = ui.interact(rect, id, egui::Sense::click());
-    if !c.sort {
-        // Clicks only for the right-click menu: no pointing hand (#223).
-        crate::widgets::no_hand(ui.ctx(), ui.layer_id(), rect);
-    }
-    let lit = c.sort && resp.hovered();
-    // The highlight covers the whole cell width, gaps included.
-    let half = ui.spacing().item_spacing.x / 2.0;
-    if lit {
-        ui.painter()
-            .rect_filled(rect.expand2(egui::vec2(half, 1.0)), 2.0, colors.hover_bg);
-    }
-    let color = if lit { colors.hover_text } else { colors.text };
-    let caret = match dir {
-        Some(Dir::Asc) => Some(icons::CARET_UP),
-        Some(Dir::Desc) => Some(icons::CARET_DOWN),
-        None => None,
-    };
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    let icon_w = if caret.is_some() {
-        font.size + 4.0
-    } else {
-        0.0
-    };
-    if let Some(caret) = caret {
-        ui.painter().text(
-            egui::pos2(rect.right() - 2.0, rect.center().y),
-            egui::Align2::RIGHT_CENTER,
-            caret,
-            font.clone(),
-            color,
-        );
-    }
-    let galley = egui::WidgetText::from(RichText::new(&c.title).strong().color(color)).into_galley(
-        ui,
-        Some(egui::TextWrapMode::Truncate),
-        (rect.width() - icon_w - 2.0).max(8.0),
-        egui::TextStyle::Body,
-    );
-    let pos = egui::pos2(rect.left() + 1.0, rect.center().y - galley.size().y / 2.0);
-    ui.painter().galley(pos, galley, color);
-    resp
-}
-
-enum DdOut {
-    Open,
-    Close,
-    /// A value (exact filter) or `None` = Clear.
-    Pick(Option<String>),
-}
-
-/// The value dropdown under a filter box (#170, select2 style): a search
-/// field and the column's values, five at a time.
-fn value_dropdown(
-    ui: &Ui,
-    id: egui::Id,
-    below: egui::Rect,
-    button: egui::Rect,
-    dd: &mut Dropdown,
-    filtered: bool,
-) -> DdOut {
-    let ctx = ui.ctx().clone();
-    let mut result = DdOut::Open;
-    let row_h = ui.spacing().interact_size.y;
-    let width = below.width().max(220.0);
-    let area = egui::Area::new(id.with("area"))
-        .order(egui::Order::Foreground)
-        .fixed_pos(below.left_bottom() + egui::vec2(0.0, 2.0))
-        .show(&ctx, |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.set_width(width);
-                let search = ui.add(
-                    egui::TextEdit::singleline(&mut dd.query)
-                        .id(id.with("search"))
-                        .hint_text(il(icons::SEARCH, "Search"))
-                        .desired_width(width),
-                );
-                if !dd.focused {
-                    search.request_focus();
-                    dd.focused = true;
-                }
-                if search.changed() {
-                    dd.sel = 0;
-                }
-                let shown = grid::search_values(&dd.values, &dd.query);
-                let count = shown.len() + 1;
-                let (down, up, enter, esc) = ui.input(|i| {
-                    (
-                        i.key_pressed(egui::Key::ArrowDown),
-                        i.key_pressed(egui::Key::ArrowUp),
-                        i.key_pressed(egui::Key::Enter),
-                        i.key_pressed(egui::Key::Escape),
-                    )
-                });
-                if down {
-                    dd.sel = (dd.sel + 1).min(count - 1);
-                }
-                if up {
-                    dd.sel = dd.sel.saturating_sub(1);
-                }
-                let pick = |k: usize| {
-                    if k == 0 {
-                        DdOut::Pick(None)
-                    } else {
-                        DdOut::Pick(Some(shown[k - 1].to_string()))
-                    }
-                };
-                if esc {
-                    result = DdOut::Close;
-                } else if enter && (dd.sel > 0 || filtered) {
-                    result = pick(dd.sel);
-                }
-                egui::ScrollArea::vertical()
-                    .max_height(row_h * DROPDOWN_ROWS + 4.0)
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        let clear = RichText::new(il(icons::X, "Clear filter"));
-                        let r = ui.add_enabled(
-                            filtered,
-                            egui::Button::selectable(dd.sel == 0, clear)
-                                .min_size(egui::vec2(width - 8.0, row_h)),
-                        );
-                        if r.clicked() {
-                            result = pick(0);
-                        }
-                        if shown.is_empty() {
-                            ui.label(RichText::new("No values match").weak());
-                        }
-                        for (k, v) in shown.iter().enumerate() {
-                            let text = if v.is_empty() {
-                                RichText::new("(empty)").italics().weak()
-                            } else {
-                                RichText::new(*v)
-                            };
-                            let r = ui.add(
-                                egui::Button::selectable(dd.sel == k + 1, text)
-                                    .truncate()
-                                    .min_size(egui::vec2(width - 8.0, row_h)),
-                            );
-                            if (down || up) && dd.sel == k + 1 {
-                                r.scroll_to_me(None);
-                            }
-                            if r.clicked() {
-                                result = pick(k + 1);
-                            }
-                        }
-                    });
-                if dd.values.len() >= grid::VALUES_CAP {
-                    ui.label(
-                        RichText::new(format!(
-                            "First {} values; type in the filter box for others",
-                            grid::VALUES_CAP
-                        ))
-                        .weak()
-                        .small(),
-                    );
-                }
-            });
+impl RenderOnce for Table {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let st = window.use_keyed_state(self.key.clone(), cx, |_, _| Grid {
+            room: 0.0,
+            manual: Vec::new(),
+            drag: None,
+            list: UniformListScrollHandle::new(),
+            across: ScrollHandle::new(),
+            values: None,
+            measured: HashMap::new(),
         });
-    // A click anywhere else closes it.
-    let outside = ctx.input(|i| {
-        i.pointer.any_pressed()
-            && i.pointer
-                .interact_pos()
-                .is_some_and(|p| !area.response.rect.contains(p) && !button.contains(p))
-    });
-    if outside && matches!(result, DdOut::Open) {
-        result = DdOut::Close;
-    }
-    result
-}
-
-/// A table whose order the view keeps (see the module docs).
-pub fn controlled(
-    ui: &mut Ui,
-    spec: &Spec,
-    ctl: Controlled,
-    f: &mut dyn FnMut(&mut Ui, Ev),
-) -> Output {
-    let mut out = Output::default();
-    let Controlled {
-        sort,
-        mut filters,
-        rows,
-        text,
-        all,
-    } = ctl;
-    let n = spec.cols.len();
-    if filters.as_deref().is_some_and(|fs| fs.len() < n) {
-        filters = None;
-    }
-    let filter_row = spec.filter_row && filters.is_some() && spec.cols.iter().any(|c| c.filter);
-    let filtered = filters
-        .as_deref()
-        .is_some_and(|fs| fs.iter().any(|f| !f.trim().is_empty()));
-    let row_h = spec.row_h;
-    // Filter box and title line have the same height (#156).
-    // egui draws a text box's frame a little inside the space it gets, so
-    // the filter row takes BOX_INSET more for the box to look one row tall
-    // (#164).
-    const BOX_INSET: f32 = 3.0;
-    let box_h = row_h + BOX_INSET;
-    let head_h = if filter_row {
-        box_h + row_h + ui.spacing().item_spacing.y
-    } else {
-        row_h
-    };
-    // The filter row keeps that height; the box in it is a plain text box's
-    // height (the Groups search box), centred with the same space on all
-    // four sides (#223).
-    let half_sp = ui.spacing().item_spacing.y / 2.0;
-    let target_id = spec.stable.with("menu-target");
-    // The filters as they were before this frame: the value dropdown of a
-    // column lists the rows the other boxes let through.
-    let snap: Vec<String> = filters
-        .as_deref()
-        .map(<[String]>::to_vec)
-        .unwrap_or_default();
-    let values_of = |ci: usize| -> Vec<String> {
-        let src = all.unwrap_or(rows);
-        let cells: Vec<String> = src
+        let n = self.cols.len();
+        let ctl = self.ctl;
+        let sample: Vec<Vec<String>> = ctl
+            .rows
             .iter()
-            .filter(|&&r| all.is_none() || grid::row_matches_except(&|k| text(r, k), &snap, ci))
-            .map(|&r| text(r, ci))
-            .collect();
-        grid::distinct_values(cells.iter().map(String::as_str), grid::VALUES_CAP)
-    };
-    let mut pick: Option<Pick> = None;
-    let mut scrolled: Option<(f32, f32, f32)> = None;
-    let mut used = vec![0.0_f32; n];
-    let natural = fit_widths(ui, spec, rows, text);
-    let any_fit = natural.iter().any(Option::is_some);
-    let gap = ui.spacing().item_spacing.x;
-    let layout_id = spec.stable.with(("layout", n));
-    let mut lay: Layout = ui.data(|d| d.get_temp(layout_id)).unwrap_or_default();
-    lay.manual.resize(n, None);
-    lay.seen.resize(n, 0.0);
-    lay.content.resize(n, 0.0);
-    // A press in the header row may be a border drag: the widths stay while
-    // it lasts, and a dragged column keeps its width when it ends.
-    let in_header = |p: egui::Pos2| lay.header.is_some_and(|h| h.expand(6.0).contains(p));
-    let (resizing, released, dbl) = ui.input(|i| {
-        let from_header = i.pointer.press_origin().is_some_and(in_header);
-        let dbl = i
-            .pointer
-            .button_double_clicked(egui::PointerButton::Primary)
-            .then(|| i.pointer.latest_pos())
-            .flatten()
-            .filter(|p| in_header(*p));
-        (
-            i.pointer.primary_down() && from_header,
-            i.pointer.primary_released() && (from_header || lay.pressed),
-            dbl,
-        )
-    });
-    if let Some(p) = dbl {
-        // Double-click on a border: that column goes back to automatic.
-        let near = (0..n.saturating_sub(1))
-            .filter_map(|c| {
-                lay.left
-                    .get(c + 1)
-                    .map(|l| (c, (p.x - (l - gap / 2.0)).abs()))
-            })
-            .filter(|&(_, d)| d <= 10.0)
-            .min_by(|a, b| a.1.total_cmp(&b.1));
-        if let Some((c, _)) = near {
-            lay.manual[c] = None;
-        }
-        lay.round = lay.round.wrapping_add(1);
-    } else if released && lay.widths.len() == n {
-        for (c, nat) in natural.iter().enumerate() {
-            if nat.is_some() && (lay.seen[c] - lay.widths[c]).abs() > 1.5 {
-                lay.manual[c] = Some(lay.seen[c]);
-                lay.round = lay.round.wrapping_add(1);
-            }
-        }
-    }
-    lay.pressed = resizing;
-    let fits: Vec<Option<f32>> = if resizing && lay.widths.len() == n {
-        (0..n).map(|c| natural[c].map(|_| lay.widths[c])).collect()
-    } else {
-        // Room for the fitted columns: the page less the other columns (as
-        // last drawn) and the gaps, and the scroll bar of a scrolling table.
-        let bar = if spec.kind == Kind::Simple { 0.0 } else { 14.0 };
-        let others: f32 = (0..n)
-            .filter(|&c| natural[c].is_none())
-            .map(|c| other_width(&lay, c))
-            .sum();
-        let room = ui.available_width() - gap * n as f32 - others - bar;
-        let idx: Vec<usize> = (0..n).filter(|&c| natural[c].is_some()).collect();
-        let want: Vec<f32> = idx
-            .iter()
-            .map(|&c| natural[c].map_or(0.0, |w| w.0))
-            .collect();
-        let least: Vec<f32> = idx
-            .iter()
-            .map(|&c| natural[c].map_or(0.0, |w| w.1))
-            .collect();
-        let manual: Vec<Option<f32>> = idx.iter().map(|&c| lay.manual[c]).collect();
-        let w = fill_widths(&want, &least, &manual, room);
-        let mut out_w = vec![None; n];
-        for (k, &c) in idx.iter().enumerate() {
-            out_w[c] = Some(w[k].floor());
-        }
-        out_w
-    };
-    lay.widths = (0..n).map(|c| fits[c].unwrap_or(0.0)).collect();
-    // New widths start the columns again (egui_extras keeps the widths of a
-    // table id); a drag on a border lasts until double-click / Auto-fit.
-    let fit_key = {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::hash::DefaultHasher::new();
-        lay.round.hash(&mut h);
-        for w in &fits {
-            w.map(|w| w as i32).hash(&mut h);
-        }
-        h.finish()
-    };
-    let last_fit = (0..n).rev().find(|&c| fits[c].is_some());
-    let mut auto_fit = false;
-    let mut draw = |ui: &mut Ui| {
-        ui.style_mut().interaction.selectable_labels = false;
-        let fill_h = (ui.available_height() - head_h - 4.0).max(row_h * 2.0);
-        let mut b = TableBuilder::new(ui)
-            .id_salt(spec.id.with(fit_key))
-            .striped(true)
-            .resizable(spec.resizable)
-            .cell_layout(egui::Layout::left_to_right(egui::Align::Center));
-        if spec.drag {
-            b = b.sense(egui::Sense::click_and_drag());
-        } else if spec.sense {
-            b = b.sense(egui::Sense::click());
-        }
-        if let Some(i) = spec.scroll_to.filter(|&i| i < rows.len()) {
-            b = b.scroll_to_row(i, None);
-        }
-        b = match spec.kind {
-            Kind::Simple => b.vscroll(false).auto_shrink([false, true]),
-            Kind::Fill | Kind::Paged => b.auto_shrink([false, false]).max_scroll_height(fill_h),
-        };
-        for (ci, (c, fit)) in spec.cols.iter().zip(&fits).enumerate() {
-            let least = natural[ci].map_or(30.0, |w| w.1.min(30.0));
-            b = b.column(match fit {
-                // The last fitted column takes what is left, so the table
-                // ends at the page edge.
-                Some(_) if Some(ci) == last_fit && ci + 1 == n => {
-                    Column::remainder().at_least(least).clip(true)
-                }
-                Some(w) => Column::initial(*w).at_least(least).clip(true),
-                None => c.width,
-            });
-        }
-        let table = b.header(head_h, |mut h| {
-            for (ci, c) in spec.cols.iter().enumerate() {
-                let (rect, _) = h.col(|ui| {
-                    // The header band (#151): its own colour, a line under it.
-                    let colors = crate::widgets::pal().head;
-                    let half = ui.spacing().item_spacing.x / 2.0;
-                    let band = ui.max_rect().expand2(egui::vec2(half, 0.0));
-                    ui.painter().rect_filled(band, 0.0, colors.bg);
-                    // The filter row's own blue under the navy title band (#223):
-                    // the cell's width, which is what shows (the cell clips).
-                    let cell = ui.max_rect();
-                    let filter_band = egui::Rect::from_min_max(
-                        cell.min,
-                        egui::pos2(cell.max.x, cell.top() + box_h + half_sp),
-                    );
-                    if filter_row {
-                        ui.painter()
-                            .rect_filled(filter_band, 0.0, crate::widgets::pal().filter_row);
-                    }
-                    ui.painter().hline(
-                        band.x_range(),
-                        band.bottom(),
-                        egui::Stroke::new(1.5, colors.line),
-                    );
-                    ui.vertical(|ui| {
-                        if filter_row {
-                            match filters.as_deref_mut() {
-                                Some(fs) if c.filter => {
-                                    ui.allocate_exact_size(
-                                        egui::vec2(ui.available_width().max(30.0), box_h),
-                                        egui::Sense::hover(),
-                                    );
-                                    let field_h = ui.spacing().interact_size.y.min(filter_band.height());
-                                    let pad = ((filter_band.height() - field_h) / 2.0).max(0.0);
-                                    let field = filter_band.shrink(pad);
-                                    // The funnel sits at the right end, inside the box (#170).
-                                    let btn = (field_h - 6.0).clamp(12.0, 24.0);
-                                    let r = ui
-                                        .scope_builder(egui::UiBuilder::new().max_rect(field), |ui| {
-                                            ui.add(
-                                                egui::TextEdit::singleline(&mut fs[ci])
-                                                    .id(spec.stable.with(("filter", ci)))
-                                                    .margin(egui::Margin {
-                                                        left: 4,
-                                                        right: (btn + 4.0) as i8,
-                                                        top: 2,
-                                                        bottom: 2,
-                                                    })
-                                                    .min_size(field.size())
-                                                    .align(egui::Align2::LEFT_CENTER)
-                                                    .desired_width(field.width()),
-                                            )
-                                        })
-                                        .inner;
-                                    if r.changed() {
-                                        out.filter_changed = true;
-                                    }
-                                    if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                                        out.filter_enter = true;
-                                    }
-                                    let box_rect = r.rect;
-                                    r.on_hover_text(HINT);
-                                    let dd_id = spec.stable.with(("values", ci));
-                                    let open: Option<Dropdown> = ui.data(|d| d.get_temp(dd_id));
-                                    let b_rect = egui::Rect::from_center_size(
-                                        egui::pos2(box_rect.right() - btn / 2.0 - 3.0, box_rect.center().y),
-                                        egui::vec2(btn, btn),
-                                    );
-                                    let b = ui
-                                        .interact(b_rect, dd_id.with("button"), egui::Sense::click())
-                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                        .on_hover_text("Pick a value of this column");
-                                    let on = !fs[ci].trim().is_empty();
-                                    let v = ui.visuals();
-                                    if b.hovered() || open.is_some() {
-                                        ui.painter().rect_filled(b_rect, 3.0, v.widgets.hovered.weak_bg_fill);
-                                    }
-                                    let color = if on {
-                                        v.hyperlink_color
-                                    } else if b.hovered() {
-                                        v.strong_text_color()
-                                    } else {
-                                        v.weak_text_color()
-                                    };
-                                    ui.painter().text(
-                                        b_rect.center(),
-                                        egui::Align2::CENTER_CENTER,
-                                        icons::FUNNEL,
-                                        egui::FontId::proportional(btn * 0.7),
-                                        color,
-                                    );
-                                    if b.clicked() {
-                                        let next = match open {
-                                            Some(_) => None,
-                                            None => Some(Dropdown {
-                                                values: values_of(ci),
-                                                ..Default::default()
-                                            }),
-                                        };
-                                        ui.data_mut(|d| match next {
-                                            Some(dd) => {
-                                                d.insert_temp(dd_id, dd);
-                                            }
-                                            None => d.remove::<Dropdown>(dd_id),
-                                        });
-                                    } else if let Some(mut dd) = open {
-                                        match value_dropdown(ui, dd_id, box_rect, b_rect, &mut dd, on) {
-                                            DdOut::Open => {
-                                                ui.data_mut(|d| d.insert_temp(dd_id, dd));
-                                            }
-                                            DdOut::Close => ui.data_mut(|d| d.remove::<Dropdown>(dd_id)),
-                                            DdOut::Pick(p) => {
-                                                fs[ci] = p.map(|v| grid::exact_filter(&v)).unwrap_or_default();
-                                                out.filter_changed = true;
-                                                out.filter_enter = true;
-                                                ui.data_mut(|d| d.remove::<Dropdown>(dd_id));
-                                            }
-                                        }
-                                    }
-                                }
-                                _ => {
-                                    // A slot as tall as the box, so every title is level.
-                                    ui.allocate_exact_size(
-                                        egui::vec2(ui.available_width().min(1.0), box_h),
-                                        egui::Sense::hover(),
-                                    );
-                                }
-                            }
-                        }
-                        let dir = sort.filter(|(s, _)| *s == ci).map(|(_, d)| d);
-                        let resp = title_line(ui, c, dir, row_h, ui.scope_id().with(("head", ci)));
-                        let resp = if c.sort {
-                            let tip = c.tip.clone().unwrap_or_else(|| {
-                                "Click to sort (again to reverse, a third time for the original order)"
-                                    .into()
-                            });
-                            resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-                                .on_hover_text(tip)
-                        } else if let Some(t) = &c.tip {
-                            resp.on_hover_text(t)
-                        } else {
-                            resp
-                        };
-                        // Near the right edge is the column border (resize).
-                        let edge = ui.max_rect().right() - 8.0;
-                        let on_border = resp.interact_pointer_pos().is_some_and(|p| p.x >= edge);
-                        if c.sort && resp.clicked() && !on_border {
-                            out.sort = Some(ci);
-                        }
-                        resp.context_menu(|ui| {
-                            own_items(ui, f, Ev::HeaderMenu);
-                            if any_fit && ui.button("Auto-fit columns").clicked() {
-                                auto_fit = true;
-                                ui.close();
-                            }
-                            if let Some(p) = default_items(ui, None, filter_row, filtered) {
-                                pick = Some(p);
-                            }
-                        });
-                    });
-                });
-                out.header.push(rect);
-            }
-        });
-        let scroll = table.body(|body| {
-            body.rows(row_h, rows.len(), |mut row| {
-                let src = rows[row.index()];
-                row.set_selected(
-                    spec.selected == Some(src) || spec.selected_set.is_some_and(|f| f(src)),
-                );
-                let mut rects = Vec::with_capacity(n);
-                for (ci, need) in used.iter_mut().enumerate() {
-                    let (r, _) = row.col(|ui| {
-                        let start = ui.cursor().min.x;
-                        f(ui, Ev::Cell { row: src, col: ci });
-                        *need = need.max(ui.min_rect().right() - start);
-                    });
-                    rects.push(r);
-                }
-                // A clickable row selects; only links and buttons in it get
-                // the pointing hand (#223).
-                if spec.sense
-                    && let Some(row_rect) = rects.iter().copied().reduce(|a, b| a.union(b))
-                {
-                    let resp = row.response();
-                    crate::widgets::no_hand(&resp.ctx, resp.layer_id, row_rect);
-                }
-                let resp = row.response();
-                let col_at = |p: Option<egui::Pos2>| {
-                    p.and_then(|p| {
-                        rects
-                            .iter()
-                            .position(|r| p.x >= r.left() && p.x < r.right() + 4.0)
+            .take(300)
+            .map(|&r| {
+                (0..n)
+                    .map(|c| match self.cols[c].width {
+                        Some(_) => String::new(),
+                        None => (ctl.text)(r, c, cx),
                     })
-                    .unwrap_or(0)
-                };
-                if resp.clicked() {
-                    out.clicked = Some((src, col_at(pointer(&resp))));
-                }
-                if resp.double_clicked() {
-                    out.double_clicked = Some((src, col_at(pointer(&resp))));
-                }
-                if resp.secondary_clicked() {
-                    let c = col_at(pointer(&resp));
-                    resp.ctx.data_mut(|d| d.insert_temp(target_id, (src, c)));
-                }
-                resp.context_menu(|ui| {
-                    let (r, c) = ui
-                        .ctx()
-                        .data(|d| d.get_temp::<(usize, usize)>(target_id))
-                        .filter(|(r, _)| *r == src)
-                        .unwrap_or((src, 0));
-                    own_items(ui, f, Ev::Menu { row: r, col: c });
-                    let col = &spec.cols[c.min(n.saturating_sub(1))];
-                    let by = (filter_row && col.filter).then(|| (col.label(), text(r, c), c));
-                    if let Some(p) = default_items(ui, by, filter_row, filtered) {
-                        pick = Some(p);
+                    .collect()
+            })
+            .collect();
+        let filter_row = ctl.filters.is_some() && self.cols.iter().any(|c| c.filter);
+        let mono = cx.theme().mono_font_family.clone();
+        let widths = st.update(cx, |s, _| {
+            s.manual.resize(n, None);
+            let (mut want, mut least) = (Vec::new(), Vec::new());
+            for (c, col) in self.cols.iter().enumerate() {
+                let caret = if col.sort { 18.0 } else { 2.0 };
+                let head = s.measure(&col.title, true, None, window) + caret + 2.0 * CELL_PAD;
+                match col.width {
+                    Some(w) => {
+                        want.push(w);
+                        least.push(match col.least {
+                            Some(l) => l.max(head).min(w),
+                            None if col.grow => head.min(w),
+                            None => w,
+                        });
                     }
-                });
-                out.rows.push((src, resp));
-            });
+                    None => {
+                        let font = col.mono.then_some(&mono);
+                        // Names are drawn bold.
+                        let bold = col.least == Some(KEEP);
+                        let body = sample
+                            .iter()
+                            .map(|r| s.measure(&r[c], bold, font, window))
+                            .fold(0.0, f32::max)
+                            * if col.mono { 1.0 } else { 1.05 }
+                            + col.beside
+                            + 2.0 * CELL_PAD
+                            + 2.0;
+                        let w = head.max(body).clamp(40.0, 420.0);
+                        want.push(w);
+                        least.push(head.max(col.least.unwrap_or(0.0)).clamp(30.0, w));
+                    }
+                }
+            }
+            let mut grow: Vec<bool> = self.cols.iter().map(|c| c.grow).collect();
+            // Short texts only: every text column takes its part, buttons do not.
+            if !grow.contains(&true) && (0..n).all(|i| want[i] < 100.0) {
+                grow = self.cols.iter().map(|c| c.width.is_none()).collect();
+            }
+            // The bar of a table that scrolls itself.
+            let bar = if self.kind == Kind::Fill { 12.0 } else { 0.0 };
+            fill_widths(&want, &least, &s.manual, &grow, s.room - bar)
         });
-        scrolled = Some((
-            scroll.state.clamped_offset().y,
-            scroll.inner_rect.height(),
-            scroll.content_size.y,
-        ));
-    };
-    // Wider than the room: scroll sideways rather than cut the last columns.
-    let total: f32 = (0..n)
-        .map(|c| fits[c].unwrap_or_else(|| other_width(&lay, c)) + gap)
-        .sum();
-    let min_width = if spec.min_width > 0.0 {
-        spec.min_width
-    } else if total > ui.available_width() + 1.0 {
-        total
-    } else {
-        0.0
-    };
-    if min_width > 0.0 {
-        egui::ScrollArea::horizontal()
-            .id_salt(spec.stable.with("h"))
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                ui.set_min_width(min_width);
-                draw(ui);
+        let total: f32 = widths.iter().sum();
+        let (room, list, across, dragging) = {
+            let s = st.read(cx);
+            (s.room, s.list.clone(), s.across.clone(), s.drag.is_some())
+        };
+        // A narrow table starts in continuous mode (#152), once.
+        if let Some(g) = &self.paging
+            && !g.pager.mode_set
+            && room > 0.0
+        {
+            let (core, edit) = (self.core.clone(), g.edit.clone());
+            window.defer(cx, move |_, cx| {
+                core.update(cx, |c, cx| {
+                    edit(&mut c.state.drafts, &mut |p| p.start_mode(room));
+                    cx.notify();
+                });
             });
-    } else {
-        draw(ui);
-    }
-    for (c, nat) in natural.iter().enumerate() {
-        if nat.is_none() && used[c] > 0.0 {
-            lay.content[c] = used[c] + 6.0;
         }
+        if let Some(i) = self.scroll_to {
+            list.scroll_to_item(i, ScrollStrategy::Nearest);
+        }
+        let kind = self.kind;
+        let rows = Rc::new(Rows {
+            core: self.core.clone(),
+            key: self.key.clone(),
+            title: self.title,
+            cols: self.cols.clone(),
+            widths: widths.clone(),
+            row_h: self.row_h,
+            rows: ctl.rows,
+            export: self.export_rows,
+            text: ctl.text,
+            cell: self.cell,
+            menu: self.menu,
+            right: self.right,
+            decorate: self.decorate,
+            click: self.click,
+            selected: self.selected,
+            reorder: self.reorder,
+            filters: ctl.filters,
+            set_filter: ctl.set_filter,
+            own: self.own,
+        });
+        let head = header(
+            &rows,
+            &st,
+            ctl.sort,
+            ctl.on_sort,
+            ctl.all.as_ref(),
+            filter_row,
+            cx,
+        );
+        let count = rows.rows.len();
+        let more = self.paging.as_ref().and_then(|g| {
+            if let Some(load) = &g.load {
+                let known = g.total.unwrap_or(usize::MAX / 2);
+                let more = g.pager.wants_more(known, true, true);
+                return more.then(|| (None, Some(load.clone()), known));
+            }
+            let total = g.total.filter(|_| g.changed.is_none())?;
+            g.pager
+                .wants_more(total, true, true)
+                .then(|| (Some(g.edit.clone()), g.changed.clone(), total))
+        });
+        let body = match kind {
+            Kind::Simple => div()
+                .flex()
+                .flex_col()
+                .children((0..count).map(|i| rows.row(i, cx)))
+                .into_any_element(),
+            Kind::Fill => {
+                let rows = rows.clone();
+                uniform_list("rows", count, move |range, w, cx| {
+                    // Continuous mode (#152): the end is near, load more.
+                    if let Some((edit, changed, total)) = more.clone()
+                        && range.end + 3 >= count
+                    {
+                        let core = rows.core.clone();
+                        w.defer(cx, move |_, cx| {
+                            core.update(cx, |c, cx| {
+                                if let Some(edit) = edit {
+                                    edit(&mut c.state.drafts, &mut |p| {
+                                        p.more(total);
+                                    });
+                                }
+                                match changed {
+                                    Some(msg) => c.send(msg, cx),
+                                    None => cx.notify(),
+                                }
+                            });
+                        });
+                    }
+                    range.map(|i| rows.row(i, cx)).collect()
+                })
+                .track_scroll(&list)
+                .flex_1()
+                .min_h_0()
+                .into_any_element()
+            }
+        };
+        let t = cx.theme();
+        let empty = (count == 0 && rows.filtered()).then(|| {
+            div()
+                .p_2()
+                .text_color(t.muted_foreground)
+                .child("No rows match the filters.")
+        });
+        let grid = div()
+            .id("across")
+            .track_scroll(&across)
+            .overflow_x_scroll()
+            .restrict_scroll_to_axis()
+            .w_full()
+            .when(kind == Kind::Fill, |d| d.flex_1().min_h_0())
+            .child(
+                div()
+                    .w(px(total.max(room)))
+                    .when(kind == Kind::Fill, |d| d.h_full())
+                    .flex()
+                    .flex_col()
+                    .child(head)
+                    .children(empty)
+                    .child(body),
+            );
+        div()
+            .id(self.key.clone())
+            .relative()
+            .w_full()
+            .flex()
+            .flex_col()
+            .map(|d| match kind {
+                Kind::Fill => d.size_full().min_h_0(),
+                // Never squeezed by the page it scrolls with.
+                Kind::Simple => d.flex_none(),
+            })
+            .rounded(px(4.))
+            .border_1()
+            .border_color(t.border)
+            .overflow_hidden()
+            .bg(t.table)
+            .child(tracker(st.clone(), dragging))
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .when(kind == Kind::Fill, |d| d.flex_1().min_h_0())
+                    .child(grid)
+                    .when(kind == Kind::Fill, |d| d.vertical_scrollbar(&list))
+                    .when(total > room + 1.0, |d| d.horizontal_scrollbar(&across)),
+            )
+            .children(self.paging.map(|g| pager_bar(&self.core, g, room, cx)))
     }
-    lay.left = out.header.iter().map(|r| r.left()).collect();
-    lay.seen = (0..n)
-        .map(|c| match (out.header.get(c), out.header.get(c + 1)) {
-            (Some(r), Some(next)) => next.left() - r.left() - gap,
-            (Some(r), None) => r.width(),
-            _ => 0.0,
+}
+
+/// Measures the room, and follows a column border that is dragged.
+fn tracker(st: Entity<Grid>, dragging: bool) -> impl IntoElement {
+    let paint = st.clone();
+    canvas(
+        move |b, _, cx| {
+            st.update(cx, |s, cx| {
+                let w: f32 = b.size.width.into();
+                if (s.room - w).abs() > 0.5 {
+                    s.room = w;
+                    cx.notify();
+                }
+            });
+        },
+        move |_, _, w, _| {
+            if !dragging {
+                return;
+            }
+            let (moving, up) = (paint.clone(), paint);
+            w.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture {
+                    moving.update(cx, |s, cx| {
+                        if let Some((c, from, base)) = s.drag {
+                            let by: f32 = (e.position.x - from).into();
+                            s.manual[c] = Some((base + by).clamp(30.0, 2000.0));
+                            cx.notify();
+                        }
+                    });
+                }
+            });
+            w.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture {
+                    up.update(cx, |s, cx| {
+                        s.drag = None;
+                        cx.notify();
+                    });
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn header(
+    rows: &Rc<Rows>,
+    st: &Entity<Grid>,
+    sort: Option<(usize, Dir)>,
+    on_sort: Rc<dyn Fn(usize, &mut App)>,
+    all: Option<&Rc<Vec<usize>>>,
+    filter_row: bool,
+    cx: &mut App,
+) -> Div {
+    let cells: Vec<AnyElement> = (0..rows.cols.len())
+        .map(|c| {
+            let boxed = filter_row.then(|| filter_box(rows, st, c, all, cx));
+            let title = title_cell(rows, st, c, sort, on_sort.clone());
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .w(px(rows.widths[c]))
+                .children(boxed)
+                .child(title)
+                .into_any_element()
         })
         .collect();
-    lay.header = Some(
-        out.header
-            .iter()
-            .fold(egui::Rect::NOTHING, |a, r| a.union(*r)),
-    );
-    if auto_fit {
-        lay.manual = vec![None; n];
-        lay.round = lay.round.wrapping_add(1);
-    }
-    ui.data_mut(|d| d.insert_temp(layout_id, lay));
-    // Continuous mode (#152): within 80 points of the bottom loads more
-    // (wtbapp); a view the rows do not fill yet is "at the bottom" too.
-    if let Some((offset, view, content)) = scrolled {
-        out.fits = content <= view + 2.0;
-        out.near_bottom = offset + view >= content - 80.0;
-    }
-    match pick {
-        Some(Pick::FilterBy(c, v)) => {
-            if let Some(fs) = filters {
-                fs[c] = grid::filter_value(&v);
-                out.filter_changed = true;
-                out.filter_enter = true;
-            }
-        }
-        Some(Pick::Clear) => {
-            if let Some(fs) = filters {
-                fs.iter_mut().for_each(String::clear);
-            }
-            out.cleared = true;
-            out.filter_changed = true;
-            out.filter_enter = true;
-        }
-        Some(Pick::Export(fmt)) => out.export = Some(fmt),
-        None => {}
-    }
-    out
+    let t = cx.theme();
+    let (dark, line) = (t.is_dark(), rgb(0x4f86e8));
+    div()
+        .relative()
+        .flex()
+        .flex_none()
+        .w_full()
+        .bg(t.table_head)
+        .text_color(t.table_head_foreground)
+        .border_b_1()
+        .border_color(line)
+        .when(filter_row, |d| {
+            // The filter row's own blue above the navy titles (#223).
+            d.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w_full()
+                    .h(px(FILTER_H))
+                    .bg(rgb(if dark { 0x162440 } else { 0xc6d6f2 })),
+            )
+        })
+        .children(cells)
 }
 
-/// A table filtered and sorted in memory: `cells` holds each row's text per
-/// column (what the filter boxes match, the sort compares and exports
-/// write); `f` draws the cells and the table's own menu items.
-pub fn show(
-    ui: &mut Ui,
-    spec: &Spec,
-    st: &mut TableState,
-    cells: &[Vec<String>],
-    mut f: impl FnMut(&mut Ui, Ev),
-) -> Output {
-    let order = grid::view(cells, st);
-    let total = order.len();
-    let (start, end) = match spec.kind {
-        Kind::Paged => {
-            let (s, e, _) = st.pager.range(total);
-            (s, e)
-        }
-        _ => (0, total),
-    };
-    let text = |r: usize, c: usize| {
-        cells
-            .get(r)
-            .and_then(|x| x.get(c))
-            .cloned()
-            .unwrap_or_default()
-    };
-    let mut filters = std::mem::take(&mut st.filters);
-    if filters.len() < spec.cols.len() {
-        filters.resize(spec.cols.len(), String::new());
+fn title_cell(
+    rows: &Rc<Rows>,
+    st: &Entity<Grid>,
+    c: usize,
+    sort: Option<(usize, Dir)>,
+    on_sort: Rc<dyn Fn(usize, &mut App)>,
+) -> Div {
+    let col = &rows.cols[c];
+    let caret = sort.filter(|(s, _)| *s == c).map(|(_, d)| match d {
+        Dir::Asc => icons::CARET_UP,
+        Dir::Desc => icons::CARET_DOWN,
+    });
+    let tip = col.tip.clone().or_else(|| {
+        col.sort
+            .then(|| "Click to sort (again to reverse, a third time for the original order)".into())
+    });
+    let me = rows.clone();
+    let (grab, fit) = (st.clone(), st.clone());
+    let width = rows.widths[c];
+    let title = div()
+        .id(("head", c))
+        .role(Role::ColumnHeader)
+        .test_support()
+        .aria_label(format!("Sort by {}", col.label()))
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_between()
+        .px(px(CELL_PAD))
+        .overflow_hidden()
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(div().truncate().child(col.title.clone()))
+        .children(caret.map(|g| icon(g).text_size(px(11.))))
+        .when(col.sort, |d| {
+            d.cursor_pointer()
+                .hover(|s| s.bg(rgb(0x1e4fb8)).text_color(gpui_kit::white()))
+                .on_click(move |_, _, cx| on_sort(c, cx))
+        })
+        .when_some(tip, |d, tip| {
+            d.tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+        })
+        .on_mouse_down(MouseButton::Right, move |e, w, cx| {
+            let auto = fit.clone();
+            let mut items = vec![
+                Item::run(
+                    icons::COLUMNS,
+                    "Auto-fit columns",
+                    Rc::new(move |cx| {
+                        auto.update(cx, |s, cx| {
+                            s.manual.fill(None);
+                            cx.notify();
+                        });
+                    }),
+                ),
+                Item::Sep,
+            ];
+            items.extend(me.default_items(None, cx));
+            menu::open(&me.core, &items, e.position, w, cx);
+            cx.stop_propagation();
+        });
+    div().relative().h(px(rows.row_h)).child(title).child(
+        // The border: drag for a width, double-click for automatic.
+        div()
+            .id(("border", c))
+            .absolute()
+            .right_0()
+            .top_0()
+            .h_full()
+            .w(px(6.))
+            .cursor(CursorStyle::ResizeColumn)
+            .border_r_1()
+            .border_color(rgba(0xffffff30))
+            .on_mouse_down(MouseButton::Left, move |e, _, cx| {
+                cx.stop_propagation();
+                grab.update(cx, |s, cx| {
+                    if e.click_count == 2 {
+                        s.manual[c] = None;
+                    } else {
+                        s.drag = Some((c, e.position.x, width));
+                    }
+                    cx.notify();
+                });
+            }),
+    )
+}
+
+fn filter_box(
+    rows: &Rc<Rows>,
+    st: &Entity<Grid>,
+    c: usize,
+    all: Option<&Rc<Vec<usize>>>,
+    cx: &mut App,
+) -> Div {
+    let slot = div().relative().h(px(FILTER_H)).p(px(4.));
+    if !rows.cols[c].filter {
+        return slot;
     }
-    let every: Vec<usize> = (0..cells.len()).collect();
-    if spec.kind == Kind::Paged {
-        st.pager.start_mode(ui.available_width());
-    }
-    let mut out = if spec.kind == Kind::Paged {
-        let h = (ui.available_height() - crate::widgets::pager_height(ui.available_width()) - 6.0)
-            .max(120.0);
-        let o = ui
-            .allocate_ui(egui::vec2(ui.available_width(), h), |ui| {
-                ui.set_min_height(h);
-                controlled(
-                    ui,
-                    spec,
-                    Controlled {
-                        sort: st.sort,
-                        filters: Some(&mut filters[..]),
-                        rows: &order[start..end],
-                        text: &text,
-                        all: Some(&every),
-                    },
-                    &mut f,
-                )
-            })
-            .inner;
-        ui.separator();
-        crate::widgets::pager_bar(ui, &mut st.pager, Some(total), spec.id.with("pager"));
-        o
+    let filters = rows.filters.as_deref().unwrap_or_default();
+    let now = filters.get(c).cloned().unwrap_or_default();
+    let set = rows.set_filter.clone();
+    let on = !now.trim().is_empty();
+    // The values the other boxes let through, read when the list opens.
+    let src = all.unwrap_or(&rows.rows).clone();
+    let (me, state) = (rows.clone(), st.clone());
+    let field = {
+        let p = P::new(&rows.core, cx);
+        let done = rows.clone();
+        p.field(("filter", c), &now, move |d, text| set(d, c, text))
+            .small()
+            .on_enter(move |cx| done.filter_done(cx))
+    };
+    let color = if on {
+        rgb(pal(cx).blue).into()
     } else {
-        controlled(
-            ui,
-            spec,
-            Controlled {
-                sort: st.sort,
-                filters: Some(&mut filters[..]),
-                rows: &order[start..end],
-                text: &text,
-                all: Some(&every),
-            },
-            &mut f,
-        )
+        cx.theme().muted_foreground
     };
-    st.filters = filters;
-    if spec.kind == Kind::Paged && st.pager.wants_more(total, out.near_bottom, out.fits) {
-        st.pager.more(total);
-        ui.ctx().request_repaint();
-    }
-    if let Some(c) = out.sort.take() {
-        st.click(c);
-    }
-    if out.filter_changed {
-        st.pager.reset();
-    }
-    if let Some(fmt) = out.export.take() {
-        out.msgs
-            .push(export_msg(spec.title, spec.cols, cells, &order, fmt));
-    }
-    out
+    let open = st.read(cx).values.as_ref().is_some_and(|v| v.col == c);
+    let list = open.then(|| value_list(rows, st, c, on, cx));
+    let t = cx.theme();
+    slot.child(
+        div()
+            .id(("filter-tip", c))
+            .flex()
+            .items_center()
+            .size_full()
+            .rounded(px(4.))
+            .bg(t.background)
+            .text_color(t.foreground)
+            .border_1()
+            .border_color(t.border)
+            .child(div().flex_1().min_w_0().child(field))
+            .child(
+                div()
+                    .id(("values", c))
+                    .role(Role::Button)
+                    .test_support()
+                    .aria_label(format!("Values of {}", rows.cols[c].label()))
+                    .flex_none()
+                    .px_0p5()
+                    .cursor_pointer()
+                    .text_color(color)
+                    .child(icon(icons::FUNNEL).text_size(px(12.)))
+                    .on_click(move |_, w, cx| {
+                        let was = state.read(cx).values.as_ref().map(|v| v.col);
+                        if was == Some(c) {
+                            state.update(cx, |s, cx| {
+                                s.values = None;
+                                cx.notify();
+                            });
+                            return;
+                        }
+                        let filters = me.filters.clone().unwrap_or_default();
+                        let cells: Vec<String> = src
+                            .iter()
+                            .filter(|&&r| {
+                                grid::row_matches_except(&|k| (me.text)(r, k, cx), &filters, c)
+                            })
+                            .map(|&r| (me.text)(r, c, cx))
+                            .collect();
+                        let values = grid::distinct_values(
+                            cells.iter().map(String::as_str),
+                            grid::VALUES_CAP,
+                        );
+                        open_values(&state, c, values, w, cx);
+                    }),
+            )
+            .tooltip(|w, cx| Tooltip::new(HINT).build(w, cx)),
+    )
+    .children(list)
 }
 
-/// The export message for rows `order` of `cells` (exported columns only).
-pub fn export_msg(
-    title: &str,
-    cols: &[Col],
-    cells: &[Vec<String>],
-    order: &[usize],
-    format: Format,
-) -> Msg {
-    let columns: Vec<(String, bool)> = cols
-        .iter()
-        .map(|c| (c.label().to_string(), c.export))
+fn open_values(
+    st: &Entity<Grid>,
+    col: usize,
+    values: Vec<String>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+    query.update(cx, |q, cx| q.focus(window, cx));
+    st.update(cx, |s, cx| {
+        cx.subscribe(&query, |s: &mut Grid, _, e: &InputEvent, cx| {
+            if matches!(e, InputEvent::Change) {
+                if let Some(v) = &mut s.values {
+                    v.at = 0;
+                }
+                cx.notify();
+            }
+        })
+        .detach();
+        s.values = Some(Values {
+            col,
+            query,
+            at: 0,
+            values,
+        });
+        cx.notify();
+    });
+}
+
+/// The value list under a filter box: a search field and the column's values.
+fn value_list(
+    rows: &Rc<Rows>,
+    st: &Entity<Grid>,
+    c: usize,
+    filtered: bool,
+    cx: &mut App,
+) -> AnyElement {
+    let Some(v) = st.read(cx).values.as_ref() else {
+        return div().into_any_element();
+    };
+    let (query, at, capped) = (v.query.clone(), v.at, v.values.len() >= grid::VALUES_CAP);
+    let typed = query.read(cx).value();
+    let shown: Vec<String> = grid::search_values(&v.values, &typed)
+        .into_iter()
+        .map(String::from)
         .collect();
-    Msg::Table(TableMsg::Export {
-        data: grid::data(title, &columns, cells, order),
-        format,
-    })
-}
-
-/// The export message for rows already as text (one entry per column of
-/// `cols`, in display order).
-pub fn export_rows(title: &str, cols: &[Col], rows: Vec<Vec<String>>, format: Format) -> Msg {
-    let keep: Vec<usize> = (0..cols.len()).filter(|&c| cols[c].export).collect();
-    Msg::Table(TableMsg::Export {
-        data: TableData {
-            title: title.to_string(),
-            columns: keep.iter().map(|&c| cols[c].label().to_string()).collect(),
-            rows: rows
-                .into_iter()
-                .map(|r| {
-                    keep.iter()
-                        .map(|&c| r.get(c).cloned().unwrap_or_default())
-                        .collect()
+    let last = shown.len();
+    // A value (exact), or `None` = clear.
+    let pick: Rc<dyn Fn(Option<String>, &mut App)> = {
+        let (rows, set, st) = (rows.clone(), rows.set_filter.clone(), st.clone());
+        Rc::new(move |value, cx| {
+            let text = value.map(|v| grid::exact_filter(&v)).unwrap_or_default();
+            rows.core
+                .update(cx, |core, _| set(&mut core.state.drafts, c, text));
+            rows.filter_done(cx);
+            st.update(cx, |s, cx| {
+                s.values = None;
+                cx.notify();
+            });
+        })
+    };
+    let t = cx.theme();
+    let row = |n: usize, name: String, text: AnyElement| {
+        div()
+            .id(("value", n))
+            .role(Role::ListBoxOption)
+            .test_support()
+            .aria_label(name)
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(24.))
+            .px_1p5()
+            .rounded(px(3.))
+            .cursor_pointer()
+            .hover(|s| s.bg(t.accent))
+            .when(n == at, |d| d.bg(t.primary.opacity(0.45)))
+            .child(div().truncate().child(text))
+    };
+    let clear = pick.clone();
+    let list = div()
+        .id("value-list")
+        .max_h(px(24. * 5.5))
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .child(
+            row(
+                0,
+                "Clear filter".into(),
+                icons::label(icons::X, "Clear filter").into_any_element(),
+            )
+            .when(!filtered, |d| d.opacity(0.5))
+            .on_click(move |_, _, cx| clear(None, cx)),
+        )
+        .when(shown.is_empty(), |d| {
+            d.child(
+                div()
+                    .text_color(t.muted_foreground)
+                    .child("No values match"),
+            )
+        })
+        .children(shown.iter().enumerate().map(|(k, v)| {
+            let (pick, value) = (pick.clone(), v.clone());
+            let text = if v.is_empty() {
+                div()
+                    .italic()
+                    .text_color(t.muted_foreground)
+                    .child("(empty)")
+                    .into_any_element()
+            } else {
+                v.replace(['\n', '\r'], " ").into_any_element()
+            };
+            row(k + 1, v.clone(), text).on_click(move |_, _, cx| pick(Some(value.clone()), cx))
+        }));
+    let (keys, out) = (st.clone(), st.clone());
+    let width = rows.widths[c].max(220.0);
+    deferred(
+        anchored().snap_to_window_with_margin(px(8.)).child(
+            div()
+                .id("values")
+                .occlude()
+                .mt(px(FILTER_H))
+                .w(px(width))
+                .p_1()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .rounded(px(6.))
+                .border_1()
+                .border_color(t.border)
+                .bg(t.popover)
+                .text_color(t.popover_foreground)
+                .shadow_lg()
+                .capture_key_down(move |e, _, cx| {
+                    let to = match e.keystroke.key.as_str() {
+                        "down" => (at + 1).min(last),
+                        "up" => at.saturating_sub(1),
+                        "enter" => {
+                            cx.stop_propagation();
+                            match at {
+                                0 if filtered => pick(None, cx),
+                                0 => {}
+                                n => pick(shown.get(n - 1).cloned(), cx),
+                            }
+                            return;
+                        }
+                        "escape" => {
+                            cx.stop_propagation();
+                            keys.update(cx, |s, cx| {
+                                s.values = None;
+                                cx.notify();
+                            });
+                            return;
+                        }
+                        _ => return,
+                    };
+                    cx.stop_propagation();
+                    keys.update(cx, |s, cx| {
+                        if let Some(v) = &mut s.values {
+                            v.at = to;
+                        }
+                        cx.notify();
+                    });
                 })
-                .collect(),
-        },
-        format,
-    })
+                .on_mouse_down_out(move |_, _, cx| {
+                    out.update(cx, |s, cx| {
+                        s.values = None;
+                        cx.notify();
+                    });
+                })
+                .child(Input::new(&query))
+                .child(list)
+                .when(capped, |d| {
+                    d.child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(t.muted_foreground)
+                            .child(format!(
+                                "First {} values; type in the filter box for others",
+                                grid::VALUES_CAP
+                            )),
+                    )
+                }),
+        ),
+    )
+    .with_priority(5)
+    .into_any_element()
 }
 
-/// The state of table `key` in a table map (views that get only part of the
-/// drafts).
-pub fn state_in(
-    t: &mut std::collections::BTreeMap<String, TableState>,
-    key: impl Into<String>,
-) -> &mut TableState {
-    t.entry(key.into()).or_default()
-}
-
-/// The state of table `key` in the drafts.
-pub fn state(d: &mut telepad_app::Drafts, key: impl Into<String>) -> &mut TableState {
-    d.tables.entry(key.into()).or_default()
-}
-
-/// A plain cell: one line, cut with "…", the full text on hover when cut.
-pub fn text(ui: &mut Ui, t: &str) {
-    ui.add(egui::Label::new(t).truncate().selectable(false));
-}
-
-/// A cell of weak (grey) text.
-pub fn weak(ui: &mut Ui, t: &str) {
-    ui.add(
-        egui::Label::new(RichText::new(t).weak())
-            .truncate()
-            .selectable(false),
-    );
-}
-
-/// A cell of monospace text.
-pub fn mono(ui: &mut Ui, t: &str) {
-    ui.add(
-        egui::Label::new(RichText::new(t).monospace())
-            .truncate()
-            .selectable(false),
-    );
+/// Record info left; rows per page, page buttons and the mode right.
+fn pager_bar(core: &Entity<Core>, g: Paging, room: f32, cx: &App) -> Div {
+    let p = P::new(core, cx);
+    let pg = &g.pager;
+    let known = g.total.unwrap_or(usize::MAX / 2);
+    let info = match g.total {
+        Some(t) => pg.record_info(t),
+        None => {
+            let (s, e, _) = pg.range(known);
+            format!("Record [{} - {e}] of many", s + 1)
+        }
+    };
+    // Runs a change of the pager; `true` = the rows changed.
+    let run = |f: Rc<dyn Fn(&mut Pager) -> bool>| {
+        let (core, edit, changed) = (core.clone(), g.edit.clone(), g.changed.clone());
+        move |cx: &mut App| {
+            core.update(cx, |c, cx| {
+                let mut moved = false;
+                edit(&mut c.state.drafts, &mut |p| moved = f(p));
+                match &changed {
+                    Some(msg) if moved => c.send(msg.clone(), cx),
+                    _ => cx.notify(),
+                }
+            });
+        }
+    };
+    let pages = pg.pages(known);
+    let first = pg.page.min(pages - 1) == 0;
+    let last = g.total.is_some() && pg.page + 1 >= pages;
+    let nav = |id: &'static str, glyph: &'static str, two: bool, tip: &'static str, on: bool, f| {
+        let go = run(f);
+        div()
+            .id(id)
+            .role(Role::Button)
+            .test_support()
+            .aria_label(tip)
+            .flex()
+            .items_center()
+            .px_1p5()
+            .h(px(22.))
+            .rounded(px(4.))
+            .bg(rgb(0x1e3f8a))
+            .text_color(rgb(0xf1f5ff))
+            .child(icon(glyph))
+            .when(two, |d| d.child(icon(glyph)))
+            .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
+            .map(|d| {
+                if on {
+                    d.cursor_pointer()
+                        .hover(|s| s.bg(rgb(0x1e4fb8)))
+                        .on_click(move |_, _, cx| go(cx))
+                } else {
+                    d.opacity(0.45)
+                }
+            })
+            .into_any_element()
+    };
+    let to = |go: Go| -> Rc<dyn Fn(&mut Pager) -> bool> { Rc::new(move |p| p.go(go, known)) };
+    let (size, page) = (g.edit.clone(), g.edit.clone());
+    let mut controls = vec![
+        pg.size_label().into_any_element(),
+        div()
+            .w(px(56.))
+            .child(
+                p.field("rows-per-page", &pg.per_page_text, move |d, t| {
+                    size(d, &mut |p| p.per_page_text = t.clone())
+                })
+                .placeholder("100")
+                .small()
+                .on_commit(run(Rc::new(Pager::apply_per_page))),
+            )
+            .into_any_element(),
+    ];
+    if !pg.continuous {
+        controls.extend([
+            nav(
+                "first",
+                icons::CARET_LEFT,
+                true,
+                "First page",
+                !first,
+                to(Go::First),
+            ),
+            nav(
+                "prev",
+                icons::CARET_LEFT,
+                false,
+                "Previous page",
+                !first,
+                to(Go::Prev),
+            ),
+            "Page".into_any_element(),
+            div()
+                .w(px(48.))
+                .child(
+                    p.field("page", &pg.page_text, move |d, t| {
+                        page(d, &mut |p| p.page_text = t.clone());
+                    })
+                    .small()
+                    .on_commit(run(Rc::new(move |p| p.apply_page(known)))),
+                )
+                .into_any_element(),
+            match g.total {
+                Some(_) => format!("of {pages}"),
+                None => "of many".into(),
+            }
+            .into_any_element(),
+            nav(
+                "next",
+                icons::CARET_RIGHT,
+                false,
+                "Next page",
+                !last,
+                to(Go::Next),
+            ),
+            nav(
+                "last",
+                icons::CARET_RIGHT,
+                true,
+                "Last page",
+                !last && g.total.is_some(),
+                to(Go::Last),
+            ),
+        ]);
+    }
+    let toggle: Rc<dyn Fn(&mut Pager) -> bool> = Rc::new(|p| {
+        p.toggle();
+        true
+    });
+    controls.push(if pg.continuous {
+        nav(
+            "mode",
+            icons::LIST_NUMBERS,
+            false,
+            "Switch to pages",
+            true,
+            toggle,
+        )
+    } else {
+        nav(
+            "mode",
+            icons::INFINITY,
+            false,
+            "Switch to continuous (load more rows on scroll)",
+            true,
+            toggle,
+        )
+    });
+    let ask = pg.ask.map(|n| {
+        let (yes, no) = (
+            run(Rc::new(|p| p.answer(true))),
+            run(Rc::new(|p| p.answer(false))),
+        );
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_color(rgb(pal(cx).amber))
+            .child(format!("{n} rows per page makes the list slow. Continue?"))
+            .child(p.link("size-yes", "Yes").on_click(move |_, _, cx| yes(cx)))
+            .child(p.link("size-no", "No").on_click(move |_, _, cx| no(cx)))
+    });
+    let wide = room >= 560.0;
+    div()
+        .flex()
+        .flex_none()
+        .flex_wrap()
+        .items_center()
+        .gap_2()
+        .min_h(px(PAGER_H))
+        .px_2()
+        .border_t_1()
+        .border_color(cx.theme().border)
+        .child(p.note(info))
+        .children(ask)
+        .when(wide, |d| d.child(div().flex_1()))
+        .children(controls)
 }
 
 #[cfg(test)]
@@ -1350,31 +1732,39 @@ mod tests {
     use super::fill_widths;
 
     #[test]
-    fn spare_room_goes_to_long_text_columns() {
-        // A long text column (300) and two short ones (50, 60).
-        let w = fill_widths(&[300.0, 50.0, 60.0], &[60.0, 40.0, 40.0], &[None; 3], 610.0);
-        assert_eq!(w, vec![500.0, 50.0, 60.0]);
-        // No long column: all share in proportion.
-        let w = fill_widths(&[50.0, 50.0], &[40.0, 40.0], &[None; 2], 200.0);
-        assert_eq!(w, vec![100.0, 100.0]);
+    fn spare_room_goes_to_the_columns_that_grow() {
+        let w = fill_widths(
+            &[50.0, 100.0],
+            &[40.0, 40.0],
+            &[None, None],
+            &[false, true],
+            300.0,
+        );
+        assert_eq!(w, [50.0, 250.0]);
     }
 
     #[test]
-    fn too_little_room_shrinks_toward_the_titles() {
-        let want = [300.0, 50.0];
-        let least = [100.0, 40.0];
-        let w = fill_widths(&want, &least, &[None; 2], 290.0);
-        assert!((w.iter().sum::<f32>() - 290.0).abs() < 0.01, "{w:?}");
-        assert!(w[0] < 300.0 && w[0] > 100.0 && w[1] < 50.0 && w[1] >= 40.0);
-        // Far too narrow: every column at its title width (the table scrolls).
-        assert_eq!(fill_widths(&want, &least, &[None; 2], 10.0), least.to_vec());
+    fn a_width_set_by_hand_stays_and_others_shrink_to_their_titles() {
+        let w = fill_widths(
+            &[200.0, 200.0],
+            &[50.0, 50.0],
+            &[Some(120.0), None],
+            &[false, false],
+            100.0,
+        );
+        assert_eq!(w, [120.0, 50.0], "then the table scrolls sideways");
     }
 
     #[test]
-    fn a_column_sized_by_hand_keeps_its_width() {
-        let manual = [Some(120.0), None];
-        let w = fill_widths(&[300.0, 50.0], &[60.0, 40.0], &manual, 1000.0);
-        assert_eq!(w[0], 120.0);
-        assert_eq!(w[1], 880.0);
+    fn without_a_growing_column_long_text_takes_the_room() {
+        let none = [None, None, None];
+        let w = fill_widths(
+            &[40.0, 150.0, 60.0],
+            &[40.0, 60.0, 60.0],
+            &none,
+            &[false; 3],
+            400.0,
+        );
+        assert_eq!(w, [40.0, 300.0, 60.0]);
     }
 }

@@ -20,7 +20,7 @@ outside libraries: [DEPENDENCIES.md](../DEPENDENCIES.md)
 
 ## Rules
 
-- **No GUI.** Nothing here may depend on egui, eframe, rfd or arboard. A function that needs
+- **No GUI.** Nothing here may depend on GPUI, rfd or arboard. A function that needs
   a file chosen takes the path; the GUI's runtime opens the dialog.
 - **OS-specific code only in `platform.rs`**, behind `#[cfg(target_os = ...)]`. The one
   `unsafe` in the project (Windows Credential Manager and the drive property query of #196 via

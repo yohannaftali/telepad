@@ -1,7 +1,7 @@
 # Telepad developer guide
 
 How Telepad is built, for developers who want to change it. It explains the parts that are
-not plain egui or plain Rust: the Model–View–Update core, the single-window workspace, the
+not plain GPUI or plain Rust: the Model–View–Update core, the single-window workspace, the
 table component (sort, filter row, searchable value list, paging, exports), the text editor,
 and how Telepad authorizes against hosts, databases and the Portainer API.
 
@@ -13,7 +13,7 @@ steps are in [`CONTRIBUTING.md`](../CONTRIBUTING.md). Each crate has its own pag
 repository root; names are the real ones in the code.
 
 **Contents:** [Crates](#crates) · [Model–View–Update](#modelviewupdate) ·
-[Adding a feature, end to end](#adding-a-feature-end-to-end) · [egui as Telepad uses it](#egui-as-telepad-uses-it) ·
+[Adding a feature, end to end](#adding-a-feature-end-to-end) · [GPUI as Telepad uses it](#gpui-as-telepad-uses-it) ·
 [Inner windows and workspaces](#inner-windows-and-workspaces) · [The table component](#the-table-component) ·
 [The searchable value list](#the-searchable-value-list) · [Paging and continuous mode](#paging-and-continuous-mode) ·
 [The text editor](#the-text-editor) · [Authorization and outside services](#authorization-and-outside-services) ·
@@ -34,8 +34,7 @@ it and how to extend it:
 | `telepad-core` | library | everything that touches the outside world or is pure domain logic: ssh, the collection script and its parsers, SQLite stores, the database client, SFTP, the Portainer client, key formats, `platform.rs` | no GUI; OS-specific code only in `platform.rs` | [docs/crates/telepad-core.md](crates/telepad-core.md) |
 | `telepad-app` | library | the state and all behaviour: `State { model, drafts }`, `Msg`, `Effect`, `update()` | no GUI, no I/O, no outside libraries, time is a parameter | [docs/crates/telepad-app.md](crates/telepad-app.md) |
 | `telepad-runtime` | library | the runtime: executes effects, for any window (`trait Window`) | no GUI toolkit; changes no state | [docs/crates/telepad-runtime.md](crates/telepad-runtime.md) |
-| `telepad-gpui` | binary, not released | trial window with GPUI (#275) | own workspace and lock file | [docs/crates/telepad-gpui.md](crates/telepad-gpui.md) |
-| `telepad-gui` | `telepad` | egui views, shared widgets, the table component, the editor | views never do I/O | [docs/crates/telepad-gui.md](crates/telepad-gui.md) |
+| `telepad-gui` | `telepad` | the GPUI window: pages, inner windows, the table component, the editor | views never do I/O | [docs/crates/telepad-gui.md](crates/telepad-gui.md) |
 | `telepad-check` | `telepad-check` | a headless CLI over `telepad-core`: collect once as text / JSON, update check, Log info, My Computer, Portainers | read-only | [docs/crates/telepad-check.md](crates/telepad-check.md) |
 
 `cargo build` builds the two binaries (`default-members` = `telepad-gui`, `telepad-check`);
@@ -44,7 +43,7 @@ it and how to extend it:
 The rule that keeps this manageable: **all behaviour is in `telepad-app` and testable without
 a window, a network or a disk**; `telepad-runtime` runs effects, `telepad-gui` only draws.
 
-**Outside libraries** — eframe / egui, egui_extras, arboard, rfd, regex, rusqlite, rustls,
+**Outside libraries** — gpui-kit, arboard, rfd, regex, rusqlite, rustls,
 keyring, the database drivers, the export and key-format crates — are each described in
 [DEPENDENCIES.md](DEPENDENCIES.md): what it is, which crate and modules use it, when it runs,
 why Telepad uses it and how (features, API, rules). GUI libraries stay in `telepad-gui`, file
@@ -55,7 +54,7 @@ adds its entry there.
 
 ```mermaid
 flowchart LR
-    view["views::draw(&Model, &mut Drafts)<br/>(telepad-gui, every frame)"] -- "Vec&lt;Msg&gt;" --> rt["Runtime::dispatch"]
+    view["pages: fn(&P) → element<br/>(telepad-gui, after a change)"] -- "Core::send(Msg)" --> rt["Runtime::dispatch"]
     rt -- "Msg" --> up["update(&mut State, Msg, now)<br/>(telepad-app)"]
     up -- "Vec&lt;Effect&gt;" --> rt
     rt -- "quick effect: Msg at once" --> up
@@ -163,85 +162,72 @@ assert!(update(&mut s, Msg::SetEditorScheme("monokai".into()), t0).is_empty());
 `Store::set_ui_prefs`), so nothing new was needed. A new effect gets a match arm in
 `Runtime::run`, on a thread through `self.background(move || …)` when it can be slow.
 
-**5. View.** The picker pushes the message; drawing reads the choice once per frame:
+**5. View.** The menu's items send the message; drawing reads the choice from the drafts:
 
 ```rust
-// telepad-gui/src/views/text_editor.rs
-if ui.selectable_label(chosen == s.key, s.name).clicked() {
-    out.push(Msg::SetEditorScheme(s.key.to_string()));
-}
-
-// telepad-gui/src/app.rs, every frame
-crate::editor_theme::set(&self.state.drafts.editor_scheme);
+// telepad-gui/src/text_editor.rs
+let item = |key: &str, name: &str| {
+    Item::check(p, name, cur == key, Msg::SetEditorScheme(key.to_string()))
+};
 ```
 
 Then the docs: `docs/USER_MANUAL.md` for the user, `AGENTS.md` for the module map,
 `CHANGE_HISTORY.md` for the record.
 
-## egui as Telepad uses it
+## GPUI as Telepad uses it
 
-Telepad uses egui 0.37 (immediate mode): every frame the views are called again with the
-current `Model` and draw everything; there is no retained widget tree. A few things matter
-more here than in a small egui app.
+The window is made with [GPUI](https://gpui.rs/) through gpui-kit (#273). GPUI keeps **entities**
+(state with an owner) and calls `render` of the ones that changed; `render` returns elements.
+Telepad uses few entities and keeps the pages plain functions.
 
-- **Ids.** Widgets that keep state across frames (text boxes, scroll areas, combo boxes,
-  tables) need ids that stay the same. Telepad builds them from what the thing is, e.g.
-  `egui::Id::unique(("pt-choose", …))` or `Spec::new(("kube-nodes", key), …)`. Two windows
-  that show the same page kind must differ in their id (a session id is part of it).
-- **Keyboard focus** (#250). A list that is used with the arrow keys and Tab has to hold
-  egui's focus, or egui moves the focus to the next button instead. The file panes do it with
-  a focusable widget behind the table (`views/files.rs`: `list_id`, `keys_for`, `list_keys`)
-  and `set_focus_lock_filter`. `keys_for` decides when the keys are live: top window, no
-  dialog, modal or menu, no text field with the focus.
+- **`Core`** (`core.rs`) is the one entity that owns `State` and the `Runtime`. `Core::send(msg, cx)`
+  is the only way into `update()`; it notifies, and whoever observes `Core` draws again. Results of
+  background work arrive through a channel and `Runtime::frame`. **Never read `Core` inside
+  `Core::update`**: GPUI ends the program for that.
+- **A page** is `fn page(p: &P<'_>) -> AnyElement`. `P` (`ui.rs`) has the model `p.m`, the drafts
+  `p.d` and the ways to answer: `p.send(Msg)` and `p.edit(|drafts, value| …)` give handlers for
+  `on_click`; `p.sends(Msg)` gives a function to call from anywhere.
+- **Text fields** are `p.field(id, &draft.text, |drafts, text| …)`: the draft is the truth, the field
+  follows it. `.focused()`, `.selected()`, `.masked()`, `.mono()`, `.rows(n)`, `.read_only(on)`,
+  `.lazy()` (numbers: what is typed counts on Enter or when the field is left), `.on_enter(…)`,
+  `.on_commit(…)`. A field keeps how it was made: two looks of one field are two ids.
+- **Views with a memory of their own** — what only the window knows: focus, cursor, scroll position,
+  prepared lists, sizes of parts — are entities: `Ed` (editor), `Fm` (file window), `Browser`
+  (database window). They are kept in a global map, not in the inner window, so a minimized one
+  forgets nothing; they observe `Core` and leave the map when their session is gone.
+- **Ids.** An element that keeps state between frames (fields, tables, scroll areas) needs an id
+  that stays the same, built from what it is: `("var", n)`, `format!("files-shelf:{id}")`.
+- **Buttons by risk** (#76): `p.act(id, Act::Danger, icon, text)` (red: delete, revoke, kill),
+  `Act::Edit` (yellow), `Act::Add` (green), `Act::Caution` (amber: stop, open a session);
+  `p.button(…)` for the rest, `tool(…)` for a small icon. The colours are the theme's `button_*`.
+- **Menus** are lists of `Item`s (`menu.rs`), shown with `menu::open` where the mouse is.
+- **Dialogs** (`ui::Dialog`) are drawn over the whole window by `dialogs::all` while the model or the
+  drafts ask for them; they open centred, are dragged by the title and answer Escape with their
+  `close`. Telepad never opens a second OS window.
+- **Keys.** GPUI resolves key bindings before a page sees the key. The editor and the file windows
+  therefore use `cx.intercept_keystrokes` and take a key only while their part has the focus, no
+  menu is open and no dialog asks.
+- **Dragging.** `.on_drag(value, ghost)` with `.on_drop::<T>` / `.can_drop` / `.drag_over`; files from
+  the system arrive as `ExternalPaths`. GPUI drags with the left button only: the file panes follow
+  the right one themselves (`Fm::right`). `ui::Edge` is the line dragged to resize a part.
 - **A new file operation** reports what it did as `files::undo::Change`s in its `Report`; with that
   Undo and Redo work without more code (#255). An operation without changes is not offered.
-- **Files from outside** (#254). `views/files.rs: outside_events` runs once a frame: winit gives
-  no position with dropped files, so they wait for the pointer's next move; and egui sends no
-  event for Ctrl+V when the clipboard holds files, only the release of the V.
-- **Temp data.** Small view-only state that is not worth a draft (an open dropdown, the
-  editor's find bar for an embedded editor, the last indentation choice) lives in egui's
-  temp memory: `ui.data(|m| m.get_temp(id))` / `ui.data_mut(|m| m.insert_temp(id, v))`. It
-  is gone after a restart, which is intended.
-- **Modals.** In-window dialogs use `egui::Modal` (delete confirmations, the leave
-  question, Portainer confirmations). Telepad never opens a second OS window.
-  A dialog the user may move while reading what is behind it (Software update, the host
-  editor, import, How it runs, a cell value) uses `widgets::dialog_window` (#246): it opens
-  in the middle of the app window every time and stays where it is dragged while open.
-  Never use a bare `egui::Window`: egui places it wherever it finds room.
-- **Themes.** `crates/telepad-gui/src/widgets.rs` builds the light and dark `egui::Visuals`
-  (`light_visuals`, `dark_visuals`) and a `Palette` (status colours, action button fills,
-  table header band and the filter row's own blue `filter_row` under it, title bars).
-  `widgets::pal()` gives the palette of the theme in use;
-  `set_dark_mode` is called once per frame. Tests in `widgets.rs` check contrast ratios
-  (text ≥ 7 : 1, secondary text ≥ 4.5 : 1 on every surface), so a colour change that hurts
-  readability fails `cargo test`.
-- **Pointer cursor** (#223). Both visuals set `interact_cursor` to the pointing hand, which
-  egui 0.37 applies to `Button` (and so to selectable labels, menu items and tabs) only.
-  `widgets::hand_cursor`, called once at the end of each frame in `app.rs`, gives the hand to
-  everything else a click reaches (checkboxes, radio buttons, combo boxes, collapsing headers,
-  clickable labels and areas) when no widget set a cursor and the widget does not also sense
-  drags; text fields and resize edges set theirs first and keep them. A clickable area that
-  should keep the arrow (table rows, non-sortable header titles) calls `widgets::no_hand` with
-  its layer and rect for that frame; only widgets on that same layer keep the arrow, so a
-  checkbox in an inner window lying over a table still gets the hand.
-- **Action buttons.** `widgets::act_button` / `act_small` with `Act::Danger` (red: delete,
-  revoke, kill), `Act::Edit` (yellow), `Act::Add` (green), `Act::Caution` (amber: stop,
-  open a session). Use them instead of hand-coloured buttons.
-- **Tabs and the sidebar.** A tab bar is `widgets::tab_bar` with one `widgets::tab` per tab
-  (#225): top-rounded, light blue (light theme) / dark blue (dark theme) when not shown, navy
-  when shown, on a navy line — never `selectable_label`, which looks like plain text. Sidebar
-  pages are `widgets::nav_button` rows (#224), painted by hand with an accesskit label so UI
-  Automation can still find and press them.
-- **Icons** come from the Phosphor font (`crates/telepad-gui/src/icons.rs`, constants like
-  `icons::STACK`, `icons::PALETTE`; `icons::label(icon, text)` puts one before a label). The
-  test `every_character_in_the_ui_has_a_glyph` fails when a string uses a character no
-  bundled font has; add the glyph's constant in `icons.rs` (check the code point in
-  `assets/fonts/Phosphor.ttf`) rather than pasting a symbol.
+- **Theme.** `theme.rs` writes Telepad's light and dark colours into gpui-kit's theme and has a
+  `Palette` for colours asked for by meaning (`pal(cx).amber`). A test checks their contrast.
+- **Icons** come from the Phosphor font (`icons.rs`: `icons::STACK`, `icons::label(icon, text)`).
+- **Tests** need the label of what they click: `.role(…)`, `.aria_label(…)` and `.test_support()` on
+  an own element (gpui-kit's buttons have them). `.test_support()` wraps the element in test builds,
+  so functions return `impl Part`, not `Stateful<Div>`.
+- **Moving parts** are `turn::Spinner` and `turn::Fan`: steps on one timer. An animation of GPUI draws
+  the whole window at every refresh of the screen.
+- **Linux.** Without hardware Vulkan (virtual machines) `main` starts Telepad again on X11
+  (XWayland) with OpenGL, also in software: `platform::opengl_without_a_graphics_driver`. GPUI opens
+  no Wayland window without Vulkan, and Mesa's software Vulkan drew a black one on Ubuntu 22.04.
 
 ## Inner windows and workspaces
 
 Telepad is one OS window with pages as windows inside it (WinBox style). The model is in
-`crates/telepad-app/src/workspace.rs`, the drawing in `crates/telepad-gui/src/views/workspace.rs`.
+`crates/telepad-app/src/workspace.rs`, the drawing in `crates/telepad-gui/src/desk.rs`.
 
 - **`Win`** names a page: `Win::Overview`, `Win::Host`, `Win::Portainer(id)`,
   `Win::PtStack(id)`, `Win::Files(id)`, … Opening a page that is open already raises it.
@@ -250,58 +236,55 @@ Telepad is one OS window with pages as windows inside it (WinBox style). The mod
 - **`Workspace`** keeps the groups and their order, and offers `open` (which also raises a
   window that is open already), `close`, `update(WsMsg)` (move, resize, minimize, maximize, tabs, snap), `save` / `restore` of a
   layout string, and `sync` (closes windows whose session is gone).
-- The view draws each group as an `egui::Area` on the `Middle` layer with its own title bar,
-  handles dragging and resizing, and paints the snap preview and the snap-layout picker on
-  higher layers. A page's content is drawn by the private `page(ui, m, d, win, focused, out, now)` in
-  `views/mod.rs`.
+- `Desk` (`desk.rs`) draws each group as a positioned element with its own title bar, handles
+  dragging and resizing, and paints the snap preview and the snap-layout picker above them. What a
+  page shows is chosen by `content(core, win, cx)` in `shell.rs`.
 - **Named workspaces** (`WkMsg`) are saved in `preference.db` (`crates/telepad-core/src/prefs.rs`)
   as a layout string per workspace; session windows are saved as keys like
   `files:<alias>`, `db:<target>`, `portainer:<name>`, `group:<name>`, and reopened when the
   workspace comes back.
 
-To add a page: a `Win` variant, its title and default size in `views/workspace.rs`, a
-branch in `page` (`views/mod.rs`), a sidebar button or another way to `open` it, and — if it should
+To add a page: a `Win` variant, its title and first size in `pages.rs`, a
+branch in `content` (`shell.rs`), a sidebar button or another way to `open` it, and — if it should
 come back with a workspace — a layout key in `Workspace::save` / `restore`.
 
 ## The table component
 
-Every table is built with `crates/telepad-gui/src/table.rs` (never a bare
-`egui_extras::TableBuilder` or `egui::Grid` with a header row). Its state lives in
-`telepad-app` (`grid.rs`, `pager.rs`) so it can be tested.
+Every table is built with `crates/telepad-gui/src/table.rs`. Its state lives in `telepad-app`
+(`grid.rs`, `pager.rs`) so it can be tested.
 
 | Piece | Where | What it is |
 |---|---|---|
-| `Col` | `table.rs` | one column: title, width, `sort`, `filter`, `export`, `mono`, `named` (for icon-only titles), `tip`; builders `Col::new`, `Col::action` (buttons: no sort / filter / export), `.no_sort()`, `.no_filter()`, `.mono()`, `.initial(w)`, `.remainder()` |
-| `Spec` | `table.rs` | how the table looks: id, export title, columns, `Kind` (`Simple` = as tall as its rows, `Fill` = fills and scrolls, `Paged` = pager footer), row height, selection, drag, minimum width |
-| `show` | `table.rs` | rows in memory: you hand it `cells: &[Vec<String>]`; it filters and sorts by itself with the `TableState` you pass |
-| `controlled` | `table.rs` | the view keeps its own order (Hosts, file panes, database grid, Log info): you pass `Controlled { sort, filters, rows, text, all }` and get the header clicks and filter changes back in `Output` |
-| `TableState` | `telepad-app/src/grid.rs` | `sort: Option<(col, Dir)>`, `filters: Vec<String>`, `pager: Pager`; kept in `Drafts::tables` under a string key |
-| `Output` | `table.rs` | `clicked`, `double_clicked`, `rows` (responses, for drag and drop), `sort`, `filter_changed`, `export`, `msgs`, `near_bottom`, `fits` |
-| `Ev` | `table.rs` | what your closure draws: `Ev::Cell { row, col }`, `Ev::Menu { row, col }` (your right-click items), `Ev::HeaderMenu` |
+| `Col` | `table.rs` | one column: `Col::new(title)` (as wide as its text, sorts, filters, exports), `Col::action(title, width)` (buttons: none of these), `.width(w)`, `.grow()` (takes spare room), `.keep()` (names: never cut for others), `.least(w)`, `.beside(w)` (room for an icon), `.mono()`, `.named(…)` (for icon-only titles), `.tip(…)` |
+| `Table::new` | `table.rs` | rows in memory: you hand it `cells: Vec<Vec<String>>`; it filters and sorts by itself with the `TableState` under its key in `Drafts::tables` |
+| `Table::controlled` | `table.rs` | the view keeps its own order (Hosts, file panes, database grid, Log info): `Controlled { sort, on_sort, filters, set_filter, rows, all, text }` |
+| `.kind(Kind::Fill)` | `table.rs` | fills the height left and scrolls (only visible rows are made); without it as tall as its rows |
+| `.cell(…)`, `.menu(…)`, `.on_click` / `.on_double` / `.on_row` | `table.rs` | draw a cell (`None` = its text), own right-click items, clicks |
+| `.selected`, `.scroll_to`, `.reorder`, `.rows_with`, `.right_drag` | `table.rs` | selection, drag to reorder, what a page adds to a row (dragging, an outline) |
+| `.paged(p)`, `.paged_by(…)`, `.served(…)` + `.filters_sent(…)` | `table.rs` | pager over rows in memory; pages and filters a server answers |
+| `TableState` | `telepad-app/src/grid.rs` | `sort: Option<(col, Dir)>`, `filters: Vec<String>`, `pager: Pager` |
 
-**A new table** — the Kubernetes nodes table (`crates/telepad-gui/src/views/cluster.rs`) is a
-complete example:
+**A new table** — the databases of the Host tab (`database.rs`):
 
 ```rust
-let cols = [Col::new("Node"), Col::new("Ready"), Col::new("Version")];
-let cells: Vec<Vec<String>> = k.nodes.iter().map(|n| vec![
-    n.name.clone(),
-    if n.ready { "Ready" } else { "Not ready" }.to_string(),
-    n.version.clone(),
+let cells = s.databases.iter().map(|n| vec![
+    n.info.name.clone(),
+    n.info.size.map(human_size).unwrap_or_default(),
 ]).collect();
-let title = format!("Kubernetes nodes ({key})");
-let spec = Spec::new(("kube-nodes", key), &title, &cols);
-let st = table::state(d, format!("kube-nodes:{key}"));   // TableState in Drafts::tables
-let o = table::show(ui, &spec, st, &cells, |ui, ev| {
-    if let Ev::Cell { row, col } = ev {
-        match col {
-            1 => colored(ui, ok_color(k.nodes[row].ready), &cells[row][1]),
-            2 => table::weak(ui, &cells[row][2]),
-            c => table::text(ui, &cells[row][c]),
-        }
-    }
+let table = Table::new(
+    p,
+    format!("db-host:{id}"),                       // TableState in Drafts::tables
+    format!("Databases of {}", s.target.address),  // title of exports
+    vec![Col::new("Database").keep(), Col::new("Size")],
+    cells,
+)
+.kind(Kind::Fill)
+.cell(move |row, col, p| {
+    let database = names.get(row).filter(|_| col == 0)?.clone();
+    Some(p.link(("db", row), database.clone())
+        .on_click(p.send(db(DbMsg::SelectDatabase { id, database })))
+        .into_any_element())
 });
-out.extend(o.msgs);   // exports (CSV / Excel / PDF / JSON) travel as messages
 ```
 
 Things to know:
@@ -313,15 +296,14 @@ Things to know:
   (`>50` finds `75%`).
 - **Rows passed to your closure are source rows**, not drawn positions: index your own
   data with `row`, never with a counter.
-- **Buttons in a row** go in a `Col::action("")` column; their clicks are handled inside the
-  closure and pushed as messages.
-- **Right-click menu.** Your items come first (`Ev::Menu`), then the component adds
+- **Buttons in a row** go in a `Col::action("", width)` column.
+- **Right-click menu.** Your items come first (`.menu`), then the component adds
   Filter by *column*: *value*, Clear All Filters, Export as CSV / Excel / PDF and Copy as JSON.
   Exports take every row the filters let through, in the shown order, from all pages,
   without button / icon columns; they become `Msg::Table(TableMsg::Export …)` and the runtime
   writes the file (`telepad-core/src/table_export.rs`).
 - **Widths.** Columns are fitted to their text and fill the page (`fill_widths`); a width the
-  user drags is kept in a `Layout` until a double-click on the border or *Auto-fit columns*.
+  user drags is kept by the table until a double-click on the border or *Auto-fit columns*.
 - **Filter row rules** (`grid::filter_match`): text = contains (any case), `=x` equal, `!x`
   not equal, `>x` / `<x` (numbers by value, else text order — dates work as text), `NULL`
   empty, `!NULL` has a value.
@@ -329,7 +311,7 @@ Things to know:
 ## The searchable value list
 
 The funnel at the end of each filter box (#170) opens a list of that column's values. It is
-drawn inside `table.rs` (`struct Dropdown` in egui temp data, an `egui::Area` popup), with the
+drawn inside `table.rs` (`struct Values`, `value_list`), with the
 logic in `grid.rs` so it is tested without a GUI:
 
 ```rust
@@ -355,7 +337,7 @@ filters on the server, so its list holds the loaded rows only).
 
 ## Paging and continuous mode
 
-`Kind::Paged` tables put `widgets::pager_bar` under the rows; the state is
+Tables with `.paged(p)` have a pager bar under the rows; the state is
 `telepad_app::pager::Pager` (inside `TableState`):
 
 | Field / function | Meaning |
@@ -369,57 +351,53 @@ filters on the server, so its list holds the loaded rows only).
 | `wants_more(total, near_bottom, fits)` / `more(total)` | load the next batch when scrolled near the bottom, or while the rows do not fill the view (up to `FILL_MAX`) |
 | `reset()` | back to the first row (a new sort, filter or page size) |
 
-`show` does all of this for in-memory rows. A server-backed table (the database grid) uses
-`controlled` and asks for more itself: `DbMsg::DataMore` appends a page, `DataView::appending`
+`.paged(p)` does all of this for rows in memory. A server-backed table (the database grid) uses
+`Table::controlled` with `.served(…)`, which sends its messages: `DbMsg::DataMore` appends a page, `DataView::appending`
 / `exhausted` stop it. Use the same pattern for any table whose rows come from somewhere
 slow.
 
 ## The text editor
 
-One editor serves the file windows and the Portainer stack editor.
+One editor serves the file windows, the Portainer stack editor, the Config page's JSON and the
+queries of a database window.
 
 | Part | Where |
 |---|---|
 | Tabs, saving, conflicts, unsaved question, language, indentation per tab | `crates/telepad-app/src/editor.rs` (`FileEditor`, `EdTab`, `EdDraft`, `EdMsg`) |
-| Decode / encode keeping CRLF and BOM, find / replace (regex), go to line, Tab indent, `Indent` + `convert_indent` | `crates/telepad-core/src/files/text.rs` |
+| Decode / encode keeping CRLF and BOM, find / replace (regex), go to line, `Indent` + `convert_indent` | `crates/telepad-core/src/files/text.rs` |
 | Language detection and the line lexer → `Tok` spans | `crates/telepad-core/src/files/syntax.rs` (`Lang`, `Lang::detect`, `syntax::highlight`) |
 | Read / save with the `Stamp` check, `.telepad-part` + rename | `crates/telepad-core/src/files/edit.rs` |
-| Drawing: gutter, colours, current line, find bar, status bar | `crates/telepad-gui/src/views/text_editor.rs` |
-| Colour schemes | `crates/telepad-gui/src/editor_theme.rs` |
+| Drawing: tabs, find bar, status bar, compare, dialogs | `crates/telepad-gui/src/text_editor.rs` (`Ed`) |
+| Colour schemes, shortcut styles | `crates/telepad-gui/src/schemes.rs`, `keymap.rs` |
 
-**How the text is drawn.** The text box is an `egui::TextEdit::multiline(...).code_editor()`
-with a custom **layouter**: egui calls it whenever it needs the galley, and
-`text_editor::layout` returns a `LayoutJob` with one `TextFormat` per token. Lexing the whole
-file on every keystroke would be slow, so the spans are cached in temp data under a hash of
-`(text, lang)`; files above 2 MiB are drawn without colours. Before the text box, `code()`
-applies the colour scheme to the editor's own `Ui` (`Scheme::apply` sets background, text,
-selection, cursor and the weak / strong colours used for line numbers) and paints the current
-line, diff marks and find matches as shapes under the text. Line numbers are painted in a
-gutter that stays at the left edge when the text scrolls sideways.
+**How the text is drawn.** The text area is gpui-kit's `EditorState` (cursor, selection, undo,
+line numbers, only visible lines are laid out). `Colours` is its highlighter: it lexes the text with
+`syntax::highlight` after a change and hands out token names, which the scheme turns into colours;
+files above 2 MiB are drawn without colours. Find matches are range decorations, the lines of a
+compare line decorations.
 
-**Keys.** `code()` consumes Tab / Shift+Tab before the text box sees them and applies
-`text::indent` with the tab's `Indent` unit, then moves the cursor through
-`TextEdit::load_state` / `store`. Ctrl+F / H / G, F3 and Esc are handled by the window.
+**Text and draft.** The draft has the text, the `EditorState` a copy: typing writes the draft
+(`Ed::typed`); a draft changed elsewhere (Reload, Convert indentation) is put into the area as one
+step to undo (`put`), cursor and scroll position stay.
+
+**Keys** (#205). `Ed::key` sees every key before GPUI's bindings and looks it up in the chosen style
+with `keymap::press`, which also follows sequences of two keys (Ctrl+X Ctrl+S). Commands on the text
+run as the area's own actions (`Undo`, `Paste`, …) or on the text with the helpers of `text.rs`.
 
 **Indentation** (#182) is `EdTab::indent` (detected on load with `Indent::detect`).
 `EdMsg::SetIndent` changes what Tab inserts; `EdMsg::ConvertIndent { tab, to, sel }` rewrites
 the draft text with `convert_indent` (leading whitespace only; levels are rescaled, a partial
-level stays as spaces; YAML refuses tabs via `editor::indent_allowed`). The menu's Size is a
-text field (#201, `text_editor::size_field`): the typed text lives in egui temp memory keyed by
-window and tab until it is applied, `Indent::parse_size` accepts `Indent::MIN..=MAX` (1–16), and
-`indent_allowed` also refuses a size outside that range, so `update()` never stores one.
+level stays as spaces; YAML refuses tabs via `editor::indent_allowed`). `Indent::parse_size` accepts
+`Indent::MIN..=MAX` (1–16).
 
-**The embedded editor** (`text_editor::embedded`) is the same editor for a text that is not a
-file — the Portainer stack's compose file. It builds a throwaway `EdTab` each frame, keeps its
-`EdDraft`, chosen language and indentation in egui temp data keyed by the window, and writes
-the text back into the `&mut String` it was given. The indentation choice is stored with a
-hash of the text, so a text replaced from outside (Reload) is detected again.
+**Another text in the editor:** a new `Kind` in `text_editor.rs` (where its text is, how it is
+written, when it is gone) and `text_editor::view(p, kind, editable)` in the page.
 
 **Adding a language:** a `Lang` variant with its `name()`, a rule in `Lang::detect` (file
 name, folder or `#!` line) and a lexer branch in `syntax::highlight` that returns
 `(Range<usize>, Tok)` spans; add a case to the detection test in `syntax.rs`.
 
-**Adding a colour scheme:** one entry in `editor_theme::SCHEMES` (key, name, dark flag,
+**Adding a colour scheme:** one entry in `schemes::SCHEMES` (key, name, dark flag,
 background, text, line numbers, current line, selection and the seven token colours). The
 test `every_scheme_is_readable_and_complete` checks contrast (text and line numbers 4.5 : 1,
 tokens 3 : 1) and that the dark flag matches the background.
@@ -634,7 +612,8 @@ its `collect` / `apply_store` / `preview` lines and a round-trip test.
 | Behaviour of `update()` (no GUI, no network) | `crates/telepad-app/src/tests*.rs` (one file per feature) | `cargo test -p telepad-app` |
 | Parsers against captured output | `crates/telepad-core/src/parse.rs` + `tests/fixtures/` | `cargo test -p telepad-core` |
 | Pure helpers (filters, indentation, key formats, SQL quoting) | next to the code, `#[cfg(test)]` | `cargo test --workspace` |
-| GUI facts that matter (contrast of every theme and scheme, glyph coverage) | `widgets.rs`, `editor_theme.rs`, `icons.rs` | `cargo test -p telepad-gui` |
+| The window: clicks, typing, dragging and keys on the real pages, without a screen; contrast of the themes and schemes | `crates/telepad-gui/src/tests.rs`, `theme.rs`, `schemes.rs` | `cargo test -p telepad-gui` |
+| The window on a real system: it opens and draws | `scripts/try-window.sh` (CI, on machines without a graphics card) | `sh scripts/try-window.sh target/release/telepad` |
 | The runtime without a window, against a live SSH server | `crates/telepad-runtime/src/lib.rs` (`Rig`) | `cargo test -p telepad-runtime live_` with `TELEPAD_TEST_SSH` |
 | Live services | env vars: `TELEPAD_TEST_SSH` (the `tests/sshd` lab image), `TELEPAD_TEST_MYSQL`, `TELEPAD_TEST_PG`, `TELEPAD_TEST_KEYGEN`, … | `cargo test` with the variable set |
 

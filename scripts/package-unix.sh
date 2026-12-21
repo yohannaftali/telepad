@@ -45,6 +45,8 @@ cp "$bin/telepad" "$bin/telepad-check" "$stage/"
 chmod 755 "$stage/telepad" "$stage/telepad-check"
 cp LICENSE-MIT LICENSE-APACHE "$stage/licenses/"
 cp crates/telepad-gui/assets/fonts/LICENSE-Phosphor.txt "$stage/licenses/Phosphor-MIT.txt"
+cp crates/telepad-gui/assets/fonts/LICENSE-Hack.txt "$stage/licenses/Hack.txt"
+cp crates/telepad-gui/assets/fonts/LICENSE-Ubuntu.txt "$stage/licenses/Ubuntu-font.txt"
 cp crates/telepad-gui/assets/os/ATTRIBUTION.md "$stage/licenses/OS-logos.md"
 
 cat >"$stage/config.example" <<'EOF'

@@ -2,6 +2,39 @@
 
 Newest first.
 
+## [2026-12-22] — release 0.11.0
+- **New window**: Telepad is drawn with GPUI instead of egui (#273). Same pages, data and settings, a modern look, text of the system's own font, an editor with undo per step, right-click menu, and SQL queries in the same editor. An idle window costs almost nothing.
+- Linux without a graphics driver works (X11 / XWayland with software OpenGL). Linux needs fontconfig and libxkbcommon-x11.
+- No change to `telepad.db`, `preference.db`, `history.db`, `update.db`: 0.10.0 and 0.11.0 open the same files.
+
+## [2026-12-22] — feat(gui): Telepad's window is GPUI, egui is gone (#286)
+- `crates/telepad-gpui` became `crates/telepad-gui` (binary `telepad`); one workspace and one `Cargo.lock` again; eframe / egui_extras removed. App icon and version info, `--open-ssh`, fonts of PDF exports (Ubuntu, Hack), the screen for a database of a newer Telepad (#180).
+- Found while taking new pictures of every page of the real window and fixed: submenus showed an empty box instead of their icon (menu icons are now pictures made from the icon font); the "Close Telepad?" question lay behind an open dialog; dates in monospace were cut; tables with short columns did not fill the width; the snap layouts were covered by a tooltip.
+- Black window on Ubuntu 22.04 without a graphics driver (Mesa's software Vulkan): Telepad starts again with OpenGL when there is no hardware Vulkan. Only when OpenGL is there. A window that cannot open says why and ends the program. CI had passed it, as the title bar has colours; it looks inside the window now.
+- Work-in-progress signs and fans turn in steps on a timer (`turn.rs`): on a computer without a graphics card they took more than a processor core, now about 15 %.
+- Manual, README, developer guide, crate pages and library list rewritten for the GPUI window; all screenshots new (demo lab with Docker, Swarm and Portainer).
+- Every text of the old window's code compared with the new one: no function is missing.
+- CI starts the window on Windows, macOS and Linux (`scripts/try-window.sh`), also from the release packages.
+
+## [2026-12-21] — feat(gui): GPUI database windows (#285)
+- Login, tree, Host / Database / Table / Data / Query tabs, grid with filters, pages, editing and Post, structure editor, export, import, whole-database dumps, Run SQL file, SQL log. Queries have the text editor (colours, find, undo).
+- With this every page of the window exists in GPUI. #287-#289 merged (#278, #279, part of #280); macOS key names fixed in the tests that stopped #290.
+
+## [2026-12-21] — feat(gui): GPUI Files window (#284)
+- Both panes with tabs, details and icons view, groups, thumbnails, keys, drag and drop (between panes, onto folders, with the right button, from the file manager), transfers, history, shelf, search, disk use, preview, Quick Look, archives and every dialog.
+- Checked: behaviour tests on the real view; upload, preview, icons, delete question and editor on a demo host (Windows).
+
+## [2026-12-21] — feat(gui): GPUI text editor (#283)
+- Tabs, six shortcut styles, eleven colour schemes, find / replace / go to line, indentation, languages, line endings, encodings, Open / Save as / Insert, changed-on-disk question with diff, side by side compare with scrolling by line. Also for a stack's compose file and the configuration's JSON; Editor colours in the settings menu, both editor rows in Config ▸ Settings.
+- Checked: behaviour tests on the real view, a key file of a demo host in the real window (Windows).
+
+## [2026-12-21] — feat(gui): GPUI Portainer pages (#281)
+- Portainers, Portainer - [name], Stack page with containers, compose file and review, Variables; every confirmation as before (Delete needs the stack's name). Highlighting of the compose file comes with #283.
+
+## [2026-12-21] — feat(gui): GPUI pages Tools (#282)
+- Authorized keys (by server, by public key, Add / revoke, My keys, All accounts), Host Management, Log info with security events, Update Strategy, Config.
+- Left for #283 (editor): editor colours and keys in Config ▸ Settings, highlighting in the JSON tab.
+
 ## [2026-12-21] — feat(gui): GPUI pages Monitor (#280); Docker, Kubernetes, Swarm (#281)
 - Host page and My Computer, Groups, Clusters, Hosts - [name], Security, Certificates; host editor with Remote Desktop settings, import, paste, How it runs.
 - Docker / Podman, Kubernetes and Docker Swarm pages. Portainers follow.

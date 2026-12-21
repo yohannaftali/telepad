@@ -3,6 +3,11 @@
 2026-12-21. Question: can Telepad's window be built with [GPUI](https://gpui.rs/) instead of egui, what
 would it cost, and in which order?
 
+## Outcome
+
+Done: every page moved (#275-#286); Telepad's window is GPUI since 0.11.0. The text below is the
+study as it was before.
+
 ## Answer
 
 **It can be done, and Telepad is built for it**: a prototype ran `telepad-app`'s model and `update()`
