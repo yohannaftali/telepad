@@ -2,6 +2,10 @@
 
 Newest first.
 
+## [2026-12-21] — Tested and merged: #274 the runtime in its own crate
+- Merged in #276; CI green on Windows, macOS and Linux (incl. files-live with the runtime's live tests, db-live and all five release builds).
+- `files-live` failed first: the runner had no Wayland headers, which `rfd` needs to build; it installs them now.
+
 ## [2026-12-21] — refactor(runtime): the runtime in its own crate, without egui (#274)
 - `crates/telepad-gui/src/runtime.rs` is now `crates/telepad-runtime/src/lib.rs`; the window behind it is `trait Window` (repaint, focused, copy_text, close, pdf_fonts), for egui in `telepad-gui/src/window.rs`. `rfd` and `arboard` moved along. Nothing changes for the user.
 - CI: `files-live` now also runs the runtime's live tests (undo, move, preview, thumbnails, transfer queue); until now they ran only by hand.
