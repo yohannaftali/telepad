@@ -2678,6 +2678,8 @@ fn queue(
                         TState::Planning => "listing…".to_string(),
                         TState::Asking => "waiting for your answer".to_string(),
                         TState::Previewed(_) => "dry run done".to_string(),
+                        TState::Queued => "waiting for the large copy before it".to_string(),
+                        TState::Running if t.paused => "paused".to_string(),
                         TState::Running => String::new(),
                         TState::Done { copied, skipped, failed } => {
                             let mv = t.between.as_ref().is_some_and(|b| b.job.mv);
@@ -2700,6 +2702,15 @@ fn queue(
                         && ui.small_button(il(icons::STOP, "Cancel")).clicked()
                     {
                         send(out, FmMsg::Cancel { id, transfer: t.id });
+                    }
+                    if t.state == TState::Running {
+                        let (label, on) = if t.paused { ("Resume", false) } else { ("Pause", true) };
+                        if ui.small_button(label).clicked() {
+                            send(out, FmMsg::Pause { id, transfer: t.id, on });
+                        }
+                    }
+                    if t.can_retry() && ui.small_button(il(icons::REFRESH, "Retry")).clicked() {
+                        send(out, FmMsg::RetryTransfer { id, transfer: t.id });
                     }
                 });
                 if t.state == TState::Running {

@@ -1103,6 +1103,7 @@ fn transfer_settings_are_saved_and_used_by_copies() {
         mode: TransferMode::Text,
         newer_only: true,
         exclude: vec!["site".into(), "node_modules".into()],
+        ..Default::default()
     };
     assert!(
         matches!(&fx[..], [FmEffect::SaveOptions { alias, opts }] if alias == "web1" && *opts == want)

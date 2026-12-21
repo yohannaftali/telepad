@@ -634,7 +634,7 @@ pub fn extract(
                 _ => false,
             };
             let go = match decision {
-                Decision::Overwrite => true,
+                Decision::Overwrite | Decision::KeepBoth => true,
                 Decision::Skip => false,
                 Decision::NewerOnly => newer,
             };

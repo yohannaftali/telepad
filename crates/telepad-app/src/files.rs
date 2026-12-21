@@ -253,6 +253,8 @@ pub enum TState {
     Asking,
     /// rsync dry run done, waiting for Run.
     Previewed(Vec<String>),
+    /// A large copy waiting for another large one of this window (#256).
+    Queued,
     Running,
     Done {
         copied: usize,
@@ -295,9 +297,30 @@ pub struct Transfer {
     /// Between any two computers, also a move (#254); `None`: from one pane
     /// to the other.
     pub between: Option<Between>,
+    /// Waits between chunks (#256).
+    pub paused: bool,
+    /// The items of the attempt before a Retry: a part goes on only when
+    /// its source is unchanged since then.
+    pub previous: Option<Vec<Item>>,
+    /// Files whose copies were compared (Verify).
+    pub verified: Option<usize>,
 }
 
+/// From this size a transfer waits for another large one of its window.
+pub const LARGE: u64 = 64 * 1024 * 1024;
+
 impl Transfer {
+    /// Retry can go on: it ended without copying everything.
+    pub fn can_retry(&self) -> bool {
+        matches!(&self.state, TState::Failed(_) | TState::Cancelled)
+            || matches!(self.state, TState::Done { failed, .. } if failed > 0)
+    }
+    /// Time left at the speed so far.
+    pub fn left(&self, now: Instant) -> Option<std::time::Duration> {
+        let speed = self.speed(now).filter(|v| *v > 0.0)?;
+        let rest = self.bytes_total.saturating_sub(self.bytes_done) as f64;
+        Some(std::time::Duration::from_secs_f64(rest / speed))
+    }
     /// Bytes per second since the copy started.
     pub fn speed(&self, now: Instant) -> Option<f64> {
         let t = now.duration_since(self.started?).as_secs_f64();
@@ -1679,6 +1702,45 @@ pub enum FmMsg {
     },
     /// Stop asking: cancel the whole transfer.
     AskCancel(FmId),
+    /// The overwrite question as a list (#256): one file, every file, go.
+    AskRow {
+        id: FmId,
+        item: usize,
+        decision: Decision,
+    },
+    AskAll {
+        id: FmId,
+        decision: Decision,
+    },
+    AskStart(FmId),
+    /// Pause / go on with a transfer, or all of this window's.
+    Pause {
+        id: FmId,
+        transfer: u64,
+        on: bool,
+    },
+    PauseAll {
+        id: FmId,
+        on: bool,
+    },
+    /// Copy again what is missing; a part goes on.
+    RetryTransfer {
+        id: FmId,
+        transfer: u64,
+    },
+    /// Move a waiting transfer up / down the queue.
+    QueueMove {
+        id: FmId,
+        transfer: u64,
+        up: bool,
+    },
+    /// Verify ended: files compared, the ones that differ.
+    Verified {
+        id: FmId,
+        transfer: u64,
+        checked: usize,
+        problems: Vec<String>,
+    },
     Progress {
         id: FmId,
         transfer: u64,
@@ -1955,6 +2017,17 @@ pub enum FmEffect {
         id: FmId,
         transfer: u64,
     },
+    /// Hold a running transfer between chunks, or let it go on (#256).
+    Pause {
+        id: FmId,
+        transfer: u64,
+        on: bool,
+    },
+    /// A system notification when Telepad is not in front (#256).
+    Notify {
+        title: String,
+        body: String,
+    },
     /// Close both connections.
     Close(FmId),
     /// Keep a computer's favorites and visited folders in `telepad.db`.
@@ -2125,8 +2198,6 @@ fn next_or_run(
     let Some(t) = s.transfer_mut(transfer) else {
         return;
     };
-    t.state = TState::Running;
-    t.started = Some(now);
     t.bytes_total = t
         .items
         .iter()
@@ -2134,6 +2205,22 @@ fn next_or_run(
         .filter(|(i, it)| !it.is_dir && it.should_copy(t.decisions.get(i).copied()))
         .map(|(_, it)| it.size)
         .sum();
+    // Large copies of one window one at a time (#256); small ones go ahead.
+    let large = t.bytes_total >= LARGE;
+    let busy = s
+        .transfers
+        .iter()
+        .any(|o| o.id != transfer && o.state == TState::Running && o.bytes_total >= LARGE);
+    let Some(t) = s.transfer_mut(transfer) else {
+        return;
+    };
+    if large && busy {
+        t.state = TState::Queued;
+        return;
+    }
+    t.state = TState::Running;
+    t.started = Some(now);
+    t.paused = false;
     let between = t
         .between
         .clone()
@@ -2188,6 +2275,26 @@ fn next_or_run(
     }
 }
 
+/// The first waiting transfer starts when no large one runs (#256).
+fn start_queued(
+    s: &mut FileSession,
+    host_entry: &dyn Fn(&str) -> Option<HostEntry>,
+    fx: &mut Vec<FmEffect>,
+    now: Instant,
+) {
+    let running = s
+        .transfers
+        .iter()
+        .any(|t| t.state == TState::Running && t.bytes_total >= LARGE);
+    if running {
+        return;
+    }
+    if let Some(t) = s.transfers.iter().find(|t| t.state == TState::Queued) {
+        let id = t.id;
+        next_or_run(s, id, host_entry, fx, now);
+    }
+}
+
 /// Items planned: ask about existing files first, if any.
 fn planned(
     s: &mut FileSession,
@@ -2200,6 +2307,22 @@ fn planned(
     let Some(t) = s.transfer_mut(transfer) else {
         return;
     };
+    let mut items = items;
+    // Retry (#256): what arrived complete is left; a part goes on only when
+    // its source is the same as in the attempt before.
+    if let Some(prev) = t.previous.take() {
+        for (n, it) in items.iter_mut().enumerate() {
+            let before = prev.iter().find(|p| p.src == it.src && !p.is_dir);
+            let same = before.is_some_and(|p| p.size == it.size && p.mtime == it.mtime);
+            if !it.is_dir && it.exists == Some((it.size, it.mtime)) {
+                t.decisions.insert(n, Decision::Skip);
+            } else if it.exists.is_some() && same && it.exists.is_some_and(|e| e.0 != it.size) {
+                // A file the attempt before left short: replace it.
+                t.decisions.insert(n, Decision::Overwrite);
+            }
+            it.resume = same && it.part.is_some();
+        }
+    }
     let mut conflicts: Vec<usize> = items
         .iter()
         .enumerate()
@@ -2748,6 +2871,9 @@ pub fn update(
                 errors: vec![],
                 opts: s.opts.clone(),
                 between: None,
+                paused: false,
+                previous: None,
+                verified: None,
             });
             if rsync {
                 fx.push(FmEffect::Rsync {
@@ -3459,6 +3585,144 @@ pub fn update(
             d.apply_all = false;
             next_or_run(s, a.transfer, host_entry, &mut fx, now);
         }
+        FmMsg::AskRow { item, decision, .. } => {
+            if let Some(a) = &s.ask
+                && a.conflicts.contains(&item)
+                && let Some(t) = s.transfer_mut(a.transfer)
+            {
+                t.decisions.insert(item, decision);
+            }
+        }
+        FmMsg::AskAll { decision, .. } => {
+            if let Some(a) = s.ask.clone()
+                && let Some(t) = s.transfer_mut(a.transfer)
+            {
+                for i in a.conflicts {
+                    t.decisions.insert(i, decision);
+                }
+            }
+        }
+        FmMsg::AskStart(_) => {
+            if let Some(a) = s.ask.clone() {
+                s.ask = Some(Ask {
+                    at: a.conflicts.len(),
+                    ..a.clone()
+                });
+                next_or_run(s, a.transfer, host_entry, &mut fx, now);
+            }
+        }
+        FmMsg::Pause { transfer, on, .. } => {
+            if s.mode == Mode::Fallback {
+                s.notice = Some("Pause needs SFTP on the host".into());
+            } else if let Some(t) = s.transfer_mut(transfer)
+                && t.state == TState::Running
+                && t.paused != on
+            {
+                t.paused = on;
+                fx.push(FmEffect::Pause { id, transfer, on });
+            }
+        }
+        FmMsg::PauseAll { on, .. } => {
+            if s.mode == Mode::Fallback {
+                s.notice = Some("Pause needs SFTP on the host".into());
+                return fx;
+            }
+            for t in s.transfers.iter_mut() {
+                if t.state == TState::Running && t.paused != on {
+                    t.paused = on;
+                    fx.push(FmEffect::Pause {
+                        id,
+                        transfer: t.id,
+                        on,
+                    });
+                }
+            }
+        }
+        FmMsg::RetryTransfer { transfer, .. } => {
+            let mode = s.mode;
+            let Some(t) = s.transfer_mut(transfer).filter(|t| t.can_retry()) else {
+                return fx;
+            };
+            t.previous = Some(std::mem::take(&mut t.items));
+            t.state = TState::Planning;
+            t.decisions.clear();
+            t.errors.clear();
+            t.done_items = 0;
+            t.bytes_done = 0;
+            t.bytes_total = 0;
+            t.current.clear();
+            t.started = None;
+            t.verified = None;
+            let between = t.between.clone();
+            let (direction, sources, dest, opts) = (
+                t.direction,
+                t.sources.clone(),
+                t.dest.clone(),
+                t.opts.clone(),
+            );
+            match between {
+                Some(b) => match (end(s, &b.from, host_entry), end(s, &b.to, host_entry)) {
+                    (Some(from), Some(to)) => fx.push(FmEffect::PlanBetween {
+                        id,
+                        transfer,
+                        from,
+                        to,
+                        job: b.job,
+                    }),
+                    _ => {
+                        if let Some(t) = s.transfer_mut(transfer) {
+                            t.state =
+                                TState::Failed("The host is no longer in the inventory".into());
+                        }
+                    }
+                },
+                None if mode == Mode::Fallback => {
+                    let items = sources
+                        .iter()
+                        .map(|(src, is_dir)| Item {
+                            src: src.clone(),
+                            label: src.rsplit(['/', '\\']).next().unwrap_or(src).to_string(),
+                            is_dir: *is_dir,
+                            ..Default::default()
+                        })
+                        .collect();
+                    if let Some(t) = s.transfer_mut(transfer) {
+                        t.previous = None;
+                    }
+                    planned(s, transfer, items, host_entry, &mut fx, now);
+                }
+                None => fx.push(FmEffect::Plan {
+                    id,
+                    transfer,
+                    direction,
+                    sources,
+                    dest,
+                    opts,
+                }),
+            }
+        }
+        FmMsg::QueueMove { transfer, up, .. } => {
+            let queued: Vec<usize> = (0..s.transfers.len())
+                .filter(|&i| s.transfers[i].state == TState::Queued)
+                .collect();
+            if let Some(k) = queued.iter().position(|&i| s.transfers[i].id == transfer) {
+                let other = if up { k.checked_sub(1) } else { Some(k + 1) };
+                if let Some(&j) = other.and_then(|o| queued.get(o)) {
+                    s.transfers.swap(queued[k], j);
+                }
+            }
+        }
+        FmMsg::Verified {
+            transfer,
+            checked,
+            problems,
+            ..
+        } => {
+            if let Some(t) = s.transfer_mut(transfer) {
+                t.verified = Some(checked);
+                t.errors.extend(problems);
+            }
+        }
         FmMsg::AskCancel(_) => {
             if let Some(a) = s.ask.take()
                 && let Some(t) = s.transfer_mut(a.transfer)
@@ -3477,6 +3741,7 @@ pub fn update(
                         }
                     }
                     Event::Bytes(n) => t.bytes_done += n,
+                    Event::Wrote(..) => {}
                     Event::Done(i, r) => {
                         t.done_items += 1;
                         if let Err(e) = r
@@ -3501,15 +3766,36 @@ pub fn update(
             let mode = s.mode;
             if let Some(t) = s.transfer_mut(transfer) {
                 t.current.clear();
+                t.paused = false;
+                let bad = t
+                    .errors
+                    .iter()
+                    .filter(|e| e.contains("verify failed"))
+                    .count();
                 t.state = match result {
                     Ok((copied, skipped, failed)) => TState::Done {
-                        copied,
+                        copied: copied.saturating_sub(bad),
                         skipped,
-                        failed,
+                        failed: failed + bad,
                     },
                     Err(e) if e.contains("Cancelled") => TState::Cancelled,
                     Err(e) => TState::Failed(e),
                 };
+                // Telepad may be behind other windows: a notification.
+                if t.started
+                    .is_some_and(|at| now.duration_since(at).as_secs() >= 10)
+                {
+                    let how = match &t.state {
+                        TState::Done { failed: 0, .. } => "done".to_string(),
+                        TState::Done { failed, .. } => format!("done, {failed} failed"),
+                        TState::Cancelled => "cancelled".into(),
+                        _ => "failed".into(),
+                    };
+                    fx.push(FmEffect::Notify {
+                        title: format!("Telepad: copy {how}"),
+                        body: t.title.clone(),
+                    });
+                }
                 if t.between.is_none() {
                     refresh = Some(match t.direction {
                         Direction::Upload => Side::Remote,
@@ -3533,10 +3819,12 @@ pub fn update(
                 let p = s.pane(side).path.clone();
                 list(&mut fx, s, d, side, p);
             }
+            start_queued(s, host_entry, &mut fx, now);
         }
         FmMsg::Cancel { transfer, .. } => {
             if let Some(t) = s.transfer_mut(transfer) {
                 match t.state {
+                    TState::Queued => t.state = TState::Cancelled,
                     TState::Asking | TState::Previewed(_) => {
                         t.state = TState::Cancelled;
                         if s.ask.as_ref().is_some_and(|a| a.transfer == transfer) {
@@ -4152,6 +4440,7 @@ fn relocate(
             mode: TransferMode::Binary,
             newer_only: false,
             exclude: vec![],
+            ..s.opts.clone()
         }
     } else {
         s.opts.clone()
@@ -4200,6 +4489,9 @@ fn relocate(
             to,
             job: job.clone(),
         }),
+        paused: false,
+        previous: None,
+        verified: None,
     });
     fx.push(FmEffect::PlanBetween {
         id: s.id,
@@ -4321,6 +4613,9 @@ fn run_sync(
                 ..s.opts.clone()
             },
             between: None,
+            paused: false,
+            previous: None,
+            verified: None,
         });
         planned(s, tid, items, host_entry, fx, now);
     }
@@ -4832,6 +5127,13 @@ fn msg_id(m: &FmMsg) -> FmId {
         | Relocated { id, .. }
         | Planned { id, .. }
         | Decide { id, .. }
+        | AskRow { id, .. }
+        | AskAll { id, .. }
+        | Pause { id, .. }
+        | PauseAll { id, .. }
+        | RetryTransfer { id, .. }
+        | QueueMove { id, .. }
+        | Verified { id, .. }
         | Progress { id, .. }
         | Finished { id, .. }
         | Cancel { id, .. }
@@ -4845,7 +5147,7 @@ fn msg_id(m: &FmMsg) -> FmId {
         | OptionsLoaded { id, .. }
         | SyncPlanned { id, .. }
         | Editor { id, .. } => *id,
-        Retry(id) | Close(id) | AskCancel(id) | ClearFinished(id) | Confirm(id)
+        AskStart(id) | Retry(id) | Close(id) | AskCancel(id) | ClearFinished(id) | Confirm(id)
         | CloseDialog(id) | DismissErrors(id) => *id,
         OptionsOpen(id) | OptionsSave(id) | OptionsClose(id) | SyncOpen(id) | SyncPreview(id)
         | SyncRun(id) | SyncClose(id) | Diff(id) => *id,

@@ -26,6 +26,18 @@ pub fn ssh_program() -> PathBuf {
 }
 
 /// Open an https:// link in the default browser (release notes).
+/// A system notification (#256: a long copy ended while Telepad was
+/// behind other windows). Best effort: an error is only reported.
+pub fn notify(title: &str, body: &str) -> Result<(), String> {
+    notify_rust::Notification::new()
+        .summary(title)
+        .body(body)
+        .appname("Telepad")
+        .show()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 pub fn open_url(url: &str) -> Result<(), String> {
     if !url.starts_with("https://") || url.chars().any(|c| c.is_control() || c == '"' || c == ' ') {
         return Err(format!("not an https link: {url}"));

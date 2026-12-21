@@ -607,22 +607,65 @@ impl Sftp {
             put_u32(b, OPEN_READ);
             Attrs::default().encode(b);
         })?;
-        let result = self.download_handle(&h, dest, cancel, progress);
+        let result = self.download_handle(&h, 0, dest, cancel, progress);
         let _ = self.close(&h);
         result
+    }
+
+    /// The rest of a remote file from byte `start` (#256: a transfer that
+    /// goes on). Returns bytes copied.
+    pub fn download_from(
+        &mut self,
+        remote: &str,
+        start: u64,
+        dest: &mut dyn Write,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(u64),
+    ) -> Result<u64, String> {
+        let h = self.expect_handle(OPEN, |b| {
+            put_str(b, remote.as_bytes());
+            put_u32(b, OPEN_READ);
+            Attrs::default().encode(b);
+        })?;
+        let result = self.download_handle(&h, start, dest, cancel, progress);
+        let _ = self.close(&h);
+        result
+    }
+
+    /// Write `src` into the remote file from byte `start` on, without
+    /// truncating what is before it (#256). Returns bytes written.
+    pub fn upload_at(
+        &mut self,
+        src: &mut dyn Read,
+        remote: &str,
+        start: u64,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(u64),
+    ) -> Result<u64, String> {
+        let h = self.expect_handle(OPEN, |b| {
+            put_str(b, remote.as_bytes());
+            put_u32(b, OPEN_WRITE | OPEN_CREATE);
+            Attrs::default().encode(b);
+        })?;
+        let result = self.upload_handle(&h, start, src, cancel, progress);
+        let closed = self.close(&h);
+        let n = result?;
+        closed?;
+        Ok(n - start)
     }
 
     fn download_handle(
         &mut self,
         h: &[u8],
+        start: u64,
         dest: &mut dyn Write,
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(u64),
     ) -> Result<u64, String> {
         // Requests in flight: (id, offset). Replies come back in order.
         let mut inflight: std::collections::VecDeque<(u32, u64)> = Default::default();
-        let mut next_offset = 0u64;
-        let mut written = 0u64;
+        let mut next_offset = start;
+        let mut written = start;
         let mut eof = false;
         loop {
             while !eof && inflight.len() < WINDOW {
@@ -674,7 +717,7 @@ impl Sftp {
             }
         }
         dest.flush().map_err(|e| e.to_string())?;
-        Ok(written)
+        Ok(written - start)
     }
 
     /// Write `src` to the remote file (created or truncated) with `perm`.
@@ -695,7 +738,7 @@ impl Sftp {
             }
             .encode(b);
         })?;
-        let result = self.upload_handle(&h, src, cancel, progress);
+        let result = self.upload_handle(&h, 0, src, cancel, progress);
         let closed = self.close(&h);
         let n = result?;
         closed?;
@@ -705,12 +748,13 @@ impl Sftp {
     fn upload_handle(
         &mut self,
         h: &[u8],
+        start: u64,
         src: &mut dyn Read,
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(u64),
     ) -> Result<u64, String> {
         let mut inflight: std::collections::VecDeque<(u32, u64)> = Default::default();
-        let mut offset = 0u64;
+        let mut offset = start;
         let mut done = false;
         let mut buf = vec![0u8; CHUNK as usize];
         loop {

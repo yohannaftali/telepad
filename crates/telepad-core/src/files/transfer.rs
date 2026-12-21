@@ -39,6 +39,29 @@ pub trait Remote: Send {
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(u64),
     ) -> Result<(), String>;
+    /// Write `src` into `path` from byte `start` on, keeping what is
+    /// before it (#256: a `.telepad-part` that goes on).
+    fn put_at(
+        &mut self,
+        _src: &mut dyn Read,
+        _path: &str,
+        _start: u64,
+        _cancel: &AtomicBool,
+        _progress: &mut dyn FnMut(u64),
+    ) -> Result<(), String> {
+        Err("cannot go on with a partial file here".into())
+    }
+    /// Read `path` from byte `start` on (#256).
+    fn get_from(
+        &mut self,
+        _path: &str,
+        _start: u64,
+        _dest: &mut dyn Write,
+        _cancel: &AtomicBool,
+        _progress: &mut dyn FnMut(u64),
+    ) -> Result<(), String> {
+        Err("cannot read from the middle of a file here".into())
+    }
     /// Best effort: keep the source's time so "newer only" works next time.
     fn set_mtime(&mut self, path: &str, mtime: i64);
     fn remove(&mut self, path: &str) -> Result<(), String>;
@@ -134,6 +157,28 @@ impl Remote for Sftp {
         progress: &mut dyn FnMut(u64),
     ) -> Result<(), String> {
         self.download(path, dest, cancel, progress).map(|_| ())
+    }
+    fn put_at(
+        &mut self,
+        src: &mut dyn Read,
+        path: &str,
+        start: u64,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(u64),
+    ) -> Result<(), String> {
+        self.upload_at(src, path, start, cancel, progress)
+            .map(|_| ())
+    }
+    fn get_from(
+        &mut self,
+        path: &str,
+        start: u64,
+        dest: &mut dyn Write,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(u64),
+    ) -> Result<(), String> {
+        self.download_from(path, start, dest, cancel, progress)
+            .map(|_| ())
     }
     fn set_mtime(&mut self, path: &str, m: i64) {
         let _ = self.setstat(
@@ -259,6 +304,40 @@ impl Remote for ThisComputer {
         let mut f = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
         pump(&mut f, dest, cancel, progress)
     }
+    fn put_at(
+        &mut self,
+        src: &mut dyn Read,
+        path: &str,
+        start: u64,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(u64),
+    ) -> Result<(), String> {
+        use std::io::Seek;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)
+            .map_err(|e| format!("{path}: {e}"))?;
+        f.set_len(start).map_err(|e| format!("{path}: {e}"))?;
+        f.seek(std::io::SeekFrom::Start(start))
+            .map_err(|e| format!("{path}: {e}"))?;
+        pump(src, &mut f, cancel, progress)
+    }
+    fn get_from(
+        &mut self,
+        path: &str,
+        start: u64,
+        dest: &mut dyn Write,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(u64),
+    ) -> Result<(), String> {
+        use std::io::Seek;
+        let mut f = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
+        f.seek(std::io::SeekFrom::Start(start))
+            .map_err(|e| format!("{path}: {e}"))?;
+        pump(&mut f, dest, cancel, progress)
+    }
     fn set_mtime(&mut self, path: &str, m: i64) {
         if let Ok(f) = std::fs::OpenOptions::new().write(true).open(path) {
             let _ = f.set_modified(
@@ -318,7 +397,7 @@ impl TransferMode {
 }
 
 /// Transfer settings of a file window (#131), saved per host.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Options {
     pub mode: TransferMode,
     /// New and updated files only: an existing target is replaced only when
@@ -326,7 +405,32 @@ pub struct Options {
     pub newer_only: bool,
     /// Folder names (or `*` / `?` patterns) never copied, e.g. `node_modules`.
     pub exclude: Vec<String>,
+    /// Small files sent at once over this many SFTP connections (#256);
+    /// 1..=[`MAX_PARALLEL`], `0` read as [`PARALLEL`].
+    pub parallel: u8,
+    /// SHA-256 of both sides after the copy (#256).
+    pub verify: bool,
 }
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            mode: TransferMode::default(),
+            newer_only: false,
+            exclude: vec![],
+            parallel: PARALLEL,
+            verify: false,
+        }
+    }
+}
+
+/// Small files at once by default (#256).
+pub const PARALLEL: u8 = 3;
+/// At most: below sshd's default `MaxSessions` (10), whatever the login
+/// has open besides.
+pub const MAX_PARALLEL: u8 = 6;
+/// Files below this go in parallel; larger ones one after the other.
+pub const SMALL: u64 = 1024 * 1024;
 
 /// Files larger than this always travel as binary.
 pub const MAX_TEXT: u64 = 64 * 1024 * 1024;
@@ -353,21 +457,36 @@ impl Options {
             .map(str::to_string)
             .collect()
     }
-    /// Saved form: `mode|newer|exclude;exclude`.
+    /// Connections for small files.
+    pub fn parallel(&self) -> usize {
+        match self.parallel {
+            0 => usize::from(PARALLEL),
+            n => usize::from(n.min(MAX_PARALLEL)),
+        }
+    }
+    /// Saved form: `mode|newer|exclude;exclude|parallel|verify`.
     pub fn to_setting(&self) -> String {
         format!(
-            "{}|{}|{}",
+            "{}|{}|{}|{}|{}",
             self.mode.key(),
             u8::from(self.newer_only),
-            self.exclude.join(";")
+            self.exclude.join(";"),
+            self.parallel(),
+            u8::from(self.verify)
         )
     }
     pub fn from_setting(s: &str) -> Self {
-        let mut it = s.splitn(3, '|');
+        let mut it = s.splitn(5, '|');
         Self {
             mode: TransferMode::parse(it.next().unwrap_or("")),
             newer_only: it.next() == Some("1"),
             exclude: Self::parse_exclude(it.next().unwrap_or("")),
+            parallel: it
+                .next()
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(PARALLEL)
+                .clamp(1, MAX_PARALLEL),
+            verify: it.next() == Some("1"),
         }
     }
 }
@@ -534,6 +653,11 @@ pub struct Item {
     pub perm: Option<u32>,
     /// The target exists already: (size, mtime).
     pub exists: Option<(u64, Option<i64>)>,
+    /// Bytes of a `<dst>.telepad-part` left by an earlier attempt (#256).
+    pub part: Option<u64>,
+    /// Go on from `part`: the app set it when the source is unchanged
+    /// since that attempt.
+    pub resume: bool,
     /// Moved by renaming it, a folder with everything in it (#254).
     pub whole: bool,
     /// Cannot be copied or moved, and why; it is left alone and reported.
@@ -547,13 +671,42 @@ pub enum Decision {
     Skip,
     /// Overwrite only when the source is newer.
     NewerOnly,
+    /// Copy under a free name beside it: `name (2).ext` (#256).
+    KeepBoth,
+}
+
+impl Decision {
+    pub const ALL: [Decision; 4] = [Self::Overwrite, Self::Skip, Self::NewerOnly, Self::KeepBoth];
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Overwrite => "Overwrite",
+            Self::Skip => "Skip",
+            Self::NewerOnly => "Newer only",
+            Self::KeepBoth => "Keep both",
+        }
+    }
+}
+
+/// `name (2).ext`, `name (3).ext`, … for `path`: the first that `taken`
+/// does not know.
+pub fn free_name(path: &str, taken: &mut dyn FnMut(&str) -> bool) -> String {
+    let cut = path.rfind(['/', '\\']).map_or(0, |i| i + 1);
+    let (dir, name) = path.split_at(cut);
+    let (stem, ext) = match name.rfind('.') {
+        Some(i) if i > 0 => name.split_at(i),
+        _ => (name, ""),
+    };
+    (2..)
+        .map(|n| format!("{dir}{stem} ({n}){ext}"))
+        .find(|p| !taken(p))
+        .unwrap_or_else(|| path.to_string())
 }
 
 impl Item {
     /// Copy this item, given the user's decision for existing files.
     pub fn should_copy(&self, d: Option<Decision>) -> bool {
         match (self.exists, d) {
-            (None, _) | (Some(_), Some(Decision::Overwrite)) => true,
+            (None, _) | (Some(_), Some(Decision::Overwrite | Decision::KeepBoth)) => true,
             (Some(_), Some(Decision::Skip) | None) => false,
             (Some((_, dst)), Some(Decision::NewerOnly)) => match (self.mtime, dst) {
                 (Some(s), Some(d)) => s > d,
@@ -698,6 +851,13 @@ fn walk(
         }
         Direction::Download => s.stat(src)?,
     };
+    let part = format!("{dst}.telepad-part");
+    let part = match dir {
+        Direction::Upload => s.exists(&part),
+        Direction::Download => local_exists(&part),
+    }
+    .map(|p| p.0)
+    .filter(|&n| n > 0 && n < size);
     out.push(Item {
         src: src.into(),
         dst: dst.into(),
@@ -707,6 +867,7 @@ fn walk(
         mtime,
         perm,
         exists,
+        part,
         ..Default::default()
     });
     Ok(())
@@ -732,6 +893,8 @@ pub enum Event {
     Bytes(u64),
     /// Item done: `Ok(true)` copied, `Ok(false)` skipped, `Err` failed.
     Done(usize, Result<bool, String>),
+    /// Item written under another name: Keep both (#256).
+    Wrote(usize, String),
 }
 
 /// Copy the planned items in order; a failed item does not stop the rest.
@@ -745,110 +908,284 @@ pub fn run(
     cancel: &AtomicBool,
     events: &mut dyn FnMut(Event),
 ) -> (usize, usize, usize) {
-    let (mut copied, mut skipped, mut failed) = (0, 0, 0);
-    for (i, it) in items.iter().enumerate() {
-        if cancel.load(Ordering::Relaxed) {
-            break;
-        }
-        events(Event::Start(i));
-        let r = if it.is_dir {
-            match dir {
-                Direction::Upload => {
-                    if it.exists.is_some() {
-                        Ok(false)
-                    } else {
-                        s.mkdir(&it.dst).map(|()| true)
-                    }
-                }
-                Direction::Download => std::fs::create_dir_all(&it.dst)
-                    .map(|()| it.exists.is_none())
-                    .map_err(|e| e.to_string()),
-            }
-        } else if !it.should_copy(decisions.get(&i).copied()) {
-            Ok(false)
-        } else {
-            copy_file(s, dir, it, opts, cancel, events).map(|()| true)
-        };
-        match &r {
-            Ok(true) => copied += 1,
-            Ok(false) => skipped += 1,
-            Err(_) => failed += 1,
-        }
-        events(Event::Done(i, r));
-    }
-    (copied, skipped, failed)
+    let no = AtomicBool::new(false);
+    let ctl = Control { cancel, pause: &no };
+    run_many(s, None, dir, items, decisions, opts, &ctl, events)
 }
 
+/// Stop and pause of a running transfer (#256).
+pub struct Control<'a> {
+    pub cancel: &'a AtomicBool,
+    /// While set, a copy waits between chunks and goes on where it stopped.
+    pub pause: &'a AtomicBool,
+}
+
+impl Control<'_> {
+    /// Waits while paused; false when cancelled.
+    fn wait(&self) -> bool {
+        while self.pause.load(Ordering::Relaxed) && !self.cancel.load(Ordering::Relaxed) {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        !self.cancel.load(Ordering::Relaxed)
+    }
+}
+
+/// Opens one more connection to the side items are copied to / from.
+pub type Opener<'a> = &'a (dyn Fn() -> Result<Box<dyn Remote>, String> + Sync);
+
+/// [`run`] with pause, and small files over up to `opts.parallel()`
+/// connections when `open` can make more (#256). Folders first, in order;
+/// files below [`SMALL`] are shared out, larger ones go one after the
+/// other on `s`.
+#[allow(clippy::too_many_arguments)]
+pub fn run_many(
+    s: &mut dyn Remote,
+    open: Option<Opener<'_>>,
+    dir: Direction,
+    items: &[Item],
+    decisions: &HashMap<usize, Decision>,
+    opts: &Options,
+    ctl: &Control<'_>,
+    events: &mut dyn FnMut(Event),
+) -> (usize, usize, usize) {
+    let mut counts = (0, 0, 0);
+    let mut count = |r: &Result<bool, String>| match r {
+        Ok(true) => counts.0 += 1,
+        Ok(false) => counts.1 += 1,
+        Err(_) => counts.2 += 1,
+    };
+    // Folders first: a file's folder is there before it is written.
+    for (i, it) in items.iter().enumerate().filter(|(_, it)| it.is_dir) {
+        if !ctl.wait() {
+            return counts;
+        }
+        events(Event::Start(i));
+        let r = match dir {
+            Direction::Upload if it.exists.is_some() => Ok(false),
+            Direction::Upload => s.mkdir(&it.dst).map(|()| true),
+            Direction::Download => std::fs::create_dir_all(&it.dst)
+                .map(|()| it.exists.is_none())
+                .map_err(|e| e.to_string()),
+        };
+        count(&r);
+        events(Event::Done(i, r));
+    }
+    let files: Vec<usize> = (0..items.len()).filter(|&i| !items[i].is_dir).collect();
+    let (small, large): (Vec<usize>, Vec<usize>) =
+        files.into_iter().partition(|&i| items[i].size < SMALL);
+    let extra = match open {
+        Some(_) if small.len() > 1 => {
+            (opts.parallel().min(small.len()) - 1).min(MAX_PARALLEL as usize)
+        }
+        _ => 0,
+    };
+    let one = |s: &mut dyn Remote, i: usize, send: &mut dyn FnMut(Event)| {
+        let it = &items[i];
+        let d = decisions.get(&i).copied();
+        let r = if !it.should_copy(d) {
+            Ok(false)
+        } else {
+            copy_file(s, dir, it, d, opts, ctl, send).map(|dst| {
+                if dst != it.dst {
+                    send(Event::Wrote(i, dst));
+                }
+                true
+            })
+        };
+        send(Event::Done(i, r));
+    };
+    if extra == 0 {
+        for i in large.into_iter().chain(small) {
+            if !ctl.wait() {
+                break;
+            }
+            events(Event::Start(i));
+            let mut last = None;
+            one(s, i, &mut |e| {
+                if let Event::Done(_, r) = &e {
+                    last = Some(r.clone());
+                }
+                events(e)
+            });
+            if let Some(r) = last {
+                count(&r);
+            }
+        }
+        return counts;
+    }
+    // Small files shared out; this connection takes the large ones first.
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let (tx, rx) = std::sync::mpsc::channel::<Event>();
+    std::thread::scope(|sc| {
+        let small = &small;
+        let next = &next;
+        let take = move || small.get(next.fetch_add(1, Ordering::Relaxed)).copied();
+        for _ in 0..extra {
+            let tx = tx.clone();
+            let open = open.expect("extra connections need an opener");
+            sc.spawn(move || {
+                let Ok(mut c) = open() else {
+                    return;
+                };
+                while let Some(i) = take() {
+                    if !ctl.wait() {
+                        break;
+                    }
+                    let _ = tx.send(Event::Start(i));
+                    one(c.as_mut(), i, &mut |e| {
+                        let _ = tx.send(e);
+                    });
+                }
+            });
+        }
+        let tx0 = tx.clone();
+        let large = &large;
+        sc.spawn(move || {
+            for &i in large.iter() {
+                if !ctl.wait() {
+                    return;
+                }
+                let _ = tx0.send(Event::Start(i));
+                one(s, i, &mut |e| {
+                    let _ = tx0.send(e);
+                });
+            }
+            while let Some(i) = take() {
+                if !ctl.wait() {
+                    break;
+                }
+                let _ = tx0.send(Event::Start(i));
+                one(s, i, &mut |e| {
+                    let _ = tx0.send(e);
+                });
+            }
+        });
+        drop(tx);
+        for e in rx {
+            if let Event::Done(_, r) = &e {
+                count(r);
+            }
+            events(e);
+        }
+    });
+    counts
+}
+
+#[allow(clippy::too_many_arguments)]
 fn copy_file(
     s: &mut dyn Remote,
     dir: Direction,
     it: &Item,
+    decision: Option<Decision>,
     opts: &Options,
-    cancel: &AtomicBool,
+    ctl: &Control<'_>,
     events: &mut dyn FnMut(Event),
-) -> Result<(), String> {
-    let mut progress = |n: u64| events(Event::Bytes(n));
+) -> Result<String, String> {
+    let cancel = ctl.cancel;
+    let mut progress = |n: u64| {
+        events(Event::Bytes(n));
+        ctl.wait();
+    };
     let text = opts.text_for(&name_of(&it.src), it.size);
-    match dir {
-        Direction::Upload => {
+    // Keep both: a free name beside the one there (#256).
+    let keep = it.exists.is_some() && decision == Some(Decision::KeepBoth);
+    let dst = if keep {
+        match dir {
+            Direction::Upload => free_name(&it.dst, &mut |p| s.exists(p).is_some()),
+            Direction::Download => free_name(&it.dst, &mut |p| Path::new(p).exists()),
+        }
+    } else {
+        it.dst.clone()
+    };
+    let replace = it.exists.is_some() && !keep;
+    // An earlier attempt's part goes on (only binary: text is converted).
+    let from = it.part.filter(|_| it.resume && !text && !keep).unwrap_or(0);
+    let part = format!("{dst}.telepad-part");
+    let result = match dir {
+        Direction::Upload => (|| {
             let mut f = std::fs::File::open(&it.src).map_err(|e| format!("{}: {e}", it.src))?;
             // Upload next to the target, then rename: a cancelled or failed
             // upload never leaves half a file in place of a good one.
-            let part = format!("{}.telepad-part", it.dst);
-            let result = (|| {
-                if text {
-                    let mut bytes = Vec::new();
-                    f.read_to_end(&mut bytes)
-                        .map_err(|e| format!("{}: {e}", it.src))?;
-                    let bytes = convert_eol(&bytes, s.crlf()).unwrap_or(bytes);
-                    s.put(&mut bytes.as_slice(), &part, it.perm, cancel, &mut progress)?;
-                } else {
-                    s.put(&mut f, &part, it.perm, cancel, &mut progress)?;
-                }
-                if let Some(m) = it.mtime {
-                    s.set_mtime(&part, m);
-                }
-                if it.exists.is_some() {
-                    s.remove(&it.dst)?;
-                }
-                s.rename(&part, &it.dst)
-            })();
-            if result.is_err() {
-                let _ = s.remove(&part);
+            if text {
+                let mut bytes = Vec::new();
+                f.read_to_end(&mut bytes)
+                    .map_err(|e| format!("{}: {e}", it.src))?;
+                let bytes = convert_eol(&bytes, s.crlf()).unwrap_or(bytes);
+                s.put(&mut bytes.as_slice(), &part, it.perm, cancel, &mut progress)?;
+            } else if from > 0 {
+                use std::io::Seek;
+                f.seek(std::io::SeekFrom::Start(from))
+                    .map_err(|e| format!("{}: {e}", it.src))?;
+                progress(from);
+                s.put_at(&mut f, &part, from, cancel, &mut progress)?;
+            } else {
+                s.put(&mut f, &part, it.perm, cancel, &mut progress)?;
             }
-            result
-        }
-        Direction::Download => {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("Cancelled".to_string());
+            }
+            if let Some(m) = it.mtime {
+                s.set_mtime(&part, m);
+            }
+            if replace {
+                s.remove(&dst)?;
+            }
+            s.rename(&part, &dst)
+        })(),
+        Direction::Download => (|| {
             // Write next to the target, then rename: a failed copy never
             // leaves half a file in place of a good one.
-            let part = format!("{}.telepad-part", it.dst);
-            let result = (|| {
-                let mut f = std::fs::File::create(&part).map_err(|e| format!("{}: {e}", it.dst))?;
-                if text {
-                    let mut bytes = Vec::new();
-                    s.get(&it.src, &mut bytes, cancel, &mut progress)?;
-                    let bytes = convert_eol(&bytes, cfg!(windows)).unwrap_or(bytes);
-                    f.write_all(&bytes)
-                        .map_err(|e| format!("{}: {e}", it.dst))?;
-                } else {
-                    s.get(&it.src, &mut f, cancel, &mut progress)?;
-                }
-                if let Some(m) = it.mtime {
-                    let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(m.max(0) as u64);
-                    let _ = f.set_modified(t);
-                }
-                drop(f);
-                if Path::new(&it.dst).exists() {
-                    std::fs::remove_file(&it.dst).map_err(|e| format!("{}: {e}", it.dst))?;
-                }
-                std::fs::rename(&part, &it.dst).map_err(|e| format!("{}: {e}", it.dst))
-            })();
-            if result.is_err() {
+            let mut f = if from > 0 {
+                use std::io::Seek;
+                let mut f = std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(&part)
+                    .map_err(|e| format!("{dst}: {e}"))?;
+                f.set_len(from).map_err(|e| format!("{dst}: {e}"))?;
+                f.seek(std::io::SeekFrom::Start(from))
+                    .map_err(|e| format!("{dst}: {e}"))?;
+                f
+            } else {
+                std::fs::File::create(&part).map_err(|e| format!("{dst}: {e}"))?
+            };
+            if text {
+                let mut bytes = Vec::new();
+                s.get(&it.src, &mut bytes, cancel, &mut progress)?;
+                let bytes = convert_eol(&bytes, cfg!(windows)).unwrap_or(bytes);
+                f.write_all(&bytes).map_err(|e| format!("{dst}: {e}"))?;
+            } else if from > 0 {
+                progress(from);
+                s.get_from(&it.src, from, &mut f, cancel, &mut progress)?;
+            } else {
+                s.get(&it.src, &mut f, cancel, &mut progress)?;
+            }
+            if cancel.load(Ordering::Relaxed) {
+                return Err("Cancelled".to_string());
+            }
+            if let Some(m) = it.mtime {
+                let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(m.max(0) as u64);
+                let _ = f.set_modified(t);
+            }
+            drop(f);
+            if replace && Path::new(&dst).exists() {
+                std::fs::remove_file(&dst).map_err(|e| format!("{dst}: {e}"))?;
+            }
+            std::fs::rename(&part, &dst).map_err(|e| format!("{dst}: {e}"))
+        })(),
+    };
+    // A failed copy keeps its part for Retry (#256); a cancelled one, or a
+    // text copy (converted, not continued), does not.
+    if result.is_err() && (cancel.load(Ordering::Relaxed) || text) {
+        match dir {
+            Direction::Upload => {
+                let _ = s.remove(&part);
+            }
+            Direction::Download => {
                 let _ = std::fs::remove_file(&part);
             }
-            result
         }
     }
+    result.map(|()| dst)
 }
 
 #[cfg(test)]
@@ -962,10 +1299,22 @@ mod options_tests {
             mode: TransferMode::Default,
             newer_only: true,
             exclude: Options::parse_exclude("node_modules; .git, dist\n"),
+            parallel: 5,
+            verify: true,
         };
         assert_eq!(o.exclude, ["node_modules", ".git", "dist"]);
         assert_eq!(Options::from_setting(&o.to_setting()), o);
         assert_eq!(Options::from_setting(""), Options::default());
+        // Saved before #256: three parts.
+        let old = Options::from_setting("binary|1|dist");
+        assert_eq!(
+            (old.parallel(), old.verify, old.exclude.clone()),
+            (3, false, vec!["dist".to_string()])
+        );
+        assert_eq!(
+            Options::from_setting("text|0||99|1").parallel(),
+            usize::from(MAX_PARALLEL)
+        );
         assert!(o.excluded(".git") && !o.excluded("src"));
         assert!(o.text_for("deploy.sh", 10) && o.text_for("Dockerfile", 10));
         assert!(!o.text_for("photo.jpg", 10));
@@ -1026,5 +1375,188 @@ mod options_tests {
             want
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod queue_tests {
+    use super::*;
+
+    fn root(tag: &str) -> std::path::PathBuf {
+        let r = std::env::temp_dir().join(format!("telepad-q-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&r);
+        std::fs::create_dir_all(r.join("a")).unwrap();
+        std::fs::create_dir_all(r.join("b")).unwrap();
+        r
+    }
+
+    #[test]
+    fn keep_both_names() {
+        let mut taken = |p: &str| ["/d/a (2).txt"].contains(&p);
+        assert_eq!(free_name("/d/a.txt", &mut taken), "/d/a (3).txt");
+        assert_eq!(
+            free_name("C:\\d\\Makefile", &mut |_| false),
+            "C:\\d\\Makefile (2)"
+        );
+        assert_eq!(free_name(".bashrc", &mut |_| false), ".bashrc (2)");
+        assert_eq!(free_name("x.tar.gz", &mut |_| false), "x.tar (2).gz");
+    }
+
+    #[test]
+    fn small_files_go_over_several_connections_and_keep_both_copies() {
+        let r = root("par");
+        std::fs::create_dir_all(r.join("a/site/deep")).unwrap();
+        for i in 0..40 {
+            std::fs::write(r.join(format!("a/site/f{i}.bin")), vec![i as u8; 100 + i]).unwrap();
+        }
+        std::fs::write(
+            r.join("a/site/deep/big.bin"),
+            vec![1u8; SMALL as usize + 10],
+        )
+        .unwrap();
+        std::fs::create_dir_all(r.join("b/site")).unwrap();
+        std::fs::write(r.join("b/site/f0.bin"), b"old").unwrap();
+        let no = AtomicBool::new(false);
+        let opts = Options {
+            parallel: 4,
+            ..Default::default()
+        };
+        let src = r.join("a/site").display().to_string();
+        let items = plan(
+            &mut ThisComputer,
+            Direction::Upload,
+            &[(src, true)],
+            &r.join("b").display().to_string(),
+            &opts,
+            &no,
+        )
+        .unwrap();
+        let f0 = items
+            .iter()
+            .position(|it| it.label == "site/f0.bin")
+            .unwrap();
+        let decisions: HashMap<usize, Decision> = [(f0, Decision::KeepBoth)].into();
+        let opened = std::sync::atomic::AtomicUsize::new(0);
+        let open = || -> Result<Box<dyn Remote>, String> {
+            opened.fetch_add(1, Ordering::Relaxed);
+            Ok(Box::new(ThisComputer))
+        };
+        let ctl = Control {
+            cancel: &no,
+            pause: &no,
+        };
+        let mut done = vec![];
+        let (copied, skipped, failed) = run_many(
+            &mut ThisComputer,
+            Some(&open),
+            Direction::Upload,
+            &items,
+            &decisions,
+            &opts,
+            &ctl,
+            &mut |e| {
+                if let Event::Done(i, _) = e {
+                    done.push(i);
+                }
+            },
+        );
+        assert_eq!(
+            (copied, skipped, failed),
+            (42, 1, 0),
+            "41 files, deep/; site/ was there"
+        );
+        assert_eq!(opened.load(Ordering::Relaxed), 3, "three more connections");
+        done.sort();
+        assert_eq!(
+            done,
+            (0..items.len()).collect::<Vec<_>>(),
+            "every item reported once"
+        );
+        assert_eq!(
+            std::fs::read(r.join("b/site/f0.bin")).unwrap(),
+            b"old",
+            "kept"
+        );
+        assert_eq!(
+            std::fs::read(r.join("b/site/f0 (2).bin")).unwrap().len(),
+            100
+        );
+        assert_eq!(std::fs::read(r.join("b/site/f39.bin")).unwrap().len(), 139);
+        assert_eq!(
+            std::fs::metadata(r.join("b/site/deep/big.bin"))
+                .unwrap()
+                .len(),
+            SMALL + 10
+        );
+        std::fs::remove_dir_all(&r).unwrap();
+    }
+
+    #[test]
+    fn a_part_goes_on_where_it_stopped_and_pause_waits() {
+        let r = root("resume");
+        let data: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(r.join("a/big.bin"), &data).unwrap();
+        // An earlier attempt left the first 100 000 bytes.
+        std::fs::write(r.join("b/big.bin.telepad-part"), &data[..100_000]).unwrap();
+        let no = AtomicBool::new(false);
+        let opts = Options::default();
+        let src = r.join("a/big.bin").display().to_string();
+        let mut items = plan(
+            &mut ThisComputer,
+            Direction::Upload,
+            &[(src, false)],
+            &r.join("b").display().to_string(),
+            &opts,
+            &no,
+        )
+        .unwrap();
+        assert_eq!(items[0].part, Some(100_000));
+        items[0].resume = true;
+        let pause = AtomicBool::new(true);
+        let ctl = Control {
+            cancel: &no,
+            pause: &pause,
+        };
+        let mut bytes = 0;
+        let t = std::time::Instant::now();
+        std::thread::scope(|sc| {
+            sc.spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                pause.store(false, Ordering::Relaxed);
+            });
+            run_many(
+                &mut ThisComputer,
+                None,
+                Direction::Upload,
+                &items,
+                &HashMap::new(),
+                &opts,
+                &ctl,
+                &mut |e| {
+                    if let Event::Bytes(n) = e {
+                        bytes += n;
+                    }
+                },
+            );
+        });
+        assert!(t.elapsed().as_millis() >= 300, "it waited while paused");
+        assert_eq!(std::fs::read(r.join("b/big.bin")).unwrap(), data);
+        assert_eq!(bytes, 300_000, "the part counts as done");
+        // Without resume the part starts again.
+        std::fs::write(r.join("b/big.bin.telepad-part"), b"stale bytes").unwrap();
+        std::fs::remove_file(r.join("b/big.bin")).unwrap();
+        items[0].resume = false;
+        items[0].exists = None;
+        run(
+            &mut ThisComputer,
+            Direction::Upload,
+            &items,
+            &HashMap::new(),
+            &opts,
+            &no,
+            &mut |_| {},
+        );
+        assert_eq!(std::fs::read(r.join("b/big.bin")).unwrap(), data);
+        std::fs::remove_dir_all(&r).unwrap();
     }
 }

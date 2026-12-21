@@ -208,3 +208,157 @@ mod tests {
         assert!(script("a\nb", "TPS").is_err());
     }
 }
+
+/// The script for [`remote_many`]: one `sha256sum` per path, the paths as
+/// data lines of a quoted here-document.
+pub fn many_script(paths: &[String], end: &str) -> Result<String, String> {
+    let mut s = String::from("LC_ALL=C; export LC_ALL\nTL=600\n");
+    s += "command -v sha256sum >/dev/null 2>&1 || { echo \"X|none\"; exit 0; }\n";
+    s += shell::SLOW;
+    s += "while IFS= read -r f; do\n  h=$($P sha256sum < \"$f\" 2>/dev/null) && echo \"S|${h%% *}\" || echo \"S|\"\ndone <<'";
+    s += end;
+    s += "'\n";
+    for p in paths {
+        if p.contains(['\n', '\r', '\0']) || p == end {
+            return Err(format!("{p}: cannot be checked (line break in the name)"));
+        }
+        s += p;
+        s += "\n";
+    }
+    s += end;
+    s += "\nexit 0\n";
+    Ok(s)
+}
+
+/// SHA-256 of many files of a host in one read-only script (#256 Verify).
+/// `Ok(None)`: no `sha256sum` there (read them back instead). One entry per
+/// path, `None` where the file could not be read.
+pub fn remote_many(
+    settings: &SshSettings,
+    host: &HostEntry,
+    paths: &[String],
+    cancel: &AtomicBool,
+) -> Result<Option<Vec<Option<String>>>, String> {
+    let script = many_script(paths, &shell::marker("VERIFY"))?;
+    let mut out = Vec::new();
+    let mut none = false;
+    let ran = shell::run(
+        settings,
+        host,
+        &script,
+        cancel,
+        TIME_LIMIT,
+        &mut |line| {
+            if line == "X|none" {
+                none = true;
+            } else if let Some(v) = line.strip_prefix("S|") {
+                let v = v.trim().to_ascii_lowercase();
+                out.push((v.len() == 64).then_some(v));
+            }
+            true
+        },
+        &mut || {},
+    )?;
+    if ran.cancelled {
+        return Err("Cancelled".into());
+    }
+    if none {
+        return Ok(None);
+    }
+    if out.len() != paths.len() {
+        return Err(ran.explain());
+    }
+    Ok(Some(out))
+}
+
+/// A copied file to verify: what the user sees, this computer's path, the
+/// other side's path.
+pub type Pair = (String, String, String);
+
+/// Compare SHA-256 of both sides of copied files (#256). `remote`: digests
+/// of the other side's paths from [`remote_many`]; `None`: read them back
+/// through `other`. Returns one line per file that differs or could not be
+/// read.
+pub fn verify(
+    pairs: &[Pair],
+    remote: Option<Vec<Option<String>>>,
+    other: &mut dyn super::transfer::Remote,
+    cancel: &AtomicBool,
+) -> Vec<String> {
+    let mut bad = Vec::new();
+    for (k, (label, here, there)) in pairs.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            bad.push("verify cancelled".to_string());
+            break;
+        }
+        let a = match local(here, cancel, &mut |_| {}) {
+            Ok(s) => s.sha256,
+            Err(e) => {
+                bad.push(format!("{label}: not verified, {e}"));
+                continue;
+            }
+        };
+        let b = match &remote {
+            Some(v) => v.get(k).cloned().flatten(),
+            None => {
+                let mut h = Hasher::default();
+                other
+                    .get(there, &mut h, cancel, &mut |_| {})
+                    .ok()
+                    .map(|()| h.finish("").sha256)
+            }
+        };
+        match b {
+            Some(b) if b == a => {}
+            Some(_) => bad.push(format!(
+                "{label}: verify failed, the copy differs (SHA-256)"
+            )),
+            None => bad.push(format!("{label}: not verified, the copy could not be read")),
+        }
+    }
+    bad
+}
+
+#[cfg(test)]
+mod many_tests {
+    use super::*;
+
+    #[test]
+    fn paths_are_data_lines() {
+        let s = many_script(&["/a/$(id) b".into(), "/c".into()], "TPV").unwrap();
+        assert!(s.contains("<<'TPV'\n/a/$(id) b\n/c\nTPV\n"));
+        assert!(many_script(&["a\nb".into()], "TPV").is_err());
+        assert!(many_script(&["TPV".into()], "TPV").is_err());
+    }
+
+    #[test]
+    fn verify_names_files_that_differ() {
+        let d = std::env::temp_dir().join(format!("telepad-verify-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let p = |n: &str| d.join(n).display().to_string();
+        std::fs::write(d.join("a"), b"same").unwrap();
+        std::fs::write(d.join("a2"), b"same").unwrap();
+        std::fs::write(d.join("b"), b"one").unwrap();
+        std::fs::write(d.join("b2"), b"two").unwrap();
+        let pairs = vec![
+            ("a".to_string(), p("a"), p("a2")),
+            ("b".to_string(), p("b"), p("b2")),
+            ("c".to_string(), p("a"), p("gone")),
+        ];
+        let no = AtomicBool::new(false);
+        let mut this = super::super::transfer::ThisComputer;
+        let bad = verify(&pairs, None, &mut this, &no);
+        assert_eq!(
+            bad,
+            [
+                "b: verify failed, the copy differs (SHA-256)",
+                "c: not verified, the copy could not be read"
+            ]
+        );
+        let same = local(&p("a"), &no, &mut |_| {}).unwrap().sha256;
+        let given = Some(vec![Some(same.clone()), Some(same), None]);
+        assert_eq!(verify(&pairs, given, &mut this, &no).len(), 2);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+}

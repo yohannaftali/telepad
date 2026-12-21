@@ -421,6 +421,21 @@ pub fn run(
             })
         } else {
             let text = !job.same && job.opts.text_for(&a.name(&it.src), it.size);
+            // Keep both (#256): a free name beside the one there.
+            let keep;
+            let it = if it.exists.is_some() && decisions.get(&i) == Some(&Decision::KeepBoth) {
+                let dst = super::transfer::free_name(&it.dst, &mut |p| {
+                    b.probe(p).ok().flatten().is_some()
+                });
+                keep = Item {
+                    dst,
+                    exists: None,
+                    ..it.clone()
+                };
+                &keep
+            } else {
+                it
+            };
             let copied = copy_file(a, b, it, text, cancel, &mut |n| events(Event::Bytes(n)));
             copied.and_then(|()| match job.mv {
                 true => a

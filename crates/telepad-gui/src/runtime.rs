@@ -97,6 +97,8 @@ fn unix_now() -> i64 {
 struct FileWorker {
     jobs: Sender<FileJob>,
     cancels: HashMap<u64, Arc<AtomicBool>>,
+    /// Paused transfers wait between chunks (#256).
+    pauses: HashMap<u64, Arc<AtomicBool>>,
     /// Stops a running delete / permission change when the window closes.
     stop: Arc<AtomicBool>,
     host: telepad_core::config::HostEntry,
@@ -315,6 +317,55 @@ fn run_file_op(
             FmOpOut::Measured(Ok(ops::measure(fs, &dir, &items, stop)))
         }
     })
+}
+
+/// Verify (#256): SHA-256 of both sides of each file copied, the host's
+/// with `sha256sum` when it has it, else read back over the connection.
+/// Text-mode copies are converted, so they are not compared.
+#[allow(clippy::too_many_arguments)]
+fn verify_copies(
+    ssh: &SshSettings,
+    host: &telepad_core::config::HostEntry,
+    other: &mut dyn telepad_core::files::transfer::Remote,
+    direction: telepad_core::files::transfer::Direction,
+    items: &[telepad_core::files::transfer::Item],
+    copied: &HashMap<usize, String>,
+    opts: &telepad_core::files::transfer::Options,
+    cancel: &AtomicBool,
+) -> (usize, Vec<String>) {
+    use telepad_core::files::{checksum, transfer::Direction};
+    let mut pairs: Vec<checksum::Pair> = Vec::new();
+    let mut skipped = 0;
+    let mut keys: Vec<&usize> = copied.keys().collect();
+    keys.sort();
+    for i in keys {
+        let it = &items[*i];
+        let dst = &copied[i];
+        let name = it.src.rsplit(['/', '\\']).next().unwrap_or(&it.src);
+        if opts.text_for(name, it.size) {
+            skipped += 1;
+            continue;
+        }
+        pairs.push(match direction {
+            Direction::Upload => (it.label.clone(), it.src.clone(), dst.clone()),
+            Direction::Download => (it.label.clone(), dst.clone(), it.src.clone()),
+        });
+    }
+    let theirs: Vec<String> = pairs.iter().map(|p| p.2.clone()).collect();
+    let sums = if host.is_local() || theirs.is_empty() {
+        None
+    } else {
+        checksum::remote_many(ssh, host, &theirs, cancel)
+            .ok()
+            .flatten()
+    };
+    let mut problems = checksum::verify(&pairs, sums, other, cancel);
+    if skipped > 0 {
+        problems.push(format!(
+            "{skipped} text-mode file(s) not compared (their line ends changed)"
+        ));
+    }
+    (pairs.len(), problems)
 }
 
 /// Sends a transfer's events; bytes are summed and sent a few times a second.
@@ -1732,6 +1783,7 @@ impl Runtime {
                     FileWorker {
                         jobs,
                         cancels: HashMap::new(),
+                        pauses: HashMap::new(),
                         stop: stop.clone(),
                         host: host.clone(),
                         preview: None,
@@ -1966,6 +2018,7 @@ impl Runtime {
                 opts,
             } => {
                 let (ssh, cancel, host) = self.transfer_setup(id, tid)?;
+                let pause = self.pause_flag(id, tid);
                 let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
                 thread::spawn(move || {
                     let send = |m: Msg| {
@@ -1983,15 +2036,54 @@ impl Runtime {
                             return;
                         }
                     };
-                    let counts = transfer::run(
+                    let open = || open_remote(&ssh, &host);
+                    let ctl = transfer::Control {
+                        cancel: &cancel,
+                        pause: &pause,
+                    };
+                    // Copied files and the name each got (Keep both).
+                    let mut copied: HashMap<usize, String> = HashMap::new();
+                    let mut report = progress(id, tid, &send);
+                    let counts = transfer::run_many(
                         c.as_mut(),
+                        Some(&open),
                         direction,
                         &items,
                         &decisions,
                         &opts,
-                        &cancel,
-                        &mut progress(id, tid, &send),
+                        &ctl,
+                        &mut |e| {
+                            match &e {
+                                transfer::Event::Done(i, Ok(true)) => {
+                                    copied.entry(*i).or_insert_with(|| items[*i].dst.clone());
+                                }
+                                transfer::Event::Wrote(i, dst) => {
+                                    copied.insert(*i, dst.clone());
+                                }
+                                _ => {}
+                            }
+                            report(e)
+                        },
                     );
+                    drop(report);
+                    if opts.verify && !cancel.load(Ordering::Relaxed) {
+                        let (checked, problems) = verify_copies(
+                            &ssh,
+                            &host,
+                            c.as_mut(),
+                            direction,
+                            &items,
+                            &copied,
+                            &opts,
+                            &cancel,
+                        );
+                        send(fm(FmMsg::Verified {
+                            id,
+                            transfer: tid,
+                            checked,
+                            problems,
+                        }));
+                    }
                     let result = if cancel.load(Ordering::Relaxed) {
                         Err("Cancelled".to_string())
                     } else {
@@ -2039,6 +2131,7 @@ impl Runtime {
                 decisions,
             } => {
                 let (ssh, cancel, _) = self.transfer_setup(id, tid)?;
+                let pause = self.pause_flag(id, tid);
                 let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
                 thread::spawn(move || {
                     let send = |m: Msg| {
@@ -2048,6 +2141,7 @@ impl Runtime {
                     let result = open_remote(&ssh, &from)
                         .and_then(|a| open_remote(&ssh, &to).map(|b| (a, b)))
                         .map(|(mut a, mut b)| {
+                            let mut report = progress(id, tid, &send);
                             between::run(
                                 a.as_mut(),
                                 b.as_mut(),
@@ -2055,7 +2149,15 @@ impl Runtime {
                                 &items,
                                 &decisions,
                                 &cancel,
-                                &mut progress(id, tid, &send),
+                                // Paused: waits here, between chunks (#256).
+                                &mut |e| {
+                                    report(e);
+                                    while pause.load(Ordering::Relaxed)
+                                        && !cancel.load(Ordering::Relaxed)
+                                    {
+                                        thread::sleep(Duration::from_millis(100));
+                                    }
+                                },
                             )
                         });
                     let result = result.and_then(|o| {
@@ -2174,6 +2276,23 @@ impl Runtime {
             FmEffect::Cancel { id, transfer: tid } => {
                 if let Some(c) = self.files.get(&id).and_then(|w| w.cancels.get(&tid)) {
                     c.store(true, Ordering::Relaxed);
+                }
+                None
+            }
+            FmEffect::Pause {
+                id,
+                transfer: tid,
+                on,
+            } => {
+                if let Some(p) = self.files.get(&id).and_then(|w| w.pauses.get(&tid)) {
+                    p.store(on, Ordering::Relaxed);
+                }
+                None
+            }
+            FmEffect::Notify { title, body } => {
+                // Only when Telepad is not the window in front.
+                if !self.ctx.input(|i| i.focused) {
+                    let _ = telepad_core::platform::notify(&title, &body);
                 }
                 None
             }
@@ -2339,6 +2458,15 @@ impl Runtime {
             .or_insert_with(|| Arc::new(AtomicBool::new(false)))
             .clone();
         Some((ssh, flag, w.host.clone()))
+    }
+
+    /// The pause flag of a transfer (#256), clear when it starts.
+    fn pause_flag(&mut self, id: FmId, tid: u64) -> Arc<AtomicBool> {
+        let p = Arc::new(AtomicBool::new(false));
+        if let Some(w) = self.files.get_mut(&id) {
+            w.pauses.insert(tid, p.clone());
+        }
+        p
     }
 
     fn run_hostsync(&mut self, e: HsEffect) -> Option<Msg> {
