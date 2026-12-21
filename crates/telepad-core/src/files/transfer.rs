@@ -72,6 +72,8 @@ pub struct Found {
     pub link: bool,
     pub size: u64,
     pub mtime: Option<i64>,
+    /// Permission bits, where there are any.
+    pub perm: Option<u32>,
 }
 
 impl Remote for Sftp {
@@ -82,6 +84,7 @@ impl Remote for Sftp {
                 link: a.kind() == Kind::Link,
                 size: a.size.unwrap_or(0),
                 mtime: a.mtime.map(i64::from),
+                perm: a.perm.map(|p| p & 0o7777),
             })),
             Err(e) if e.starts_with("No such file") => Ok(None),
             Err(e) => Err(format!("{path}: {e}")),
@@ -186,6 +189,7 @@ impl Remote for ThisComputer {
                 link: m.file_type().is_symlink(),
                 size: m.len(),
                 mtime: mtime_of(&m),
+                perm: super::unix_mode(&m),
             })),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(format!("{path}: {e}")),

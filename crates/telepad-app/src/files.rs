@@ -17,7 +17,8 @@ use telepad_core::files::places::{Favorite, Places};
 use telepad_core::files::transfer::{
     Decision, Direction, Event, Item, Options, Source, TransferMode,
 };
-use telepad_core::files::{Entry, Kind, Space, local_join, local_parent, sftp};
+use telepad_core::files::undo::Change;
+use telepad_core::files::{Entry, Kind, Space, local_join, local_parent, sftp, trash};
 
 use telepad_core::history::{Entry as LogEntry, Kind as LogKind, Outcome as LogOutcome};
 
@@ -248,7 +249,21 @@ pub enum OpKind {
     Edit,
     /// The selected items into a folder created for them (#254).
     MoveToNew,
+    /// Shift+Del: not into this computer's Recycle Bin.
+    DeleteForever,
 }
+
+/// An operation that can be undone, or made again (#255).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Step {
+    pub side: Side,
+    /// As in the history: "Rename a.txt → b.txt".
+    pub label: String,
+    pub changes: Vec<Change>,
+}
+
+/// Steps kept for undo.
+const UNDO_MAX: usize = 50;
 
 /// Copied or cut items (#254), shared by all file windows.
 #[derive(Debug, Clone, PartialEq)]
@@ -294,6 +309,10 @@ pub enum DialogKind {
     Delete {
         items: Vec<Entry>,
         measure: Option<Result<Vec<Measure>, String>>,
+        /// Not into the Recycle Bin (always on a host).
+        forever: bool,
+        /// Why the Recycle Bin did not take them, one line per item.
+        refused: Vec<String>,
     },
     Properties {
         item: Entry,
@@ -341,6 +360,16 @@ pub enum FileOp {
     Delete {
         dir: String,
         items: Vec<Entry>,
+    },
+    /// Into this computer's Recycle Bin (#255).
+    Recycle {
+        dir: String,
+        items: Vec<Entry>,
+    },
+    /// Take the changes back, or make them again → [`FmMsg::Undone`].
+    Undo {
+        changes: Vec<Change>,
+        redo: bool,
     },
     Chmod {
         dir: String,
@@ -409,6 +438,12 @@ pub struct FileSession {
     pub opts: Options,
     /// The Synchronize dialog (#131).
     pub sync: Option<SyncView>,
+    /// Operations that can be undone, and those undone that can be made
+    /// again (#255), the last one at the end. Not kept after the window.
+    pub undo: Vec<Step>,
+    pub redo: Vec<Step>,
+    /// The step being undone or (`true`) made again.
+    pub undoing: Option<(Step, bool)>,
     next_transfer: u64,
 }
 
@@ -1046,6 +1081,14 @@ pub enum FmMsg {
         side: Side,
         result: Result<(Report, Option<String>), String>,
     },
+    /// Take the last operation back.
+    Undo(FmId),
+    /// Make the operation undone last again.
+    Redo(FmId),
+    Undone {
+        id: FmId,
+        result: Result<Report, String>,
+    },
     /// Copy the full paths of the selection (or of the folder) to the clipboard.
     CopyPath {
         id: FmId,
@@ -1634,6 +1677,8 @@ pub fn update(
     let d = drafts.entry(id).or_default();
     // A copy or move between two computers ended: its ends.
     let mut moved: Option<(Between, LogEntry)> = None;
+    // Every pane of this computer is listed again.
+    let mut again: Option<String> = None;
     match msg {
         FmMsg::Open(_)
         | FmMsg::Restore { .. }
@@ -2056,6 +2101,18 @@ pub fn update(
         FmMsg::Relocated {
             transfer, outcome, ..
         } => {
+            let side = s.transfer(transfer).map(|t| match t.direction {
+                Direction::Upload => Side::Remote,
+                Direction::Download => Side::Local,
+            });
+            // A move inside one file system can be taken back.
+            if let Some(side) = side.filter(|_| !outcome.renamed.is_empty()) {
+                let label = match &outcome.renamed[..] {
+                    [c] => format!("Move {}", folder_name(s.local_side(side), c.path())),
+                    v => format!("Move {} items", v.len()),
+                };
+                remember(s, side, label, outcome.renamed);
+            }
             if let Some(t) = s.transfer_mut(transfer) {
                 let why = "the folder stays: not everything in it was moved";
                 t.errors
@@ -2228,8 +2285,64 @@ pub fn update(
                 }
             }
         }
+        FmMsg::Undo(_) | FmMsg::Redo(_) => {
+            let redo = matches!(msg, FmMsg::Redo(_));
+            if s.status != Status::Ready || s.undoing.is_some() || s.dialog.is_some() {
+                return fx;
+            }
+            let step = if redo { s.redo.pop() } else { s.undo.pop() };
+            if let Some(step) = step {
+                s.op_errors.clear();
+                fx.push(FmEffect::Op {
+                    id,
+                    side: step.side,
+                    op: FileOp::Undo {
+                        changes: step.changes.clone(),
+                        redo,
+                    },
+                });
+                s.undoing = Some((step, redo));
+            }
+        }
+        FmMsg::Undone { result, .. } => {
+            let Some((step, redo)) = s.undoing.take() else {
+                return fx;
+            };
+            let what = if redo { "Redo" } else { "Undo" };
+            let detail: Vec<String> = step.changes.iter().map(|c| c.path().to_string()).collect();
+            let (changes, errors) = match result {
+                Ok(r) => (r.changes, r.errors),
+                Err(e) => (vec![], vec![e]),
+            };
+            let outcome = if errors.is_empty() {
+                LogOutcome::Done
+            } else {
+                LogOutcome::Failed
+            };
+            let e = file_entry(
+                s,
+                LogKind::FileOp,
+                side_label(step.side, &format!("{what}: {}", step.label)),
+                detail.join("\n"),
+                outcome,
+                errors.join("\n"),
+            );
+            log(s, &mut fx, e);
+            // What was refused is not tried again.
+            if !changes.is_empty() {
+                let to = if redo { &mut s.undo } else { &mut s.redo };
+                to.push(Step { changes, ..step });
+            }
+            s.op_errors = errors
+                .into_iter()
+                .map(|e| format!("{what} refused — {e}"))
+                .collect();
+            again = Some(place_key(s, step.side).to_string());
+        }
         FmMsg::OpDone { side, result, .. } => {
             let path = s.pane(side).path.clone();
+            let mut label = String::new();
+            let local = s.local_side(side);
             if let Some(dl) = s.dialog.as_ref().filter(|dl| dl.side == side) {
                 let (title, detail) = op_text(dl, s.local_side(dl.side), &d.name, d.mode);
                 let (outcome, error) = match &result {
@@ -2237,6 +2350,7 @@ pub fn update(
                     Ok((r, _)) => (LogOutcome::Failed, r.errors.join("\n")),
                     Err(e) => (LogOutcome::Failed, e.clone()),
                 };
+                label = title.clone();
                 if !matches!(dl.kind, DialogKind::Properties { .. }) {
                     let e = file_entry(
                         s,
@@ -2253,6 +2367,28 @@ pub fn update(
                 Ok((report, select)) => {
                     s.dialog = None;
                     s.op_errors = report.errors;
+                    remember(s, side, label, report.changes);
+                    if !report.refused.is_empty() {
+                        // The Recycle Bin did not take them: for good, or not.
+                        let line = |(e, why): &(Entry, String)| format!("{}: {why}", e.name);
+                        let refused = report.refused.iter().map(line).collect();
+                        let items: Vec<Entry> =
+                            report.refused.into_iter().map(|(e, _)| e).collect();
+                        let measure = measured(&mut fx, id, side, &path, &items);
+                        debug_assert!(local);
+                        s.dialog = Some(Dialog {
+                            side,
+                            dir: path.clone(),
+                            kind: DialogKind::Delete {
+                                items,
+                                measure,
+                                forever: true,
+                                refused,
+                            },
+                            error: None,
+                            busy: false,
+                        });
+                    }
                     d.selected_mut(side).clear();
                     if let Some(n) = select {
                         d.select_one(side, &n);
@@ -2413,7 +2549,36 @@ pub fn update(
     if let Some((b, e)) = moved {
         after_between(sessions, drafts, pos, &b, e, &mut fx);
     }
+    if let Some(alias) = again {
+        for s in sessions.iter_mut().filter(|s| s.status == Status::Ready) {
+            let Some(d) = drafts.get_mut(&s.id) else {
+                continue;
+            };
+            for side in [Side::Local, Side::Remote] {
+                if place_key(s, side) == alias {
+                    let p = s.pane(side).path.clone();
+                    list(&mut fx, s, d, side, p);
+                }
+            }
+        }
+    }
     fx
+}
+
+/// Keep an operation for undo; what was undone before cannot be redone then.
+fn remember(s: &mut FileSession, side: Side, label: String, changes: Vec<Change>) {
+    if changes.is_empty() {
+        return;
+    }
+    s.redo.clear();
+    s.undo.push(Step {
+        side,
+        label,
+        changes,
+    });
+    if s.undo.len() > UNDO_MAX {
+        s.undo.remove(0);
+    }
 }
 
 fn lines(text: &str) -> impl Iterator<Item = &str> {
@@ -2831,7 +2996,9 @@ pub fn op_blocked(s: &FileSession, sel: usize, side: Side, op: OpKind) -> Option
         OpKind::NewFolder | OpKind::NewFile => None,
         OpKind::Rename | OpKind::Properties if sel != 1 => Some("Select one item"),
         OpKind::Edit if sel != 1 => Some("Select one file"),
-        OpKind::Delete | OpKind::MoveToNew if sel == 0 => Some("Select items first"),
+        OpKind::Delete | OpKind::DeleteForever | OpKind::MoveToNew if sel == 0 => {
+            Some("Select items first")
+        }
         OpKind::Permissions if s.local_side(side) => Some("Host side only"),
         OpKind::Permissions if sel == 0 => Some("Select items first"),
         _ => None,
@@ -2857,6 +3024,22 @@ fn selected_entries(s: &FileSession, d: &FileDraft, side: Side) -> Vec<Entry> {
         .filter(|e| sel.contains(&e.name))
         .cloned()
         .collect()
+}
+
+/// Files and bytes of each item; folders are counted on the worker, files
+/// are known already.
+fn measured(
+    fx: &mut Vec<FmEffect>,
+    id: FmId,
+    side: Side,
+    dir: &str,
+    items: &[Entry],
+) -> Option<Result<Vec<Measure>, String>> {
+    if items.iter().any(|e| e.kind == Kind::Dir) {
+        measure_op(fx, id, side, dir, items);
+        return None;
+    }
+    Some(Ok(items.iter().map(file_measure).collect()))
 }
 
 fn measure_op(fx: &mut Vec<FmEffect>, id: FmId, side: Side, dir: &str, items: &[Entry]) {
@@ -2907,15 +3090,14 @@ fn ask(s: &mut FileSession, d: &mut FileDraft, side: Side, op: OpKind, fx: &mut 
                 from: items[0].name.clone(),
             }
         }
-        OpKind::Delete => {
-            // Folders are counted on the worker; files are known already.
-            let measure = if items.iter().any(|e| e.kind == Kind::Dir) {
-                measure_op(fx, id, side, &dir, &items);
-                None
-            } else {
-                Some(Ok(items.iter().map(file_measure).collect()))
-            };
-            DialogKind::Delete { items, measure }
+        OpKind::Delete | OpKind::DeleteForever => {
+            let measure = measured(fx, id, side, &dir, &items);
+            DialogKind::Delete {
+                items,
+                measure,
+                forever: op == OpKind::DeleteForever || !s.local_side(side),
+                refused: vec![],
+            }
         }
         OpKind::Properties => {
             let item = items[0].clone();
@@ -3002,7 +3184,11 @@ fn confirm(s: &mut FileSession, d: &FileDraft, fx: &mut Vec<FmEffect>) {
                 to: name.clone(),
             })
         }
-        DialogKind::Delete { items, .. } => Some(FileOp::Delete { dir, items }),
+        DialogKind::Delete { items, forever, .. } => Some(if forever {
+            FileOp::Delete { dir, items }
+        } else {
+            FileOp::Recycle { dir, items }
+        }),
         DialogKind::Permissions { items } => match parse_mode(&d.mode_text) {
             Some(mode) => Some(FileOp::Chmod {
                 dir,
@@ -3038,7 +3224,7 @@ fn msg_id(m: &FmMsg) -> FmId {
     use FmMsg::*;
     match m {
         Open(_) | Restore { .. } | OpenFile { .. } | PlacesLoaded { .. } => 0,
-        SaveFavorites(id) => *id,
+        SaveFavorites(id) | Undo(id) | Redo(id) | Undone { id, .. } => *id,
         Discard(id) | Background(id) | HistoryClear(id) | HistoryExport(id) => *id,
         HistoryLoaded { id, .. } | HistoryOpenFolder { id, .. } => *id,
         Connected { id, .. }
@@ -3241,8 +3427,17 @@ fn op_text(dl: &Dialog, local: bool, name: &str, mode: u32) -> (String, String) 
             format!("Rename {from} → {}", name.trim()),
             format!("{}\n→ {}", at(from), at(name.trim())),
         ),
-        DialogKind::Delete { items, .. } => {
-            (format!("Delete {} item(s)", items.len()), names(items))
+        DialogKind::Delete { items, forever, .. } => {
+            let place = if *forever {
+                String::new()
+            } else {
+                format!(" to the {}", trash::NAME)
+            };
+            let title = match &items[..] {
+                [e] => format!("Delete {}{place}", e.name),
+                v => format!("Delete {} item(s){place}", v.len()),
+            };
+            (title, names(items))
         }
         DialogKind::Permissions { items } => (
             format!("Permissions {:o} on {} item(s)", mode, items.len()),

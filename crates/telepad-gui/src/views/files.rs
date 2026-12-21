@@ -352,6 +352,7 @@ fn window(
                     send(out, FmMsg::OptionsOpen(id));
                 }
             });
+            undo_buttons(ui, s, out);
             match &s.rsync {
                 Some(Ok(())) => {
                     ui.checkbox(&mut d.use_rsync, "Use rsync").on_hover_text(
@@ -428,6 +429,44 @@ fn window(
             }
         });
     });
+}
+
+/// Undo and Redo name what they will do (#255).
+fn undo_buttons(ui: &mut egui::Ui, s: &FileSession, out: &mut Vec<Msg>) {
+    let id = s.id;
+    if let Some((step, redo)) = &s.undoing {
+        ui.spinner();
+        let what = if *redo { "Redo" } else { "Undo" };
+        ui.label(format!("{what}: {}…", step.label));
+        return;
+    }
+    let short = |t: &str| {
+        if t.chars().count() > 32 {
+            format!("{}…", t.chars().take(31).collect::<String>())
+        } else {
+            t.to_string()
+        }
+    };
+    for (steps, what, key, msg) in [
+        (&s.undo, "Undo", "Ctrl+Z", FmMsg::Undo(id)),
+        (&s.redo, "Redo", "Ctrl+Y", FmMsg::Redo(id)),
+    ] {
+        // Redo only shows after an undo.
+        let Some(step) = steps.last() else {
+            continue;
+        };
+        let icon = if what == "Undo" {
+            icons::UNDO
+        } else {
+            icons::REFRESH
+        };
+        let r = ui
+            .button(il(icon, &format!("{what}: {}", short(&step.label))))
+            .on_hover_text(format!("{what}: {} ({key})", step.label));
+        if r.clicked() {
+            send(out, msg);
+        }
+    }
 }
 
 type Marks = std::collections::BTreeMap<String, Diff>;
@@ -614,6 +653,11 @@ fn list_keys(
             (Key::F4, false, false, false) => ask(OpKind::Edit, out),
             (Key::F2, false, false, false) => ask(OpKind::Rename, out),
             (Key::Delete, false, false, false) => ask(OpKind::Delete, out),
+            (Key::Delete, false, false, true) => ask(OpKind::DeleteForever, out),
+            (Key::Z, true, false, false) if !repeat => send(out, FmMsg::Undo(id)),
+            (Key::Y, true, false, false) | (Key::Z, true, false, true) if !repeat => {
+                send(out, FmMsg::Redo(id));
+            }
             _ => {}
         }
     }
@@ -1776,7 +1820,7 @@ fn ops_for(side: Side) -> Vec<(OpKind, &'static str, &'static str, &'static str)
             OpKind::Delete,
             icons::TRASH,
             "Delete",
-            "Delete the selected items (Del)",
+            "Delete the selected items (Del); Shift+Del: for good",
         ),
         (
             OpKind::Properties,
@@ -2010,8 +2054,15 @@ fn dialog(ui: &mut egui::Ui, s: &FileSession, d: &mut FileDraft, out: &mut Vec<M
                 }
                 ok = ok.or(buttons(ui, dl.busy, button, false));
             }
-            DialogKind::Delete { items, measure } => {
-                ui.heading(il(icons::TRASH, &format!("Delete {} item(s)?", items.len())));
+            DialogKind::Delete { items, measure, forever, refused } => {
+                let bin = telepad_core::files::trash::NAME;
+                let n = items.len();
+                let title = match (refused.is_empty(), *forever) {
+                    (false, _) => format!("{n} item(s) cannot go to the {bin}"),
+                    (_, true) => format!("Delete {n} item(s) for good?"),
+                    _ => format!("Move {n} item(s) to the {bin}?"),
+                };
+                ui.heading(il(icons::TRASH, &title));
                 ui.label(format!("in {} on {place}", dl.dir));
                 egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
                     egui::Grid::new(("files-del", id)).num_columns(2).spacing([16.0, 2.0]).show(ui, |ui| {
@@ -2033,20 +2084,21 @@ fn dialog(ui: &mut egui::Ui, s: &FileSession, d: &mut FileDraft, out: &mut Vec<M
                     let more = if m.iter().any(|x| x.partial) { "at least " } else { "" };
                     ui.strong(format!("Total: {more}{files} file(s), {}", human_size(bytes)));
                 }
-                ui.colored_label(
-                    red(),
-                    match dl.side {
-                        Side::Remote => format!(
-                            "{} There is no recycle bin on {place}: this cannot be undone.",
-                            icons::WARNING
-                        ),
-                        Side::Local => format!(
-                            "{} The files are deleted, not moved to the recycle bin: this cannot be undone.",
-                            icons::WARNING
-                        ),
-                    },
-                );
-                ok = buttons(ui, dl.busy, "Delete", true);
+                for line in refused {
+                    ui.label(RichText::new(line).small());
+                }
+                if *forever {
+                    let why = if s.local_side(dl.side) {
+                        "They are deleted for good: this cannot be undone.".to_string()
+                    } else {
+                        format!("There is no recycle bin on {place}: this cannot be undone.")
+                    };
+                    ui.colored_label(red(), format!("{} {why}", icons::WARNING));
+                } else if telepad_core::files::trash::CAN_RESTORE {
+                    ui.label(RichText::new("Undo brings them back (Ctrl+Z).").weak());
+                }
+                let button = if *forever { "Delete for good" } else { "Delete" };
+                ok = buttons(ui, dl.busy, button, true);
             }
             DialogKind::MoveFolders(r) => {
                 ui.heading(format!("Move {} item(s)?", r.sources.len()));
@@ -2635,8 +2687,12 @@ mod tests {
                 repeat: false,
                 modifiers,
             };
+            let mut up = e.clone();
+            if let Event::Key { pressed, .. } = &mut up {
+                *pressed = false;
+            }
             let out = self.frame(vec![Event::ModifiersChanged(modifiers), e]);
-            self.frame(vec![Event::ModifiersChanged(Modifiers::NONE)]);
+            self.frame(vec![up, Event::ModifiersChanged(Modifiers::NONE)]);
             out
         }
 
@@ -3039,5 +3095,19 @@ mod tests {
         }
         let m = w.frame(vec![Event::PointerMoved(docs)]);
         assert!(m.is_empty() && w.frame(vec![]).is_empty());
+    }
+
+    #[test]
+    fn undo_keys_and_buttons() {
+        let ctrl = Modifiers::COMMAND;
+        let mut w = Win::new();
+        assert!(matches!(&w.press(Key::Z, ctrl)[..], [FmMsg::Undo(7)]));
+        assert!(matches!(&w.press(Key::Y, ctrl)[..], [FmMsg::Redo(7)]));
+        let m = w.press(Key::Z, ctrl | Modifiers::SHIFT);
+        assert!(matches!(&m[..], [FmMsg::Redo(7)]), "{m:?}");
+        w.press(Key::End, Modifiers::NONE);
+        let m = w.press(Key::Delete, Modifiers::SHIFT);
+        let forever = OpKind::DeleteForever;
+        assert!(matches!(&m[..], [FmMsg::Ask { op, .. }] if *op == forever));
     }
 }

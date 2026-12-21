@@ -6,7 +6,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::sftp::{Attrs, Sftp};
-use super::{Entry, Kind, list_local, local_join};
+use super::transfer::{Found, Remote, ThisComputer};
+use super::undo::Change;
+use super::{Entry, Kind, list_local, local_join, trash};
 
 /// Stop walking a folder tree after this many entries.
 pub const MAX_WALK: usize = 100_000;
@@ -17,6 +19,10 @@ pub struct Report {
     pub done: usize,
     /// `path: reason`, one per failed item.
     pub errors: Vec<String>,
+    /// What can be undone (#255).
+    pub changes: Vec<Change>,
+    /// Items the Recycle Bin did not take, and why: they are still there.
+    pub refused: Vec<(Entry, String)>,
 }
 
 /// Size of one item: files and folders inside, total bytes.
@@ -34,6 +40,8 @@ pub trait Fs {
     fn list(&mut self, dir: &str) -> Result<Vec<Entry>, String>;
     fn join(&self, dir: &str, name: &str) -> String;
     fn exists(&mut self, path: &str) -> bool;
+    /// The item itself, links not followed; `Ok(None)`: nothing there.
+    fn probe(&mut self, path: &str) -> Result<Option<Found>, String>;
     fn mkdir(&mut self, path: &str) -> Result<(), String>;
     /// Create an empty file; fails when it exists.
     fn create(&mut self, path: &str) -> Result<(), String>;
@@ -79,36 +87,59 @@ pub fn check_name(name: &str, local: bool) -> Result<(), String> {
     Ok(())
 }
 
-pub fn new_folder(fs: &mut dyn Fs, dir: &str, name: &str, local: bool) -> Result<String, String> {
+pub fn new_folder(
+    fs: &mut dyn Fs,
+    dir: &str,
+    name: &str,
+    local: bool,
+) -> Result<Vec<Change>, String> {
     check_name(name, local)?;
     let p = fs.join(dir, name);
     if fs.exists(&p) {
         return Err(format!("{name} already exists"));
     }
-    fs.mkdir(&p).map(|()| p)
+    fs.mkdir(&p).map(|()| vec![Change::CreatedFolder(p)])
 }
 
-pub fn new_file(fs: &mut dyn Fs, dir: &str, name: &str, local: bool) -> Result<String, String> {
+pub fn new_file(
+    fs: &mut dyn Fs,
+    dir: &str,
+    name: &str,
+    local: bool,
+) -> Result<Vec<Change>, String> {
     check_name(name, local)?;
     let p = fs.join(dir, name);
     if fs.exists(&p) {
         return Err(format!("{name} already exists"));
     }
-    fs.create(&p).map(|()| p)
+    fs.create(&p).map(|()| vec![Change::CreatedFile(p)])
 }
 
 /// Rename inside one folder; never replaces another file.
-pub fn rename(fs: &mut dyn Fs, dir: &str, from: &str, to: &str, local: bool) -> Result<(), String> {
+pub fn rename(
+    fs: &mut dyn Fs,
+    dir: &str,
+    from: &str,
+    to: &str,
+    local: bool,
+) -> Result<Vec<Change>, String> {
     check_name(to, local)?;
     if from == to {
-        return Ok(());
+        return Ok(vec![]);
     }
     let (a, b) = (fs.join(dir, from), fs.join(dir, to));
     let same = fs.case_insensitive() && from.to_lowercase() == to.to_lowercase();
     if !same && fs.exists(&b) {
         return Err(format!("{to} already exists"));
     }
-    fs.rename(&a, &b)
+    renamed(fs, a, b).map(|c| vec![c])
+}
+
+/// Rename, and note how the item looks after it for undo.
+pub(super) fn renamed(fs: &mut dyn Fs, from: String, to: String) -> Result<Change, String> {
+    fs.rename(&from, &to)?;
+    let as_left = fs.probe(&to).ok().flatten();
+    Ok(Change::Renamed { from, to, as_left })
 }
 
 /// Create a folder in `dir` and rename the items of `dir` into it (#254).
@@ -119,18 +150,25 @@ pub fn move_into_new(
     items: &[String],
     local: bool,
 ) -> Result<Report, String> {
-    let to = new_folder(fs, dir, name, local)?;
-    let mut r = Report::default();
+    let mut r = Report {
+        changes: new_folder(fs, dir, name, local)?,
+        ..Default::default()
+    };
+    let to = fs.join(dir, name);
     for n in items {
         let (a, b) = (fs.join(dir, n), fs.join(&to, n));
-        match fs.rename(&a, &b) {
-            Ok(()) => r.done += 1,
+        match renamed(fs, a.clone(), b) {
+            Ok(c) => {
+                r.done += 1;
+                r.changes.push(c);
+            }
             Err(e) => r.errors.push(format!("{a}: {e}")),
         }
     }
     if r.done == 0 {
         // Nothing went in: no empty folder is left.
         let _ = fs.rmdir(&to);
+        r.changes.clear();
     }
     Ok(r)
 }
@@ -181,6 +219,29 @@ fn walk_measure(
         }
         Err(_) => m.partial = true,
     }
+}
+
+/// Put the items of `dir` on this computer into the Recycle Bin (#255).
+/// What it does not take stays, in [`Report::refused`].
+pub fn recycle(fs: &mut dyn Fs, dir: &str, items: &[Entry], cancel: &AtomicBool) -> Report {
+    let mut r = Report::default();
+    for e in items {
+        if cancel.load(Ordering::Relaxed) {
+            r.errors.push("Cancelled".into());
+            break;
+        }
+        let path = fs.join(dir, &e.name);
+        match trash::put(&path) {
+            Ok(bin) => {
+                r.done += 1;
+                if trash::CAN_RESTORE {
+                    r.changes.push(Change::Binned { path, bin });
+                }
+            }
+            Err(why) => r.refused.push((e.clone(), why)),
+        }
+    }
+    r
 }
 
 /// Delete the items of `dir` (folders with everything in them). Links are
@@ -289,14 +350,22 @@ pub fn chmod(
         if recursive && real_dir(e) {
             chmod_inside(fs, &p, mode, &mut r, cancel);
         }
-        set_mode(fs, &p, mode & 0o7777, &mut r);
+        set_mode(fs, &p, e.perm, mode & 0o7777, &mut r);
     }
     r
 }
 
-fn set_mode(fs: &mut dyn Fs, path: &str, mode: u32, r: &mut Report) {
+fn set_mode(fs: &mut dyn Fs, path: &str, old: Option<u32>, mode: u32, r: &mut Report) {
     match fs.chmod(path, mode) {
-        Ok(()) => r.done += 1,
+        Ok(()) => {
+            r.done += 1;
+            let old = old.map(|o| o & 0o7777).filter(|o| *o != mode);
+            r.changes.extend(old.map(|old| Change::Mode {
+                path: path.to_string(),
+                old,
+                new: mode,
+            }));
+        }
         Err(err) => r.errors.push(format!("{path}: {err}")),
     }
 }
@@ -320,9 +389,9 @@ fn chmod_inside(fs: &mut dyn Fs, dir: &str, mode: u32, r: &mut Report, cancel: &
         let p = fs.join(dir, &c.name);
         if real_dir(&c) {
             chmod_inside(fs, &p, mode, r, cancel);
-            set_mode(fs, &p, dir_mode(mode), r);
+            set_mode(fs, &p, c.perm, dir_mode(mode), r);
         } else {
-            set_mode(fs, &p, file_mode(mode, c.perm), r);
+            set_mode(fs, &p, c.perm, file_mode(mode, c.perm), r);
         }
     }
 }
@@ -339,6 +408,9 @@ impl Fs for LocalFs {
     }
     fn exists(&mut self, path: &str) -> bool {
         std::fs::symlink_metadata(path).is_ok()
+    }
+    fn probe(&mut self, path: &str) -> Result<Option<Found>, String> {
+        Remote::probe(&mut ThisComputer, path)
     }
     fn mkdir(&mut self, path: &str) -> Result<(), String> {
         std::fs::create_dir(path).map_err(|e| e.to_string())
@@ -391,6 +463,9 @@ impl Fs for Sftp {
     }
     fn exists(&mut self, path: &str) -> bool {
         self.lstat(path).is_ok()
+    }
+    fn probe(&mut self, path: &str) -> Result<Option<Found>, String> {
+        Remote::probe(self, path)
     }
     fn mkdir(&mut self, path: &str) -> Result<(), String> {
         Sftp::mkdir(self, path, None)
@@ -487,15 +562,16 @@ mod tests {
         let mut fs = LocalFs;
         let cancel = AtomicBool::new(false);
 
-        let f = new_folder(&mut fs, &dir, "my 'site' ü", true).unwrap();
+        new_folder(&mut fs, &dir, "my 'site' ü", true).unwrap();
+        let f = fs.join(&dir, "my 'site' ü");
         assert!(std::path::Path::new(&f).is_dir());
         assert!(
             new_folder(&mut fs, &dir, "my 'site' ü", true)
                 .unwrap_err()
                 .contains("exists")
         );
-        let n = new_file(&mut fs, &f, "note one.txt", true).unwrap();
-        std::fs::write(&n, b"made-up").unwrap();
+        new_file(&mut fs, &f, "note one.txt", true).unwrap();
+        std::fs::write(fs.join(&f, "note one.txt"), b"made-up").unwrap();
         assert!(new_file(&mut fs, &f, "note one.txt", true).is_err());
         assert!(new_folder(&mut fs, &dir, "..", true).is_err());
         std::fs::create_dir(std::path::Path::new(&f).join("img")).unwrap();
@@ -533,7 +609,7 @@ mod tests {
             r,
             Report {
                 done: 2,
-                errors: vec![]
+                ..Default::default()
             }
         );
         assert!(fs.list(&dir).unwrap().is_empty());

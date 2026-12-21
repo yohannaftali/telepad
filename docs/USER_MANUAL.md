@@ -1744,10 +1744,13 @@ all** and **Invert selection**.
   dot). The reason appears in the dialog, which stays open so you can fix the name; so does
   *… already exists*.
 - **Delete** asks once, listing every item with its size; for a folder it counts what is
-  inside (*2.4 MiB in 12 file(s) and 3 subfolder(s)*), then shows the total. It says that the
-  delete cannot be undone: the host has no recycle bin, and on this computer the files are
-  deleted, not moved to the Recycle Bin. Links are removed themselves; what they point to
-  is never touched.
+  inside (*2.4 MiB in 12 file(s) and 3 subfolder(s)*), then shows the total. Links are removed
+  themselves; what they point to is never touched.
+  - On this computer the items go to the **Recycle Bin** (the Trash on macOS and Linux). When it
+    does not take one (a network drive, too large), the item stays, Telepad says why and asks
+    before deleting it for good. **Shift+Del** deletes for good right away, after asking.
+  - On a host there is no recycle bin: a delete there cannot be undone, and the dialog says so.
+    The deletes of **Synchronize** are for good on both sides.
 - **Permissions…** (host side, one or more items): the current mode as checkboxes (owner /
   group / others × read / write / execute) and as an octal number (`644`, `2775`); either
   one updates the other. **Also everything inside the folders** applies it to what is
@@ -1755,6 +1758,13 @@ all** and **Invert selection**.
   files get its read / write bits, keep *x* only if they already had it, and never get
   setuid / setgid / sticky. Links are not changed. The permissions column shows setuid /
   setgid / sticky as `s` / `t`, like `ls -l`.
+- **Undo** and **Redo** (Ctrl+Z / Ctrl+Y) in the top bar name what they will take back or do again:
+  rename, new folder or file, permissions, moves inside one drive or file system, and deletes
+  into the Recycle Bin (on macOS use **Put Back** in the Finder). Before anything changes, Telepad
+  looks at the item: if it was changed since, if its old name is taken, or if a new folder is no
+  longer empty, it refuses and says why. Nothing is ever replaced. Copies, moves to another drive
+  or computer, and deletes for good cannot be undone. The list belongs to the open window: closing
+  it forgets it. Every undo is in the history.
 - **Errors**: when some items cannot be deleted or changed (for example *Permission
   denied*), the others are still done and a red list at the top of the window names each
   failed item; **Dismiss** hides it.
@@ -1820,6 +1830,8 @@ open, they do nothing to the files. On macOS use Cmd for Ctrl.
 | Ctrl+D | Duplicate |
 | F6, Ctrl+R | Refresh |
 | F2 / F4 / Del | Rename / edit / delete |
+| Shift+Del | Delete for good, not into the Recycle Bin |
+| Ctrl+Z / Ctrl+Y | Undo / redo the last operation |
 | F7, Ctrl+Shift+N | New folder |
 | Alt+Enter | Properties |
 | Ctrl+Shift+C | Copy the path |

@@ -238,6 +238,7 @@ fn file_operations_and_editor_saves_are_logged() {
                 Report {
                     done: 1,
                     errors: vec![],
+                    ..Default::default()
                 },
                 Some("backup".into()),
             )),

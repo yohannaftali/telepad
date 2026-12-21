@@ -46,6 +46,9 @@ sha2.workspace = true
 sha2_010 = { version = "0.10", package = "sha2" }
 ssh-key = { version = "0.6", features = ["std", "ed25519", "p256", "p384", "rsa", "encryption", "getrandom"] }
 thiserror.workspace = true
+# Recycle Bin / Trash (#255), only used in files/trash.rs. The last release:
+# upstream is no longer maintained (see docs/DEPENDENCIES.md).
+trash = "5.4.2"
 ttf-parser = "0.25.1"
 ureq.workspace = true
 zeroize = "1"

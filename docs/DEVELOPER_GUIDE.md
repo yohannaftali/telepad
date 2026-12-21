@@ -192,6 +192,8 @@ more here than in a small egui app.
   a focusable widget behind the table (`views/files.rs`: `list_id`, `keys_for`, `list_keys`)
   and `set_focus_lock_filter`. `keys_for` decides when the keys are live: top window, no
   dialog, modal or menu, no text field with the focus.
+- **A new file operation** reports what it did as `files::undo::Change`s in its `Report`; with that
+  Undo and Redo work without more code (#255). An operation without changes is not offered.
 - **Files from outside** (#254). `views/files.rs: outside_events` runs once a frame: winit gives
   no position with dropped files, so they wait for the pointer's next move; and egui sends no
   event for Ctrl+V when the clipboard holds files, only the release of the V.

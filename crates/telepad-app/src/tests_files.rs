@@ -826,7 +826,7 @@ fn delete_counts_folders_first_and_reports_per_item_errors() {
         },
     );
     match &fs(&s).dialog.as_ref().unwrap().kind {
-        DialogKind::Delete { items, measure } => {
+        DialogKind::Delete { items, measure, .. } => {
             assert_eq!(items.len(), 2);
             assert_eq!(measure, &Some(Ok(counted)));
         }
@@ -835,7 +835,7 @@ fn delete_counts_folders_first_and_reports_per_item_errors() {
     let fx = send(&mut s, FmMsg::Confirm(id));
     assert!(matches!(
         &ops_of(&fx)[..],
-        [(Side::Local, FileOp::Delete { dir, items })] if dir == "/home/me" && items.len() == 2
+        [(Side::Local, FileOp::Recycle { dir, items })] if dir == "/home/me" && items.len() == 2
     ));
 
     let fx = send(
@@ -847,6 +847,7 @@ fn delete_counts_folders_first_and_reports_per_item_errors() {
                 Report {
                     done: 1,
                     errors: vec!["/home/me/site/x: Permission denied".into()],
+                    ..Default::default()
                 },
                 None,
             )),
@@ -1944,4 +1945,206 @@ fn items_move_between_the_windows_of_two_hosts() {
         );
         assert_eq!(f.history.last().unwrap().host, f.host.alias);
     }
+}
+
+fn renamed(from: &str, to: &str) -> telepad_core::files::undo::Change {
+    telepad_core::files::undo::Change::Renamed {
+        from: from.into(),
+        to: to.into(),
+        as_left: None,
+    }
+}
+
+fn report(changes: Vec<telepad_core::files::undo::Change>) -> telepad_core::files::ops::Report {
+    telepad_core::files::ops::Report {
+        done: changes.len(),
+        changes,
+        ..Default::default()
+    }
+}
+
+/// Rename notes.txt on the host, as far as its answer.
+fn rename_done(s: &mut State, id: FmId, to: &str) {
+    let side = Side::Remote;
+    select(s, side, &["notes.txt"]);
+    let op = OpKind::Rename;
+    send(s, FmMsg::Ask { id, side, op });
+    draft(s).name = to.into();
+    send(s, FmMsg::Confirm(id));
+    let c = renamed("/home/ops/notes.txt", &format!("/home/ops/{to}"));
+    let result = Ok((report(vec![c]), Some(to.to_string())));
+    send(s, FmMsg::OpDone { id, side, result });
+}
+
+#[test]
+fn operations_are_undone_and_made_again_by_name() {
+    let (mut s, id) = opened(Mode::Sftp);
+    let side = Side::Remote;
+    assert!(send(&mut s, FmMsg::Undo(id)).is_empty(), "nothing yet");
+    rename_done(&mut s, id, "old.txt");
+    assert_eq!(fs(&s).undo[0].label, "Rename notes.txt → old.txt");
+    let fx = send(&mut s, FmMsg::Undo(id));
+    let [
+        FmEffect::Op {
+            side: Side::Remote,
+            op: FileOp::Undo {
+                changes,
+                redo: false,
+            },
+            ..
+        },
+    ] = &fx[..]
+    else {
+        panic!("{fx:?}")
+    };
+    let changes = changes.clone();
+    assert!(send(&mut s, FmMsg::Undo(id)).is_empty(), "one at a time");
+    let result = Ok(report(changes));
+    let fx = send(&mut s, FmMsg::Undone { id, result });
+    assert_eq!(lists(&fx), ["/home/ops"], "the host's pane again");
+    let h = fs(&s).history.last().unwrap();
+    assert_eq!(h.title, "Undo: Rename notes.txt → old.txt");
+    assert!(fs(&s).undo.is_empty() && fs(&s).redo.len() == 1);
+    // Made again, it can be undone again.
+    let fx = send(&mut s, FmMsg::Redo(id));
+    assert!(matches!(
+        &fx[..],
+        [FmEffect::Op {
+            op: FileOp::Undo { redo: true, .. },
+            ..
+        }]
+    ));
+    let result = Ok(report(vec![renamed("/a", "/b")]));
+    send(&mut s, FmMsg::Undone { id, result });
+    assert!(fs(&s).undo.len() == 1 && fs(&s).redo.is_empty());
+
+    // Refused: said why, written down, and not offered again.
+    send(&mut s, FmMsg::Undo(id));
+    let result = Ok(telepad_core::files::ops::Report {
+        errors: vec!["/home/ops/old.txt: it was changed since".into()],
+        ..Default::default()
+    });
+    send(&mut s, FmMsg::Undone { id, result });
+    assert!(fs(&s).op_errors[0].starts_with("Undo refused"));
+    assert!(fs(&s).undo.is_empty() && fs(&s).redo.is_empty());
+    assert!(
+        fs(&s)
+            .history
+            .last()
+            .unwrap()
+            .error
+            .contains("changed since")
+    );
+
+    // A new operation ends what could be made again.
+    rename_done(&mut s, id, "x.txt");
+    send(&mut s, FmMsg::Undo(id));
+    let result = Ok(report(vec![renamed("/a", "/b")]));
+    send(&mut s, FmMsg::Undone { id, result });
+    assert_eq!(fs(&s).redo.len(), 1);
+    rename_done(&mut s, id, "y.txt");
+    assert!(fs(&s).redo.is_empty());
+    // What changed nothing that can be undone is not listed.
+    let n = fs(&s).undo.len();
+    let result = Ok((report(vec![]), None));
+    send(&mut s, FmMsg::OpDone { id, side, result });
+    assert_eq!(fs(&s).undo.len(), n);
+}
+
+#[test]
+fn a_move_by_rename_can_be_undone() {
+    let (mut s, id) = opened(Mode::Sftp);
+    let r = Side::Remote;
+    let m = FmMsg::Drop {
+        id,
+        from: r,
+        names: vec!["notes.txt".into()],
+        to: r,
+        into: Some("logs".into()),
+        mv: true,
+    };
+    planned_job(&send(&mut s, m));
+    let transfer = fs(&s).transfers[0].id;
+    let outcome = telepad_core::files::between::Outcome {
+        copied: 1,
+        renamed: vec![renamed("/home/ops/notes.txt", "/home/ops/logs/notes.txt")],
+        ..Default::default()
+    };
+    send(
+        &mut s,
+        FmMsg::Relocated {
+            id,
+            transfer,
+            outcome,
+        },
+    );
+    let step = &fs(&s).undo[0];
+    assert_eq!((step.side, step.label.as_str()), (r, "Move notes.txt"));
+}
+
+#[test]
+fn local_deletes_go_to_the_bin_and_ask_when_it_refuses() {
+    let (mut s, id) = opened(Mode::Sftp);
+    let forever = |s: &State| match &fs(s).dialog.as_ref().unwrap().kind {
+        DialogKind::Delete { forever, .. } => *forever,
+        k => panic!("{k:?}"),
+    };
+    let ask = |s: &mut State, side, op| {
+        select(s, side, &["notes.txt"]);
+        send(s, FmMsg::Ask { id, side, op });
+    };
+    // A host has no bin; Shift+Del does without it here.
+    ask(&mut s, Side::Remote, OpKind::Delete);
+    assert!(forever(&s));
+    send(&mut s, FmMsg::CloseDialog(id));
+    ask(&mut s, Side::Local, OpKind::DeleteForever);
+    assert!(forever(&s));
+    let fx = send(&mut s, FmMsg::Confirm(id));
+    assert!(matches!(
+        &fx[..],
+        [FmEffect::Op {
+            op: FileOp::Delete { .. },
+            ..
+        }]
+    ));
+    send(&mut s, FmMsg::CloseDialog(id));
+
+    let side = Side::Local;
+    ask(&mut s, side, OpKind::Delete);
+    assert!(!forever(&s));
+    let fx = send(&mut s, FmMsg::Confirm(id));
+    assert!(matches!(
+        &fx[..],
+        [FmEffect::Op {
+            op: FileOp::Recycle { .. },
+            ..
+        }]
+    ));
+    let e = entry("notes.txt", false, 5, 100);
+    let result = Ok((
+        telepad_core::files::ops::Report {
+            refused: vec![(e, "the item is too large for the Recycle Bin".into())],
+            ..Default::default()
+        },
+        None,
+    ));
+    send(&mut s, FmMsg::OpDone { id, side, result });
+    // Still there, and asked about with the reason.
+    match &fs(&s).dialog.as_ref().unwrap().kind {
+        DialogKind::Delete {
+            items,
+            forever: true,
+            refused,
+            ..
+        } => assert!(items.len() == 1 && refused[0].contains("too large")),
+        k => panic!("{k:?}"),
+    }
+    let fx = send(&mut s, FmMsg::Confirm(id));
+    assert!(matches!(
+        &fx[..],
+        [FmEffect::Op {
+            op: FileOp::Delete { .. },
+            ..
+        }]
+    ));
 }

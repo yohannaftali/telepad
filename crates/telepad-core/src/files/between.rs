@@ -11,6 +11,7 @@ use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::transfer::{Decision, Event, Item, MAX_ITEMS, Options, Remote, Source, convert_eol};
+use super::undo::Change;
 use super::{Entry, Kind, ops};
 
 /// What to copy or move, and where to.
@@ -42,9 +43,9 @@ pub struct Outcome {
     pub copied: usize,
     pub skipped: usize,
     pub failed: usize,
-    /// Items moved by a rename that replaced nothing: (from, to). These can
-    /// be moved back (#255).
-    pub renamed: Vec<(String, String)>,
+    /// Items moved by a rename that replaced nothing: these can be moved
+    /// back (#255).
+    pub renamed: Vec<Change>,
     /// Source folders of a move that are still there: not everything in them
     /// was moved.
     pub kept: Vec<String>,
@@ -410,7 +411,11 @@ pub fn run(
             rename_whole(a, it).map(|()| {
                 events(Event::Bytes(it.size));
                 if it.exists.is_none() {
-                    o.renamed.push((it.src.clone(), it.dst.clone()));
+                    o.renamed.push(Change::Renamed {
+                        from: it.src.clone(),
+                        to: it.dst.clone(),
+                        as_left: a.probe(&it.dst).ok().flatten(),
+                    });
                 }
                 true
             })
