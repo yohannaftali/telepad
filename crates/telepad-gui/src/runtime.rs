@@ -3136,6 +3136,7 @@ fn log_portainer(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use telepad_core::table_export::{Format, TableData, render};
 
     /// A PDF export (#153) embeds the UI's fonts: text, arrows and degree
@@ -3169,5 +3170,213 @@ mod tests {
         if let Ok(p) = std::env::var("TELEPAD_TEST_PDF_OUT") {
             std::fs::write(p, &b).unwrap();
         }
+    }
+
+    /// The real runtime without a window, on throwaway files.
+    struct Rig {
+        rt: Runtime,
+        st: State,
+        dir: std::path::PathBuf,
+    }
+
+    impl Rig {
+        fn new(config: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("telepad-rig-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let p = |n: &str| Some(dir.join(n).display().to_string());
+            let mut st = State::default();
+            let rt = Runtime::start(
+                egui::Context::default(),
+                &mut st,
+                Some(config),
+                p("t.db").as_deref(),
+                p("p.db").as_deref(),
+                p("h.db").as_deref(),
+                p("u.db").as_deref(),
+            );
+            Rig { rt, st, dir }
+        }
+
+        fn send(&mut self, m: FmMsg) {
+            self.rt.dispatch(&mut self.st, Msg::Files(m));
+        }
+
+        fn wait(&mut self, what: &str, done: impl Fn(&State) -> bool) {
+            let t = Instant::now();
+            while !done(&self.st) {
+                assert!(
+                    t.elapsed() < Duration::from_secs(20),
+                    "waiting for {what}: {:?}",
+                    self.st
+                        .model
+                        .files
+                        .iter()
+                        .map(|f| (&f.error, &f.notice, &f.op_errors))
+                        .collect::<Vec<_>>()
+                );
+                std::thread::sleep(Duration::from_millis(20));
+                self.rt.frame(&mut self.st);
+            }
+        }
+
+        /// Open a host's file window and wait for both lists.
+        fn open(&mut self, alias: &str) -> FmId {
+            self.send(FmMsg::Open(alias.into()));
+            let n = self.st.model.files.len() - 1;
+            self.wait("the lists", |s| {
+                let f = &s.model.files[n];
+                [&f.local, &f.remote]
+                    .iter()
+                    .all(|p| !p.path.is_empty() && !p.loading)
+            });
+            self.st.model.files[n].id
+        }
+
+        fn go(&mut self, id: FmId, side: Side, path: &str) {
+            let p = path.to_string();
+            self.send(FmMsg::Navigate {
+                id,
+                side,
+                path: p.clone(),
+            });
+            self.wait(path, |s| {
+                let f = s.model.files.iter().find(|f| f.id == id).unwrap();
+                f.pane(side).path == p && !f.pane(side).loading
+            });
+        }
+
+        fn select(&mut self, id: FmId, side: Side, names: &[&str]) {
+            let d = self.st.drafts.files.get_mut(&id).unwrap();
+            *d.selected_mut(side) = names.iter().map(|n| n.to_string()).collect();
+        }
+
+        /// The last transfer of a window has ended; its state.
+        fn finished(&mut self, id: FmId) -> telepad_app::files::TState {
+            let at = |s: &State| s.model.files.iter().position(|f| f.id == id).unwrap();
+            self.wait("the transfer", |s| {
+                let f = &s.model.files[at(s)];
+                f.transfers.last().is_some_and(|t| t.state.finished())
+                    && !f.local.loading
+                    && !f.remote.loading
+            });
+            let f = &self.st.model.files[at(&self.st)];
+            f.transfers.last().unwrap().state.clone()
+        }
+
+        fn names(&self, id: FmId, side: Side) -> Vec<&str> {
+            let f = self.st.model.files.iter().find(|f| f.id == id).unwrap();
+            let v = f.pane(side).sorted(true, "");
+            v.iter().map(|e| e.name.as_str()).collect()
+        }
+    }
+
+    /// Against the lab hosts of `TELEPAD_TEST_SSH` / `TELEPAD_TEST_SSH2`
+    /// (see telepad-core `files/live_tests.rs`).
+    #[test]
+    fn live_file_windows_copy_and_move() {
+        use telepad_app::files::TState;
+        let (Ok(v), Ok(two)) = (
+            std::env::var("TELEPAD_TEST_SSH"),
+            std::env::var("TELEPAD_TEST_SSH2"),
+        ) else {
+            eprintln!("TELEPAD_TEST_SSH / TELEPAD_TEST_SSH2 not set: skipped");
+            return;
+        };
+        let mut it = v.split('|');
+        let (config, one) = (it.next().unwrap(), it.next().unwrap());
+        let mut r = Rig::new(config);
+        let (l, h) = (Side::Local, Side::Remote);
+        let work = r.dir.join("work");
+        std::fs::create_dir_all(work.join("site/sub")).unwrap();
+        std::fs::write(work.join("site/sub/a.txt"), "hello").unwrap();
+        std::fs::write(work.join("one.txt"), "1").unwrap();
+        let work_s = work.display().to_string();
+        let done = |n| TState::Done {
+            copied: n,
+            skipped: 0,
+            failed: 0,
+        };
+
+        let a = r.open(one);
+        let home = r.st.model.files[0].remote_home.clone();
+        let name = "rig 254".to_string();
+        let op = telepad_app::files::OpKind::NewFolder;
+        r.send(FmMsg::Ask { id: a, side: h, op });
+        r.st.drafts.files.get_mut(&a).unwrap().name = name.clone();
+        r.send(FmMsg::Confirm(a));
+        r.wait("the new folder", |s| {
+            s.model.files[0].dialog.is_none() && !s.model.files[0].remote.loading
+        });
+        let there = format!("{home}/{name}");
+        r.go(a, h, &there);
+        r.go(a, l, &work_s);
+
+        // A folder moved to the host: asked first, then gone here.
+        r.select(a, l, &["site", "one.txt"]);
+        r.send(FmMsg::MoveOver { id: a, side: l });
+        assert!(r.st.model.files[0].dialog.is_some());
+        r.send(FmMsg::Confirm(a));
+        assert_eq!(r.finished(a), done(4));
+        assert_eq!(r.names(a, h), ["site", "one.txt"]);
+        assert!(r.names(a, l).is_empty() && std::fs::read_dir(&work).unwrap().count() == 0);
+
+        // Duplicate on the host, then one file into a folder of it.
+        r.select(a, h, &["one.txt"]);
+        r.send(FmMsg::Duplicate { id: a, side: h });
+        assert_eq!(r.finished(a), done(1));
+        assert_eq!(r.names(a, h), ["site", "one - Copy.txt", "one.txt"]);
+        r.send(FmMsg::Drop {
+            id: a,
+            from: h,
+            names: vec!["one.txt".into()],
+            to: h,
+            into: Some("site".into()),
+            mv: true,
+        });
+        assert_eq!(r.finished(a), done(1));
+        assert_eq!(r.names(a, h), ["site", "one - Copy.txt"]);
+
+        // Cut there, pasted into the window of another host.
+        let b = r.open(&two);
+        let home2 = r.st.model.files[1].remote_home.clone();
+        r.go(b, h, &home2);
+        r.st.model.file_clip = Some(telepad_app::files::Clip {
+            alias: one.to_string(),
+            sources: vec![(format!("{there}/one - Copy.txt"), false)],
+            cut: true,
+            text: "x".into(),
+        });
+        r.send(FmMsg::Pasted {
+            id: b,
+            side: h,
+            files: vec![],
+            text: "x".into(),
+        });
+        assert_eq!(r.finished(b), done(1));
+        assert!(r.names(b, h).contains(&"one - Copy.txt"));
+        r.wait("the first window", |s| !s.model.files[0].remote.loading);
+        assert_eq!(r.names(a, h), ["site"], "listed again without asking");
+
+        // Clean up the lab.
+        for (id, names) in [(b, "one - Copy.txt"), (a, "rig 254")] {
+            if id == a {
+                r.go(a, h, &home);
+            }
+            r.select(id, h, &[names]);
+            let op = telepad_app::files::OpKind::Delete;
+            r.send(FmMsg::Ask { id, side: h, op });
+            r.send(FmMsg::Confirm(id));
+            r.wait("the delete", |s| {
+                s.model
+                    .files
+                    .iter()
+                    .all(|f| f.dialog.is_none() && !f.remote.loading)
+            });
+            assert!(!r.names(id, h).contains(&names));
+        }
+        let dir = r.dir.clone();
+        drop(r);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

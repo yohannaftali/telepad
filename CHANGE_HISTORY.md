@@ -7,6 +7,8 @@ Newest first.
 - App: shared clipboard (`Clip`), paste of files from the file manager, Duplicate, Move over, drops with a Copy / Move menu, folder moves on a host confirmed, both folders listed again in every open window, history of both hosts.
 - GUI: menu, toolbar Paste, keys, drop targets on folder rows, files dropped from outside.
 - Owner decision: moves on a host only over SFTP, no command there (AGENTS.md).
+- Verified: fmt, clippy, all workspace tests; new ones for the engine, the app rules, and real drag / key / drop events in a headless window; live against three lab hosts (host to host, on one host, across its file systems, to this computer), also end to end through the real runtime (`live_file_windows_copy_and_move`).
+- Not verified: by hand in a window (the PC was locked), so not Ctrl+V and drops from the real Explorer; macOS / Linux GUI.
 
 ## [2026-12-21] — Tested and merged: #249 navigation and favorites
 - Merged in #262 (113c7e5); CI green on Windows, macOS and Linux.
