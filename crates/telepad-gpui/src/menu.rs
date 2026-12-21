@@ -151,7 +151,11 @@ pub fn open(
     if items.is_empty() {
         return;
     }
-    let menu = PopupMenu::build(window, cx, |menu, w, cx| fill(items, menu, w, cx));
+    // gpui-kit takes no clicks below 450 px of a menu unless it may be taller.
+    let tall = window.viewport_size().height - px(24.);
+    let menu = PopupMenu::build(window, cx, |menu, w, cx| {
+        fill(items, menu.max_h(tall), w, cx)
+    });
     menu.focus_handle(cx).focus(window, cx);
     core.update(cx, |c, cx| {
         let _closed = cx.subscribe(&menu, |c: &mut Core, _, _: &DismissEvent, cx| {

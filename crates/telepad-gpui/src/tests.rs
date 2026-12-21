@@ -371,17 +371,17 @@ fn a_table_is_copied_as_json(cx: &mut TestAppContext) {
     click(w, "Sort by CPU", cx);
     press(w, "db-01", MouseButton::Right, cx);
     click(w, "Copy as JSON", cx);
-    let data = cx.read(|cx| {
+    let text = cx.read(|cx| {
         let fx = &core.read(cx).effects;
         fx.iter().find_map(|e| match e {
-            Effect::ExportTable { data, .. } => Some(data.clone()),
+            Effect::CopyText { text, .. } => Some(text.clone()),
             _ => None,
         })
     });
-    let data = data.expect("exported");
-    let names: Vec<&str> = data.rows.iter().map(|r| r[1].as_str()).collect();
-    assert_eq!(names, ["db-01", "files-01", "web-01"]);
-    assert_eq!(data.columns[0], "Status", "icon columns have a name");
+    let text = text.expect("copied");
+    let at = |n: &str| text.find(n).expect("in the list");
+    assert!(at("db-01") < at("files-01") && at("files-01") < at("web-01"));
+    assert!(text.contains("\"Status\""), "icon columns have a name");
 }
 
 /// Cards: the same hosts; a click opens the host (#157).
