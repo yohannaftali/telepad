@@ -434,4 +434,17 @@ the updater sets the execute bit on `telepad-check` (`platform::make_executable`
 | #240 | feat(security): application check profiles — web shells, secrets in public folders, advisory rules on file and running copy, app end of support | closed | 2026-12-14 |
 | #243 | fix(db): Query tab fails on DELIMITER in MySQL / MariaDB routine dumps (ERROR 1064) | closed | 2026-12-18 |
 | #244 | feat(db): SQL dumps as .sql / .sql.gz / .sql.zip — compressed table export / import, whole-database dump and Run SQL file restore | closed | 2026-12-18 |
-| #246 | fix(ui): dialogs open off-centre — Software update, host editor, import, How it runs, cell value | ready-for-review | 2026-12-21 |
+| #246 | fix(ui): dialogs open off-centre — Software update, host editor, import, How it runs, cell value | closed | 2026-12-21 |
+| #248 | feat(files): bring file explorer features inspired by Arke to the Files window (overview) | open | 2026-12-21 |
+| #249 | feat(files): navigation — back / forward, clickable path bar, recent folders and favorites | open | 2026-12-21 |
+| #250 | feat(files): keyboard control of the file panes and a status row | open | 2026-12-21 |
+| #251 | feat(files): tabs in each pane and a shelf to collect files from several folders | open | 2026-12-21 |
+| #252 | feat(files): preview pane and Quick Look for text, images, Markdown and archives | open | 2026-12-21 |
+| #253 | feat(files): search in subfolders by name, type, size, date and content | open | 2026-12-21 |
+| #254 | feat(files): cut, copy, paste, move and duplicate, and drop files from the file manager | open | 2026-12-21 |
+| #255 | feat(files): undo / redo, and the Recycle Bin for deletes on this computer | open | 2026-12-21 |
+| #256 | feat(files): transfer queue — pause, resume, retry, several files at once, verify, keep both | open | 2026-12-21 |
+| #257 | feat(files): batch rename with preview | open | 2026-12-21 |
+| #258 | feat(files): archives — look inside, extract and compress zip and tar.gz | open | 2026-12-21 |
+| #259 | feat(files): folder sizes, disk use by folder and checksums in Properties | open | 2026-12-21 |
+| #260 | feat(files): remember view per folder, grouping, and an icon view with thumbnails | open | 2026-12-21 |

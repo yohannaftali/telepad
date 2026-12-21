@@ -2,6 +2,15 @@
 
 Newest first.
 
+## [2026-12-21] — feat(files): bring file explorer features inspired by Arke to the Files window (overview)
+- Issue #248 (overview) and #249-#260 created on GitHub, from a study of Arke 0.14.1's documentation
+- Arke is AGPL-3.0: ideas only, no code or assets
+- Scope: files (file window)
+- Labels: enhancement
+
+## [2026-12-21] — Tested and merged: #246 centred dialogs
+- Merged in #247; CI green on Windows, macOS and Linux.
+
 ## [2026-12-21] — fix(ui): dialogs open in the middle of the app window (#246)
 - Seven dialogs were a bare `egui::Window` without a position: Software update, host editor, Import hosts, Import from pasted text, the Host Management form, How it runs, the database cell value. New `widgets::dialog_window` opens them centred each time, movable while open; a dialog of fixed size keeps its centre when its content grows.
 - Files: `widgets.rs`, `views/{update_window,editor,import,host_sync,run_info,database}.rs`, developer guide, crate page, AGENTS.md.
