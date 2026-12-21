@@ -2,6 +2,11 @@
 
 Newest first.
 
+## [2026-12-21] — Study: GPUI as the user interface
+- `docs/studies/gpui.md`: a prototype ran `telepad-app` unchanged behind a gpui-kit window; measurements, gaps, risks, order.
+- Issues #273 (overview), #274 (runtime without egui), #275 (trial window and go / stop gate) created on GitHub. The later steps get their issues after a go.
+- Scope: telepad-gui. Label: enhancement.
+
 ## [2026-12-21] — Telepad 0.10.0
 - The Files window becomes a file explorer (#248):
   - Navigation: back / forward, clickable path bar, favorites, visited folders (#249); the panes work from the keyboard, with a status row (#250); tabs and a shelf (#251).
