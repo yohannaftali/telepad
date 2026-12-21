@@ -80,6 +80,8 @@ fn click(w: AnyWindowHandle, label: &str, cx: &mut TestAppContext) {
 fn a_header_click_sorts_the_hosts(cx: &mut TestAppContext) {
     let (w, core, shell) = window(cx);
     assert_eq!(rows(&shell, cx), [0, 1, 2]);
+    click(w, "Hosts", cx);
+    click(w, "Maximize", cx);
     click(w, "Sort by CPU", cx);
     assert_eq!(rows(&shell, cx), [1, 2, 0], "busiest first");
     let key = cx.read(|cx| core.read(cx).state.drafts.sort.key);
@@ -96,7 +98,7 @@ fn the_sidebar_opens_pages_and_folds(cx: &mut TestAppContext) {
     assert!(matches!(shown(cx), Some(Win::Sets(_))));
     click(w, "Hosts", cx);
     assert_eq!(shown(cx), Some(Win::Overview));
-    click(w, "Fold the sidebar", cx);
+    click(w, "Icons only", cx);
     assert!(cx.read(|cx| core.read(cx).state.model.ws.sidebar_collapsed));
 }
 
@@ -157,9 +159,159 @@ fn frame_times_are_summed_up() {
 #[gpui_kit::test]
 fn a_right_click_opens_the_hosts_menu(cx: &mut TestAppContext) {
     let (w, core, _) = window(cx);
+    click(w, "Hosts", cx);
+    click(w, "Maximize", cx);
     click(w, "Sort by CPU", cx);
     press(w, "db-01", MouseButton::Right, cx);
     click(w, "Pause updates", cx);
     let paused = cx.read(|cx| core.read(cx).state.model.paused_hosts.clone());
     assert_eq!(paused.into_iter().collect::<Vec<_>>(), ["db-01"]);
+}
+
+fn drag(w: AnyWindowHandle, label: &str, by: (f32, f32), cx: &mut TestAppContext) {
+    let step = |cx: &mut TestAppContext, f: &dyn Fn(&mut gpui_kit::Window, &mut gpui_kit::App)| {
+        cx.update_window(w, |_, w, cx| {
+            f(w, cx);
+            w.render_frame(cx);
+        })
+        .expect("the window is open");
+        cx.run_until_parked();
+    };
+    let from = std::cell::Cell::new(gpui_kit::Point::default());
+    step(cx, &|w, cx| {
+        w.render_frame(cx);
+        // Left of the first button of the title bar: bare bar.
+        let b = w.find_by_label(label).bounds();
+        from.set(gpui_kit::point(b.left() - px(60.), b.center().y));
+        w.pointer_move(from.get(), None, cx);
+        w.pointer_down(from.get(), MouseButton::Left, cx);
+    });
+    let to = from.get() + gpui_kit::point(px(by.0), px(by.1));
+    step(cx, &|w, cx| {
+        w.pointer_move(
+            from.get() + gpui_kit::point(px(9.), px(9.)),
+            Some(MouseButton::Left),
+            cx,
+        );
+    });
+    step(cx, &|w, cx| w.pointer_move(to, Some(MouseButton::Left), cx));
+    step(cx, &|w, cx| w.pointer_up(to, MouseButton::Left, cx));
+}
+
+fn group(core: &Entity<Core>, cx: &TestAppContext) -> telepad_app::workspace::Group {
+    cx.read(|cx| core.read(cx).state.model.ws.groups[0].clone())
+}
+
+/// Dragged by its title a window moves; at the left edge it snaps into the
+/// left half and keeps its size for later (#77, #168).
+#[gpui_kit::test]
+fn a_window_is_moved_and_snapped_by_its_title(cx: &mut TestAppContext) {
+    let (w, core, _) = window(cx);
+    click(w, "Hosts", cx);
+    drag(w, "Minimize", (150.0, 200.0), cx);
+    let moved = group(&core, cx).rect.expect("placed by hand");
+    assert_eq!(moved[..2], [162.0, 212.0]);
+    drag(w, "Minimize", (-5000.0, 100.0), cx);
+    let g = group(&core, cx);
+    let area = cx.read(|cx| core.read(cx).state.drafts.ws_area);
+    let r = g.rect.expect("snapped");
+    assert!(r[0] < 10.0 && (r[2] - area[0] / 2.0).abs() < 10.0, "{r:?}");
+    assert_eq!(g.unsnap.map(|u| u[2]), Some(moved[2]));
+}
+
+#[gpui_kit::test]
+fn windows_minimize_to_the_strip_and_close(cx: &mut TestAppContext) {
+    let (w, core, _) = window(cx);
+    click(w, "Hosts", cx);
+    click(w, "Maximize", cx);
+    assert!(group(&core, cx).maximized);
+    click(w, "Restore", cx);
+    assert!(!group(&core, cx).maximized);
+    click(w, "Minimize", cx);
+    assert!(group(&core, cx).minimized);
+    cx.update_window(w, |_, w, cx| w.render_frame(cx))
+        .expect("open");
+    // The strip's button carries the page's name, like the sidebar row.
+    let strip = cx
+        .update_window(w, |_, w, _| {
+            let all = w.find_all_by_label("Hosts");
+            all.last().map(|e| e.bounds().center())
+        })
+        .expect("open")
+        .expect("in the strip");
+    cx.update_window(w, |_, w, cx| {
+        w.pointer_move(strip, None, cx);
+        w.pointer_down(strip, MouseButton::Left, cx);
+        w.pointer_up(strip, MouseButton::Left, cx);
+    })
+    .expect("open");
+    cx.run_until_parked();
+    assert!(!group(&core, cx).minimized);
+    click(w, "Close", cx);
+    assert!(cx.read(|cx| core.read(cx).state.model.ws.groups.is_empty()));
+}
+
+fn type_text(w: AnyWindowHandle, text: &str, cx: &mut TestAppContext) {
+    cx.update_window(w, |_, w, cx| {
+        w.render_frame(cx);
+        w.input(text, cx);
+    })
+    .expect("the window is open");
+    cx.run_until_parked();
+}
+
+/// The workspace dialog: its field has the keyboard, writes the draft, and
+/// Enter adds; Escape would close it.
+#[gpui_kit::test]
+fn a_workspace_is_added_from_the_keyboard(cx: &mut TestAppContext) {
+    use telepad_app::workspace::WkMsg;
+    let (w, core, _) = window(cx);
+    core.update(cx, |c, cx| {
+        c.state.model.prefs_ok = true;
+        c.send(Msg::Wk(WkMsg::AskAdd), cx);
+    });
+    cx.run_until_parked();
+    type_text(w, "Backups", cx);
+    let typed = cx.read(|cx| core.read(cx).state.drafts.ws_add.clone());
+    assert_eq!(typed.map(|a| a.label), Some("Backups".to_string()));
+    cx.update_window(w, |_, w, cx| w.press("enter", cx))
+        .expect("open");
+    cx.run_until_parked();
+    let names = cx.read(|cx| core.read(cx).state.model.wss.custom.clone());
+    assert_eq!(names.first().map(|n| n.0.as_str()), Some("Backups"));
+    core.update(cx, |c, cx| c.send(Msg::Wk(WkMsg::AskAdd), cx));
+    cx.run_until_parked();
+    cx.update_window(w, |_, w, cx| {
+        w.render_frame(cx);
+        w.press("escape", cx);
+    })
+    .expect("open");
+    cx.run_until_parked();
+    assert!(cx.read(|cx| core.read(cx).state.drafts.ws_add.is_none()));
+}
+
+/// The search field writes the filter, and a filter cleared elsewhere shows
+/// in the field: typing goes on from the empty text.
+#[gpui_kit::test]
+fn a_field_and_its_draft_stay_the_same(cx: &mut TestAppContext) {
+    let (w, core, shell) = window(cx);
+    click(w, "Hosts", cx);
+    cx.update_window(w, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("filter", cx);
+    })
+    .expect("open");
+    type_text(w, "db", cx);
+    assert_eq!(rows(&shell, cx), [1]);
+    core.update(cx, |c, cx| {
+        c.state.drafts.filter.clear();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(rows(&shell, cx), [0, 1, 2]);
+    type_text(w, "web", cx);
+    assert_eq!(
+        cx.read(|cx| core.read(cx).state.drafts.filter.clone()),
+        "web"
+    );
 }

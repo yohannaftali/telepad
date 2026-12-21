@@ -2,6 +2,11 @@
 
 Newest first.
 
+## [2026-12-21] — feat(gui): GPUI inner windows, workspaces and pickers (#278)
+- `desk.rs`: inner windows with tabs: move, resize, minimize, maximize, cascade, snap layouts (edges, picker at the top, under the maximize button); same layouts in `preference.db` as the egui window.
+- Workspace and window pickers, Arrange, settings menu, software update, add / delete / leave a workspace, the question before closing.
+- `ui.rs`: pages stay plain functions of the model; text fields are bound to the drafts.
+
 ## [2026-12-21] — feat(gui): trial window with GPUI (#275); go for the migration
 - `crates/telepad-gpui` (own workspace, not released): shell, light / dark theme and the Hosts page on the real runtime; `--speed` scrolls 100 000 rows. Core: `platform::x11_when_wayland_has_no_vulkan`.
 - CI `gpui.yml`: tests, builds and starts the window on the five release targets; a blank picture fails.

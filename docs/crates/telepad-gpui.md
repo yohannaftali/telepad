@@ -28,7 +28,12 @@ It opens the same `telepad.db` as Telepad: do not run both on one database, give
 |---|---|
 | `src/main.rs` | Arguments, the X11 fallback, opens the window |
 | `src/core.rs` | `Core`: `State` + `Runtime`. `send(Msg)` is the only way into `update()`; it notifies the views. `GpuiWindow` is the `telepad_runtime::Window` (its calls come from any thread and go through a channel) |
-| `src/shell.rs` | Top bar, sidebar, page, status bar, the delete question; other pages say that they are not part of the trial |
+| `src/shell.rs` | Top bar, sidebar, status bar, settings menu, what a page shows (`content`); asks before closing |
+| `src/desk.rs` | `Desk`, the workspace: inner windows with tabs, move / resize (`Drag`), snap layouts, the strip of minimized windows; geometry is in pure functions with tests |
+| `src/picker.rs` | Searchable dropdowns: workspaces, open windows |
+| `src/pages.rs` | Title, icon, closing message and first size of every page |
+| `src/dialogs.rs` | Dialogs drawn while the model asks for them |
+| `src/ui.rs` | What pages build with: `P` (model, drafts, `send`, `edit`), `Field` (a text field bound to a draft), `Act` buttons by risk, `Dialog`, `tool`, `Part` |
 | `src/hosts.rs` | Hosts table (`TableDelegate`): cells, sorting through `Msg::SortBy`, right-click menu |
 | `src/theme.rs` | Telepad's light and dark colours as gpui-kit's theme |
 | `src/icons.rs`, `src/assets.rs` | Phosphor glyphs, system logos (files of `telepad-gui/assets`) |
@@ -37,6 +42,10 @@ It opens the same `telepad.db` as Telepad: do not run both on one database, give
 
 ## Rules
 
+- A page is a function `fn(&P) -> element`: it reads `p.m` / `p.d`, answers with `p.send(Msg)` or
+  `p.edit(|drafts, value| …)`. Text fields are `p.field(id, &draft.text, |drafts, text| …)`; the
+  draft is the truth, the field follows it.
+- Drags and other passing state live in the entity that draws them, never in the model.
 - Views read the model and call `Core::send`; no I/O, no `update()` elsewhere.
 - Never read `Core` inside `Core::update` (GPUI stops the program): the table reads it while drawing,
   so it is filled from the shell's observer, not from `send`.
