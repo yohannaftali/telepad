@@ -551,6 +551,7 @@ fn list_keys(
             }
             Event::Copy | Event::Cut => {
                 let cut = matches!(e, Event::Cut);
+                d.typed.clear();
                 send(out, FmMsg::Clip { id, side, cut });
                 continue;
             }
@@ -659,8 +660,10 @@ fn list_keys(
             (Key::Y, true, false, false) | (Key::Z, true, false, true) if !repeat => {
                 send(out, FmMsg::Redo(id));
             }
-            _ => {}
+            _ => continue,
         }
+        // Letters after another key begin a new name.
+        d.typed.clear();
     }
 }
 
@@ -2923,7 +2926,12 @@ mod tests {
         );
         w.press(Key::Tab, none);
         assert_eq!(w.d.active, Some(Side::Local));
-        // Letters.
+        // Letters; any other key between them begins a new name.
+        w.frame(vec![Event::Text("f199".into())]);
+        w.frame(vec![Event::Cut]);
+        w.frame(vec![Event::Text("doc".into())]);
+        assert_eq!(w.picked(Side::Local), ["docs"]);
+        w.press(Key::F6, none);
         w.frame(vec![Event::Text("f".into())]);
         w.frame(vec![Event::Text("1".into())]);
         w.frame(vec![Event::Text("5".into())]);

@@ -6,7 +6,11 @@ Newest first.
 - Core `files/batch.rs`: rules (find / replace with regex, case, before / after, date, number, extension), preview with every conflict, `rename_all` in the order names become free; rings go through one temporary name and are taken back as a whole when a step fails. Undo as one step (`Change::RenamedMany`).
 - F2 or Rename with several items opens the dialog; every changed name is in the history entry.
 - Verified: fmt, clippy, all workspace tests (new ones for rules, conflicts, chains, rings, failing steps; the dialog with real clicks in a headless window); a swap and its undo over SFTP, and through the real runtime, on a lab host.
-- Not verified: by hand in a window; macOS / Linux GUI.
+- On Windows 11 in the real window (lab host): files copied in Explorer pasted with Ctrl+V, cut, duplicate, batch rename, undo / redo, Recycle Bin and back. Found and fixed there: letters typed after another key still belonged to the name before it (type-to-jump, #250).
+- Not verified: drag and drop from the real Explorer (simulated events only); macOS / Linux GUI.
+
+## [2026-12-21] — Tested and merged: #255 undo and Recycle Bin
+- Merged in #264; CI green on Windows, macOS and Linux.
 
 ## [2026-12-21] — feat(files): undo / redo and the Recycle Bin (#255)
 - Operations report `undo::Change`s (rename, new folder / file, permissions with each item's old mode, moves by rename, recycled items); `undo::apply` looks at each item first and refuses when it is no longer as left. App: undo / redo list per window, history entries, all panes of that computer listed again.

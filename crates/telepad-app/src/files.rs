@@ -646,6 +646,7 @@ impl FileDraft {
         let Some(last) = order.len().checked_sub(1) else {
             return;
         };
+        self.typed.clear();
         let page = self.page_rows.get(&side).copied().unwrap_or(10).max(1);
         let at = self.cursor_at(side, order);
         let i = match (to, at) {
