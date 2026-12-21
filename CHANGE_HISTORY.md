@@ -2,6 +2,12 @@
 
 Newest first.
 
+## [2026-12-21] — feat(gui): trial window with GPUI (#275); go for the migration
+- `crates/telepad-gpui` (own workspace, not released): shell, light / dark theme and the Hosts page on the real runtime; `--speed` scrolls 100 000 rows. Core: `platform::x11_when_wayland_has_no_vulkan`.
+- CI `gpui.yml`: tests, builds and starts the window on the five release targets; a blank picture fails.
+- Results and recommendation in `docs/studies/gpui.md`. Owner decision on #273: go, release as 0.11.0 when the whole window has moved. Steps: #278-#286.
+- Verified: headless tests, Windows (demo hosts), Ubuntu 22.04 / 24.04 without a graphics driver on X11 and Wayland, macOS and Windows machines of CI. Not tried: Windows 10, Remote Desktop.
+
 ## [2026-12-21] — Tested and merged: #274 the runtime in its own crate
 - Merged in #276; CI green on Windows, macOS and Linux (incl. files-live with the runtime's live tests, db-live and all five release builds).
 - `files-live` failed first: the runner had no Wayland headers, which `rfd` needs to build; it installs them now.

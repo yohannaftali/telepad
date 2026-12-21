@@ -964,9 +964,62 @@ fn open_terminal_impl(program: &std::path::Path, args: &[String]) -> std::io::Re
     Err(last)
 }
 
+/// GPUI (#275) cannot open a Wayland window with software OpenGL alone; the
+/// same system works through X11 (XWayland). Linux without any Vulkan driver:
+/// start this program again without `WAYLAND_DISPLAY`. Call it first in
+/// `main`; it does nothing elsewhere, or when there is no X11 display.
+pub fn x11_when_wayland_has_no_vulkan() {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+        let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
+        // Drivers named by hand count as present.
+        let vulkan = set("VK_DRIVER_FILES")
+            || set("VK_ICD_FILENAMES")
+            || has_vulkan_driver(&[
+                "/usr/share/vulkan/icd.d",
+                "/usr/local/share/vulkan/icd.d",
+                "/etc/vulkan/icd.d",
+            ]);
+        if set("WAYLAND_DISPLAY")
+            && set("DISPLAY")
+            && !vulkan
+            && let Ok(exe) = std::env::current_exe()
+        {
+            // Returns only when it could not start: go on as we are.
+            let e = std::process::Command::new(exe)
+                .args(std::env::args_os().skip(1))
+                .env_remove("WAYLAND_DISPLAY")
+                .exec();
+            eprintln!("could not restart for X11: {e}");
+        }
+    }
+}
+
+/// One of the folders holds a Vulkan driver manifest (`*.json`).
+#[cfg(any(target_os = "linux", test))]
+fn has_vulkan_driver<P: AsRef<std::path::Path>>(dirs: &[P]) -> bool {
+    dirs.iter()
+        .filter_map(|d| std::fs::read_dir(d).ok())
+        .flatten()
+        .flatten()
+        .any(|f| f.path().extension().is_some_and(|x| x == "json"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_vulkan_driver_is_a_json_manifest() {
+        let d = std::env::temp_dir().join(format!("telepad-vulkan-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("readme.txt"), "").unwrap();
+        assert!(!has_vulkan_driver(&[&d, &d.join("missing")]));
+        std::fs::write(d.join("lvp_icd.x86_64.json"), "{}").unwrap();
+        assert!(has_vulkan_driver(&[&d]));
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn parses_ping_replies_and_ignores_unreachable() {

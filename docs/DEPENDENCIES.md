@@ -146,6 +146,15 @@ and `known_hosts` work exactly as in their terminal.
   runtime for `Effect::ReadClipboard` and the `CopyText` effects; a failure is shown as a
   message, never a panic.
 
+### gpui-kit and async-channel (trial only)
+
+- **What:** GPUI, Zed's UI framework, with Longbridge's components; a channel to its async tasks.
+- **Who:** only `telepad-gpui` (#275), which is not released and has its own `Cargo.lock`.
+- **Where:** [gpui-kit](https://github.com/longbridge/gpui-kit), Apache-2.0, exact version `=1.1.0`;
+  [async-channel](https://github.com/smol-rs/async-channel), Apache-2.0 / MIT.
+- **Why:** to decide with facts whether Telepad's window moves to GPUI; see the
+  [study](studies/gpui.md).
+
 ## Storage and data
 
 ### rusqlite

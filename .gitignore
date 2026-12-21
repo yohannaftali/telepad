@@ -12,3 +12,5 @@ telepad.ssh_config
 telepad.ssh_config.tmp
 /dist
 /config
+/crates/telepad-gpui/target
+/crates/telepad-gpui/window

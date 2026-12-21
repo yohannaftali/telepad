@@ -38,6 +38,7 @@ telepad-gui ──► telepad-runtime ──► telepad-app ──► telepad-co
 | `crates/telepad-runtime` | Runs the effects, for any window (`trait Window`, #274) | core, app, rfd, arboard; **no GUI toolkit** |
 | `crates/telepad-gui` | egui views → binary `telepad` | core, app, runtime, eframe |
 | `crates/telepad-check` | Headless CLI → binary `telepad-check` | core only |
+| `crates/telepad-gpui` | Trial window with GPUI (#275), not released; **own workspace and `Cargo.lock`** (run cargo inside its folder), see `docs/crates/telepad-gpui.md` | core, app, runtime, gpui-kit |
 
 ### telepad-core
 
@@ -263,7 +264,7 @@ in `update()` with a test → run the effect in `telepad-runtime` → draw/emit 
 - Test data uses documentation addresses (`192.0.2.0/24`, `198.51.100.0/24`) and made-up
   host names — never real inventory.
 - **GPUI migration** (#273, owner decisions 2026-12-21): new window features wait, and no release is made,
-  until the whole window is GPUI; fixes in `telepad-core` / `telepad-app` go on. Linux without a graphics
+  until the whole window is GPUI (then 0.11.0; owner decision "go", steps #278-#286 in `crates/telepad-gpui`); fixes in `telepad-core` / `telepad-app` go on. Linux without a graphics
   driver (virtual machines) must work: it is tried first in #275 and can stop the migration.
 - Conventional commits: `feat(collector): ...`, `fix(ui): ...`, referencing the issue (`#12`).
 - Docs live in `README.md` (overview, install, quick start), `docs/USER_MANUAL.md` (every screen,
@@ -464,4 +465,13 @@ the updater sets the execute bit on `telepad-check` (`platform::make_executable`
 | #260 | feat(files): remember view per folder, grouping, and an icon view with thumbnails | closed | 2026-12-21 |
 | #273 | feat(gui): Telepad window with GPUI instead of egui (overview) | open | 2026-12-21 |
 | #274 | refactor(runtime): move the runtime out of the egui crate into telepad-runtime | closed | 2026-12-21 |
-| #275 | feat(gui): trial window with GPUI — shell and Hosts page on the real runtime, go / stop gate | open | 2026-12-21 |
+| #275 | feat(gui): trial window with GPUI — shell and Hosts page on the real runtime, go / stop gate | ready-for-review | 2026-12-21 |
+| #278 | feat(gui): GPUI inner windows, workspaces and pickers | open | 2026-12-21 |
+| #279 | feat(gui): GPUI table component with filters, value list, pager and exports | open | 2026-12-21 |
+| #280 | feat(gui): GPUI pages - Monitor (My Computer, host page, groups, clusters, security, certificates) | open | 2026-12-21 |
+| #281 | feat(gui): GPUI pages - Containers (Docker / Podman, Kubernetes, Docker Swarm, Portainers) | open | 2026-12-21 |
+| #282 | feat(gui): GPUI pages - Tools (keys, Host Management, Log info, Update Strategy, Config) | open | 2026-12-21 |
+| #283 | feat(gui): GPUI text editor | open | 2026-12-21 |
+| #284 | feat(gui): GPUI Files window | open | 2026-12-21 |
+| #285 | feat(gui): GPUI database windows | open | 2026-12-21 |
+| #286 | feat(gui): the GPUI window becomes telepad, egui goes, release 0.11.0 | open | 2026-12-21 |
