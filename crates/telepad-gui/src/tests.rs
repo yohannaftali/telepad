@@ -164,14 +164,6 @@ fn cells_say_what_the_model_knows() {
     assert_eq!(crate::hosts::cell_text(&m, &down, SortKey::Os), "timed out");
 }
 
-#[test]
-fn frame_times_are_summed_up() {
-    let g = vec![Duration::from_millis(20); 50];
-    let s = crate::speed::summary(&g);
-    assert!(s.starts_with("50 frames in 1.0 s (50 a second)"), "{s}");
-    assert_eq!(crate::speed::summary(&[]), "No frames");
-}
-
 /// The host under the mouse gets the menu, whatever the order of the rows.
 #[gpui_kit::test]
 fn a_right_click_opens_the_hosts_menu(cx: &mut TestAppContext) {
@@ -412,7 +404,7 @@ fn a_paged_table_turns_its_pages(cx: &mut TestAppContext) {
         }
     }
     cx.update(gpui_kit::init);
-    let core = cx.new(|_| Core::empty());
+    let core = cx.new(|_| Core::without_runtime(State::default()));
     let c = core.clone();
     let w: AnyWindowHandle = cx
         .open_window(size(px(900.), px(600.)), |w, cx| {
@@ -1353,4 +1345,113 @@ fn queries_run_from_their_editor(cx: &mut TestAppContext) {
         d.structure.as_ref().map(|e| e.columns.len())
     });
     assert_eq!(n, Some(3));
+}
+
+/// A PDF export (#153) embeds the window's fonts: text, arrows and degree
+/// signs all have a glyph. `TELEPAD_TEST_PDF_OUT` keeps the file to look at.
+#[test]
+fn a_pdf_export_embeds_the_fonts() {
+    use telepad_core::table_export::{Format, TableData, render};
+    let t = TableData {
+        title: "Ports in use on web-01".into(),
+        columns: ["Port", "Bind", "→ Container", "Temp"]
+            .map(String::from)
+            .into(),
+        rows: (0..60)
+            .map(|i| {
+                vec![
+                    (8000 + i).to_string(),
+                    format!("192.0.2.{i}"),
+                    "443/tcp".into(),
+                    format!("{}.5 °C", 30 + i % 40),
+                ]
+            })
+            .collect(),
+    };
+    let fonts = [crate::assets::UBUNTU, crate::assets::HACK];
+    let b = render(&t, Format::Pdf, &fonts, "Telepad · test").expect("a PDF");
+    assert!(b.starts_with(b"%PDF-"));
+    if let Ok(p) = std::env::var("TELEPAD_TEST_PDF_OUT") {
+        std::fs::write(p, &b).expect("written");
+    }
+}
+
+/// A database of a newer Telepad (#180): only the way out is shown.
+#[gpui_kit::test]
+fn a_newer_database_offers_the_update(cx: &mut TestAppContext) {
+    let (w, core, _) = window(cx);
+    core.update(cx, |c, cx| {
+        let n = telepad_core::store::NewerSchema {
+            found: 99,
+            supported: 8,
+            path: "data/telepad.db".into(),
+            kind: "host",
+            min_compatible: None,
+        };
+        c.state.model.fatal = Some(n.explanation());
+        c.state.model.fatal_newer = Some(n);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.update_window(w, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.try_find_by_label("Open the database folder").is_some());
+        assert!(w.try_find_by_label("Icons only").is_none(), "no pages");
+    })
+    .expect("open");
+    click(w, "Update Telepad", cx);
+    let asked = cx.read(|cx| core.read(cx).state.model.update.phase.clone());
+    assert_eq!(asked, telepad_app::UpdatePhase::Checking);
+}
+
+/// `cargo test --release -p telepad-gui hundred_thousand -- --ignored --nocapture`
+#[gpui_kit::test]
+#[ignore = "measures the time of a frame"]
+fn a_hundred_thousand_files_scroll(cx: &mut TestAppContext) {
+    use telepad_app::files::Side;
+    use telepad_core::files::view::Mode;
+    let (w, core, id) = files(cx);
+    for mode in [Mode::Details, Mode::Icons] {
+        core.update(cx, |c, cx| {
+            use telepad_core::files::{Entry, Kind};
+            let entries = (0..100_000u64).map(|i| Entry {
+                name: format!("File {:05}.log", (i * 7919) % 100_000),
+                kind: Kind::File,
+                size: i * 37,
+                mtime: Some(1_700_000_000 + i as i64),
+                perm: Some(0o644),
+                ..Default::default()
+            });
+            let p = &mut c.state.model.files[0].local;
+            p.entries = entries.collect();
+            p.look.mode = mode;
+            p.rev += 1;
+            cx.notify();
+        });
+        let t = Instant::now();
+        cx.run_until_parked();
+        cx.update_window(w, |_, w, cx| w.render_frame(cx))
+            .expect("open");
+        let first = t.elapsed();
+        let mut times = Vec::new();
+        for i in 0..200 {
+            core.update(cx, |c, cx| {
+                let names = format!("File {:05}.log", (i * 487) % 100_000);
+                let d = c.state.drafts.files.get_mut(&id).expect("a draft");
+                d.cursor.insert(Side::Local, (names, 0));
+                d.scroll_to = Some(Side::Local);
+                cx.notify();
+            });
+            let t = Instant::now();
+            cx.run_until_parked();
+            cx.update_window(w, |_, w, cx| w.render_frame(cx))
+                .expect("open");
+            times.push(t.elapsed());
+        }
+        times.sort();
+        eprintln!(
+            "{mode:?}: first {first:?}, jumping {:?} typical, {:?} worst",
+            times[100], times[199]
+        );
+    }
 }

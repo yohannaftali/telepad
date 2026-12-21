@@ -1,12 +1,10 @@
 //! Editor keyboard shortcut profiles (#205): VS Code (default), Sublime Text,
 //! JetBrains, Notepad++, Emacs and nano. A profile maps each [`Cmd`] to one
-//! or more key sequences written as text ("Ctrl+S", "Ctrl+X Ctrl+S"); the
-//! [`Matcher`] takes them out of a frame's input before the text field sees
-//! them. Keys a profile leaves to the text field itself (Ctrl+Z, Ctrl+A,
-//! Ctrl+V, Home, End in most profiles) are not taken: [`NATIVE`].
+//! or more key sequences written as text ("Ctrl+S", "Ctrl+X Ctrl+S");
+//! [`press`] looks a key up before the text area sees it.
 //! Modal styles (Vim, Helix) are out of scope (owner decision on #205).
 
-use eframe::egui::{self, Event, Key, Modifiers};
+use gpui_kit::Keystroke;
 
 /// What a shortcut does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -123,17 +121,6 @@ pub struct Profile {
     pub name: &'static str,
     pub binds: &'static [(Cmd, &'static [&'static str])],
 }
-
-/// Keys the text field handles itself: left to it when a profile uses them.
-pub const NATIVE: [(Cmd, &str); 7] = [
-    (Cmd::Undo, "Ctrl+Z"),
-    (Cmd::Redo, "Ctrl+Y"),
-    (Cmd::Redo, "Ctrl+Shift+Z"),
-    (Cmd::SelectAll, "Ctrl+A"),
-    (Cmd::Paste, "Ctrl+V"),
-    (Cmd::LineStart, "Home"),
-    (Cmd::LineEnd, "End"),
-];
 
 pub const PROFILES: [Profile; 6] = [
     Profile {
@@ -308,42 +295,7 @@ pub const PROFILES: [Profile; 6] = [
     },
 ];
 
-static CHOSEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-/// The profile chosen in the settings (`Drafts::editor_keymap`), set once per
-/// frame by the app like the editor colour scheme.
-pub fn set(key: &str) {
-    let i = PROFILES.iter().position(|p| p.key == key).unwrap_or(0);
-    CHOSEN.store(i, std::sync::atomic::Ordering::Relaxed);
-}
-
-pub fn current() -> &'static Profile {
-    &PROFILES[CHOSEN
-        .load(std::sync::atomic::Ordering::Relaxed)
-        .min(PROFILES.len() - 1)]
-}
-
-/// The current profile's matcher, parsed once per profile.
-pub fn matcher() -> &'static Matcher {
-    static CACHE: std::sync::OnceLock<Vec<Matcher>> = std::sync::OnceLock::new();
-    let all = CACHE.get_or_init(|| PROFILES.iter().map(Matcher::new).collect());
-    &all[CHOSEN
-        .load(std::sync::atomic::Ordering::Relaxed)
-        .min(all.len() - 1)]
-}
-
-/// The keys of `cmd` in the current profile, for hover texts ("Ctrl+S").
-pub fn keys_of(cmd: Cmd) -> String {
-    let seqs: Vec<String> = bindings(current())
-        .into_iter()
-        .filter(|(c, _)| *c == cmd)
-        .map(|(_, s)| s.label())
-        .collect();
-    seqs.join(" / ")
-}
-
 /// The profile saved under `key`; VS Code for anything else.
-#[cfg(test)]
 pub fn profile(key: &str) -> &'static Profile {
     PROFILES
         .iter()
@@ -351,35 +303,67 @@ pub fn profile(key: &str) -> &'static Profile {
         .unwrap_or(&PROFILES[0])
 }
 
+/// The keys of `cmd` in a profile, for hover texts ("Ctrl+S").
+pub fn keys_of(p: &Profile, cmd: Cmd) -> String {
+    let seqs: Vec<String> = bindings(p)
+        .into_iter()
+        .filter(|(c, _)| *c == cmd)
+        .map(|(_, s)| s.label())
+        .collect();
+    seqs.join(" / ")
+}
+
+/// Names of keys in the profiles, and what the window calls them.
+const NAMES: [(&str, &str); 5] = [
+    ("Backslash", "\\"),
+    ("Slash", "/"),
+    ("Minus", "-"),
+    ("CloseBracket", "]"),
+    ("Space", "space"),
+];
+
+/// What Shift makes of a key on a US keyboard: the window reports the
+/// character typed, shortcuts are written with the key pressed.
+const SHIFTED: [(&str, &str); 6] = [
+    ("|", "\\"),
+    ("?", "/"),
+    ("_", "-"),
+    ("}", "]"),
+    ("%", "5"),
+    ("^", "6"),
+];
+
 /// One key press: modifiers and key.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Stroke {
     pub ctrl: bool,
     pub alt: bool,
     pub shift: bool,
-    pub key: Key,
+    pub key: String,
 }
 
 impl Stroke {
-    fn of(m: Modifiers, key: Key) -> Stroke {
+    pub fn of(k: &Keystroke) -> Stroke {
+        let m = k.modifiers;
+        let typed = SHIFTED.iter().find(|(c, _)| *c == k.key);
         Stroke {
-            ctrl: m.ctrl || m.command || m.mac_cmd,
+            ctrl: m.control || m.platform,
             alt: m.alt,
-            shift: m.shift,
-            key,
+            shift: m.shift || typed.is_some(),
+            key: typed.map_or_else(|| k.key.clone(), |(_, k)| k.to_string()),
         }
     }
 
     /// "Ctrl+Shift+K".
     pub fn parse(s: &str) -> Option<Stroke> {
+        let parts: Vec<&str> = s.split('+').collect();
+        let (last, mods) = parts.split_last()?;
         let mut st = Stroke {
             ctrl: false,
             alt: false,
             shift: false,
-            key: Key::A,
+            key: String::new(),
         };
-        let parts: Vec<&str> = s.split('+').collect();
-        let (last, mods) = parts.split_last()?;
         for m in mods {
             match *m {
                 "Ctrl" => st.ctrl = true,
@@ -388,12 +372,15 @@ impl Stroke {
                 _ => return None,
             }
         }
-        st.key = Key::from_name(last)?;
-        Some(st)
+        st.key = match NAMES.iter().find(|(n, _)| n == last) {
+            Some((_, k)) => k.to_string(),
+            None => last.strip_prefix("Digit").unwrap_or(last).to_lowercase(),
+        };
+        (!st.key.is_empty()).then_some(st)
     }
 
     /// How the help list shows it ("Ctrl+\\", "Alt+6", "Ctrl+_").
-    pub fn label(self) -> String {
+    pub fn label(&self) -> String {
         let mut s = String::new();
         if self.ctrl {
             s.push_str("Ctrl+");
@@ -401,16 +388,18 @@ impl Stroke {
         if self.alt {
             s.push_str("Alt+");
         }
-        let key = match (self.key, self.shift) {
-            (Key::Minus, true) => return format!("{s}_"),
-            (Key::Num5, true) if self.alt => return format!("{s}%"),
-            (Key::Slash, true) => return format!("{s}?"),
-            (k, _) => k.symbol_or_name().to_string(),
-        };
+        match (self.key.as_str(), self.shift) {
+            ("-", true) => return format!("{s}_"),
+            ("5", true) if self.alt => return format!("{s}%"),
+            ("/", true) => return format!("{s}?"),
+            _ => {}
+        }
         if self.shift {
             s.push_str("Shift+");
         }
-        s.push_str(&key);
+        let mut c = self.key.chars();
+        s.extend(c.next().into_iter().flat_map(char::to_uppercase));
+        s.push_str(c.as_str());
         s
     }
 }
@@ -447,129 +436,45 @@ pub fn bindings(p: &Profile) -> Vec<(Cmd, Seq)> {
         .collect()
 }
 
-fn native(cmd: Cmd, seq: &Seq) -> bool {
-    NATIVE
-        .iter()
-        .any(|(c, s)| *c == cmd && parse_seq(s).as_ref() == Some(seq))
+/// What one more key does.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Press {
+    Run(Cmd),
+    /// The first key of a longer shortcut, or the wrong second one: not typed.
+    Wait,
+    /// Not a shortcut: the text gets it.
+    Pass,
 }
 
-fn is_modifier(k: Key) -> bool {
-    matches!(
-        k,
-        Key::ShiftLeft
-            | Key::ShiftRight
-            | Key::ControlLeft
-            | Key::ControlRight
-            | Key::AltLeft
-            | Key::AltRight
-            | Key::SuperLeft
-            | Key::SuperRight
-            | Key::CapsLock
-    )
-}
-
-/// Takes a profile's shortcuts out of the frame's input.
-pub struct Matcher {
-    binds: Vec<(Cmd, Seq)>,
-}
-
-impl Matcher {
-    pub fn new(p: &Profile) -> Matcher {
-        let binds = bindings(p)
-            .into_iter()
-            .filter(|(c, s)| !native(*c, s))
-            .collect();
-        Matcher { binds }
+/// `pending` carries the first keys of a sequence; `text` = the text has the
+/// keyboard (commands on the text only then).
+pub fn press(p: &Profile, pending: &mut Vec<Stroke>, key: Stroke, text: bool) -> Press {
+    // Shift, Ctrl or Alt on their own do not end a sequence.
+    if matches!(
+        key.key.as_str(),
+        "" | "shift" | "control" | "alt" | "platform" | "function"
+    ) {
+        return Press::Pass;
     }
-
-    /// Feed the frame's input: returns the commands typed, in order.
-    /// `pending` carries the first stroke(s) of a sequence between frames;
-    /// `text` = the text field has the focus (text commands only then).
-    /// Matched keys, and the text a typed Alt+key would insert, are removed;
-    /// Ctrl+X / C / V arrive as clipboard events and count as those keys.
-    pub fn take(
-        &self,
-        input: &mut egui::InputState,
-        pending: &mut Vec<Stroke>,
-        text: bool,
-    ) -> Vec<Cmd> {
-        let mut cmds = Vec::new();
-        let mut keep = Vec::with_capacity(input.events.len());
-        let mut eat_text = false;
-        for ev in input.events.drain(..) {
-            // The key as typed, and the key pressed: with Shift a US keyboard
-            // types `|` on the `\` key, `?` on `/`, `%` on `5` — shortcuts are
-            // written with the key pressed ("Ctrl+Shift+Backslash").
-            let strokes: Vec<Stroke> = match &ev {
-                // egui also reports Ctrl / Shift / Alt on their own: not a
-                // stroke (pressing Ctrl for the second key of Ctrl+X Ctrl+S
-                // would cancel the first).
-                Event::Key { key, .. } if is_modifier(*key) => Vec::new(),
-                Event::Key {
-                    key,
-                    physical_key,
-                    pressed: true,
-                    modifiers,
-                    ..
-                } => {
-                    let mut v = vec![Stroke::of(*modifiers, *key)];
-                    if let Some(p) = physical_key.filter(|p| p != key) {
-                        v.push(Stroke::of(*modifiers, p));
-                    }
-                    v
-                }
-                Event::Cut => vec![Stroke::of(Modifiers::CTRL, Key::X)],
-                Event::Copy => vec![Stroke::of(Modifiers::CTRL, Key::C)],
-                Event::Paste(_) => vec![Stroke::of(Modifiers::CTRL, Key::V)],
-                Event::Text(_) if eat_text => {
-                    eat_text = false;
-                    continue;
-                }
-                _ => Vec::new(),
-            };
-            eat_text = false;
-            let Some(&first) = strokes.first() else {
-                keep.push(ev);
-                continue;
-            };
-            let usable = |c: Cmd| text || !c.on_text();
-            let look = |st: Stroke| {
-                let mut seq = pending.clone();
-                seq.push(st);
-                let exact = self
-                    .binds
-                    .iter()
-                    .find(|(c, s)| s.strokes == seq && usable(*c))
-                    .map(|(c, _)| *c);
-                let prefix = self.binds.iter().any(|(c, s)| {
-                    s.strokes.len() > seq.len() && s.strokes.starts_with(&seq) && usable(*c)
-                });
-                (st, seq, exact, prefix)
-            };
-            // The typed key first, then the pressed key.
-            let (st, seq, exact, prefix) = strokes
-                .iter()
-                .map(|s| look(*s))
-                .find(|(_, _, e, p)| e.is_some() || *p)
-                .unwrap_or_else(|| look(first));
-            if let Some(c) = exact {
-                cmds.push(c);
-                pending.clear();
-                eat_text = st.alt || st.ctrl || !seq.is_empty();
-            } else if prefix {
-                *pending = seq;
-                eat_text = true;
-            } else if !pending.is_empty() {
-                // A sequence that does not exist: dropped, like Emacs does.
-                pending.clear();
-                eat_text = true;
-            } else {
-                keep.push(ev);
-            }
+    let started = !pending.is_empty();
+    pending.push(key);
+    let mut longer = false;
+    for (c, seq) in bindings(p) {
+        if (!text && c.on_text()) || !seq.strokes.starts_with(pending) {
+            continue;
         }
-        input.events = keep;
-        cmds
+        if seq.strokes.len() == pending.len() {
+            pending.clear();
+            return Press::Run(c);
+        }
+        longer = true;
     }
+    if longer {
+        return Press::Wait;
+    }
+    pending.clear();
+    // A sequence that does not exist is dropped, as Emacs does.
+    if started { Press::Wait } else { Press::Pass }
 }
 
 /// The help list: (command, keys) for every command the profile binds.
@@ -634,149 +539,54 @@ mod tests {
         assert_eq!(profile("nope").key, "vscode");
     }
 
-    fn key(m: Modifiers, k: Key) -> Event {
-        Event::Key {
-            key: k,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: m,
-        }
-    }
-
-    fn run(
-        p: &str,
-        events: Vec<Event>,
-        pending: &mut Vec<Stroke>,
-        text: bool,
-    ) -> (Vec<Cmd>, usize) {
-        let mut input = egui::InputState::default();
-        input.events = events;
-        let cmds = Matcher::new(profile(p)).take(&mut input, pending, text);
-        (cmds, input.events.len())
+    fn run(p: &'static str, keys: &[&'static str], text: bool) -> Vec<Press> {
+        let mut pending = Vec::new();
+        let p = profile(p);
+        keys.iter()
+            .map(|k| {
+                let k = Keystroke::parse(k).expect("a key");
+                press(p, &mut pending, Stroke::of(&k), text)
+            })
+            .collect()
     }
 
     #[test]
-    fn matcher_takes_keys_sequences_and_clipboard_events() {
-        let mut pending = Vec::new();
-        // nano: Ctrl+K cuts the line; Alt+6 copies and its "6" is not typed.
-        let (c, left) = run(
-            "nano",
-            vec![
-                key(Modifiers::CTRL, Key::K),
-                key(Modifiers::ALT, Key::Num6),
-                Event::Text("6".into()),
-            ],
-            &mut pending,
-            true,
-        );
-        assert_eq!((c, left), (vec![Cmd::CutLine, Cmd::CopyLine], 0));
-        // nano Ctrl+X arrives as a Cut event: close tab, not cut.
+    fn keys_and_sequences_run_commands() {
+        use Press::{Pass, Run, Wait};
+        let nano = run("nano", &["ctrl-k", "alt-6", "ctrl-x", "q"], true);
         assert_eq!(
-            run("nano", vec![Event::Cut], &mut pending, true).0,
-            [Cmd::CloseTab]
-        );
-        // Emacs: Ctrl+X (a Cut event) waits for the next key, across frames.
-        let (c, _) = run("emacs", vec![Event::Cut], &mut pending, true);
-        assert!(c.is_empty() && pending.len() == 1);
-        let (c, _) = run(
-            "emacs",
-            vec![key(Modifiers::CTRL, Key::S)],
-            &mut pending,
-            true,
-        );
-        assert_eq!((c, pending.len()), (vec![Cmd::Save], 0));
-        // As Windows sends it: Ctrl goes down on its own before each key.
-        run(
-            "emacs",
-            vec![key(Modifiers::CTRL, Key::ControlLeft), Event::Cut],
-            &mut pending,
-            true,
-        );
-        let (c, left) = run(
-            "emacs",
-            vec![
-                key(Modifiers::CTRL, Key::ControlLeft),
-                key(Modifiers::CTRL, Key::S),
-            ],
-            &mut pending,
-            true,
+            nano,
+            [
+                Run(Cmd::CutLine),
+                Run(Cmd::CopyLine),
+                Run(Cmd::CloseTab),
+                Pass
+            ]
         );
         assert_eq!(
-            (c, left, pending.len()),
-            (vec![Cmd::Save], 1, 0),
-            "Ctrl alone is kept, not a stroke"
+            run("emacs", &["ctrl-x", "ctrl-s"], true),
+            [Wait, Run(Cmd::Save)]
         );
         // An unknown second key cancels the sequence and is not typed.
-        run("emacs", vec![Event::Cut], &mut pending, true);
-        let (c, left) = run(
-            "emacs",
-            vec![key(Modifiers::NONE, Key::Q), Event::Text("q".into())],
-            &mut pending,
-            true,
-        );
-        assert_eq!((c.len(), left, pending.len()), (0, 0, 0));
-        // VS Code: Ctrl+Z / Ctrl+V / Home stay with the text field.
-        let (c, left) = run(
-            "vscode",
-            vec![
-                key(Modifiers::CTRL, Key::Z),
-                Event::Paste("x".into()),
-                key(Modifiers::NONE, Key::Home),
-            ],
-            &mut pending,
-            true,
-        );
-        assert_eq!((c.len(), left), (0, 3));
         assert_eq!(
-            run(
-                "vscode",
-                vec![key(Modifiers::CTRL | Modifiers::SHIFT, Key::Backslash)],
-                &mut pending,
-                true
-            )
-            .0,
-            [Cmd::MatchingBracket]
+            run("emacs", &["ctrl-x", "q", "q"], true),
+            [Wait, Wait, Pass]
         );
-        // Shift changes the typed key (`\` → `|`): the pressed key still matches.
-        let piped = Event::Key {
-            key: Key::Pipe,
-            physical_key: Some(Key::Backslash),
-            pressed: true,
-            repeat: false,
-            modifiers: Modifiers::CTRL | Modifiers::SHIFT,
-        };
+        // Shift changes the typed key (`\\` → `|`, `-` → `_`).
         assert_eq!(
-            run("vscode", vec![piped], &mut pending, true).0,
-            [Cmd::MatchingBracket]
+            run("vscode", &["ctrl-|"], true),
+            [Run(Cmd::MatchingBracket)]
         );
-        let underscore = Event::Key {
-            key: Key::Minus,
-            physical_key: Some(Key::Minus),
-            pressed: true,
-            repeat: false,
-            modifiers: Modifiers::CTRL | Modifiers::SHIFT,
-        };
+        assert_eq!(run("nano", &["ctrl-_"], true), [Run(Cmd::GotoLine)]);
+        // Commands on the text wait for the text: Ctrl+C in the find box
+        // copies there.
         assert_eq!(
-            run("nano", vec![underscore], &mut pending, true).0,
-            [Cmd::GotoLine]
-        );
-        // Text commands wait for the text field: Ctrl+C in the find box copies normally.
-        let (c, left) = run("vscode", vec![Event::Copy], &mut pending, false);
-        assert_eq!((c.len(), left), (0, 1));
-        assert_eq!(
-            run(
-                "vscode",
-                vec![key(Modifiers::CTRL, Key::S)],
-                &mut pending,
-                false
-            )
-            .0,
-            [Cmd::Save]
+            run("vscode", &["ctrl-c", "ctrl-s"], false),
+            [Pass, Run(Cmd::Save)]
         );
     }
 
-    /// The user manual's table: `cargo test -p telepad-gui manual_table -- --ignored --nocapture`.
+    /// The user manual's table: `cargo test manual_table -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn manual_table() {

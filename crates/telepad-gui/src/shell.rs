@@ -619,7 +619,10 @@ impl Render for Shell {
             .text_color(t.foreground)
             .child(self.top_bar(&p));
         let root = match &p.m.fatal {
-            Some(e) => root.child(div().flex_1().p_4().child(p.red(e.clone()))),
+            Some(e) => root.child(match &p.m.fatal_newer {
+                Some(n) => dialogs::newer_database(&p, n),
+                None => div().flex_1().p_4().child(p.red(e.clone())),
+            }),
             None => root.child(
                 div()
                     .flex()

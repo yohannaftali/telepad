@@ -14,7 +14,7 @@
 |---|---|
 | Kind | library (`telepad_runtime`, one file `src/lib.rs`) |
 | Used by | [`telepad-gui`](telepad-gui.md) |
-| Depends on | `telepad-core`, `telepad-app`, `rfd`, `arboard` — **never eframe / egui or another GUI toolkit** |
+| Depends on | `telepad-core`, `telepad-app`, `rfd`, `arboard` — **never GPUI or another GUI toolkit** |
 | Size | ~4 500 lines |
 | Tests | `cargo test -p telepad-runtime`; the live ones (`live_*`: undo, move, preview, thumbnails, transfer queue) need `TELEPAD_TEST_SSH` and run in CI's `files-live` job |
 
@@ -38,7 +38,7 @@ pub trait Window: Send + Sync {
 }
 ```
 
-It is called from any thread. A new window implements it (egui: `telepad-gui/src/window.rs`), makes
+It is called from any thread. A new window implements it (GPUI: `telepad-gui/src/core.rs`), makes
 a `State`, calls `Runtime::start`, then `frame` and `dispatch` as below, and on exit `flush_prefs`,
 `flush_history`, `flush_strategy` and `shutdown`. The tests use `NoWindow`.
 

@@ -1,6 +1,6 @@
 //! What every page builds with: the page context `P`, text fields bound to a
 //! draft, buttons by risk, dialogs. A page is a plain function of the model
-//! that returns an element and sends `Msg`s, as in the egui window.
+//! that returns an element and sends `Msg`s.
 
 use std::ops::Range;
 use std::rc::Rc;
@@ -265,7 +265,7 @@ pub enum Act {
 }
 
 impl Act {
-    /// Rest, hover, pressed, text: as in the egui window.
+    /// Rest, hover, pressed, text.
     pub fn colors(self, dark: bool) -> [u32; 4] {
         match (self, dark) {
             (Act::Danger, true) => [0x8f1d1d, 0xa82424, 0x731616, 0xffe4e4],

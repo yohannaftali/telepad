@@ -383,3 +383,71 @@ fn update_window(p: &P<'_>) -> Option<Dialog> {
         ),
     )
 }
+
+/// The database is of a newer Telepad (#180): why, and the way out.
+pub fn newer_database(p: &P<'_>, n: &telepad_core::store::NewerSchema) -> Div {
+    let u = &p.m.update;
+    let why = n.explanation();
+    let busy = |s: &'static str| {
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(Spinner::new())
+            .child(s)
+    };
+    let state = match &u.phase {
+        UpdatePhase::Checking => Some(busy("Checking GitHub for the latest Telepad…")),
+        UpdatePhase::Installing => Some(busy("Downloading, verifying SHA-256 and installing…")),
+        UpdatePhase::Installed(v) => Some(p.color(
+            pal(p.cx).green,
+            format!("Telepad {v} is installed. Restart to open the database."),
+        )),
+        UpdatePhase::Idle => None,
+    };
+    let page = u.check.as_ref().map(|c| &c.page_url);
+    let page = page.filter(|x| !x.is_empty()).map(|url| {
+        p.link("release-page", "Release page on GitHub")
+            .on_click(p.send(Msg::OpenUrl(url.clone())))
+    });
+    let go = match &u.phase {
+        UpdatePhase::Installed(_) => p
+            .act("restart", Act::Add, icons::REFRESH, "Restart now")
+            .on_click(p.send(Msg::Restart)),
+        phase => p
+            .act("update", Act::Add, icons::IMPORT, "Update Telepad")
+            .disabled(*phase != UpdatePhase::Idle)
+            .on_click(p.send(Msg::FatalUpdate)),
+    };
+    let dir = n.path.parent().filter(|d| !d.as_os_str().is_empty());
+    let folder = dir.map(|d| {
+        p.button("folder", icons::FOLDER, "Open the database folder")
+            .on_click(p.send(Msg::OpenFolder(d.to_path_buf())))
+    });
+    let copy = Msg::CopyText {
+        text: why.clone(),
+        notice: "Message copied to clipboard".into(),
+    };
+    div().flex_1().flex().justify_center().pt_8().child(
+        div()
+            .w(px(580.))
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                p.amber("Database from a newer Telepad")
+                    .text_size(px(20.))
+                    .font_weight(FontWeight::SEMIBOLD),
+            )
+            .child(why)
+            .children(state)
+            .children(page)
+            .children(u.error.as_ref().map(|e| p.red(e.clone())))
+            .child(
+                buttons().child(go).children(folder).child(
+                    p.button("copy", icons::COPY, "Copy the message")
+                        .on_click(p.send(copy)),
+                ),
+            ),
+    )
+}

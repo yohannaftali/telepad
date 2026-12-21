@@ -46,9 +46,10 @@ impl telepad_runtime::Window for GpuiWindow {
         let _ = self.asks.try_send(Ask::Close);
     }
 
-    /// The trial has no table export yet, so it ships no text font for it.
+    /// Text first, then what it lacks: arrows and symbols, icons.
     fn pdf_fonts(&self) -> Vec<Arc<[u8]>> {
-        vec![Arc::from(crate::assets::PHOSPHOR)]
+        use crate::assets::{HACK, PHOSPHOR, UBUNTU};
+        [UBUNTU, HACK, PHOSPHOR].map(Arc::from).to_vec()
     }
 }
 
@@ -128,12 +129,8 @@ impl Core {
         })
     }
 
-    /// No runtime and nothing to show (the speed page).
-    pub fn empty() -> Self {
-        Self::without_runtime(State::default())
-    }
-
     /// `update()` runs, its effects do not.
+    #[cfg(test)]
     pub fn without_runtime(state: State) -> Self {
         Self {
             state,

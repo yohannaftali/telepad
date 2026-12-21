@@ -2534,8 +2534,7 @@ impl Runtime {
             }),
             FmEffect::CopyText(text) => {
                 let n = text.lines().count();
-                // Straight to the OS clipboard: egui's copy only reaches it on
-                // the next frame of the viewport that asked, which may not come.
+                // Straight to the OS clipboard, whatever the window does.
                 if let Err(e) = arboard::Clipboard::new().and_then(|mut c| c.set_text(text)) {
                     return Some(Msg::Notice(format!("Could not copy: {e}")));
                 }

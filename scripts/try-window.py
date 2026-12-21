@@ -1,6 +1,6 @@
-"""Start the GPUI trial window (#275), measure it and take a picture.
+"""Start Telepad's window, measure it and take a picture.
 
-    python scripts/try-gpui.py <telepad-gpui program> <folder for the results>
+    python scripts/try-window.py <telepad program> <folder for the results>
 
 Needs `pip install psutil pillow`. The two hosts are made up. Ends with an
 error when the window does not draw or does not end by itself afterwards.
@@ -61,4 +61,3 @@ def run(name, args, wait_for, idle):
 
 
 run("hosts", [], "first frame after", True)
-run("speed", ["--speed"], "frames in", False)

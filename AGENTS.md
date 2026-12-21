@@ -36,9 +36,8 @@ telepad-gui ──► telepad-runtime ──► telepad-app ──► telepad-co
 | `crates/telepad-core` | Domain and I/O: inventory, ssh collection, parsers, platform, self-update | std + its own deps; **no GUI** |
 | `crates/telepad-app` | Model–View–Update: `State`, `Msg`, `Effect`, `update()` | `telepad-core` only; **no GUI, no I/O** |
 | `crates/telepad-runtime` | Runs the effects, for any window (`trait Window`, #274) | core, app, rfd, arboard; **no GUI toolkit** |
-| `crates/telepad-gui` | egui views → binary `telepad` | core, app, runtime, eframe |
+| `crates/telepad-gui` | the GPUI window → binary `telepad` | core, app, runtime, gpui-kit |
 | `crates/telepad-check` | Headless CLI → binary `telepad-check` | core only |
-| `crates/telepad-gpui` | Trial window with GPUI (#275), not released; **own workspace and `Cargo.lock`** (run cargo inside its folder), see `docs/crates/telepad-gpui.md` | core, app, runtime, gpui-kit |
 
 ### telepad-core
 
@@ -126,26 +125,46 @@ telepad-gui ──► telepad-runtime ──► telepad-app ──► telepad-co
 
 ### telepad-gui
 
-| Path | Role |
+| Path | What it does |
 |---|---|
-| `src/main.rs` | Arguments, `--open-ssh`; no console window in Windows release builds |
-| `src/app.rs` | eframe app: each frame `runtime.frame()`, `views::draw()`, dispatch the returned `Msg`s |
-| `src/window.rs` | `EguiWindow`: `telepad_runtime::Window` for egui (#274), the fonts of PDF exports |
-| `src/views/` | One module per screen: `panels` (top bar, status bar), `detail` (host page and `local_page`, My Computer #129), `workspace` (page sidebar in sections Monitor / Containers / Tools incl. This computer files #224, inner windows: title bar, tabs, move / resize / minimize / maximize, minimized strip), `overview` (`TableView`: one group / cluster, extra Group / Cluster columns, by group; `fit_widths` auto column widths #143), `sets` (Groups / Clusters pages and "Hosts - [name]", #144 / #145), `portainer` (Portainers page, Portainer - [name], form / delete dialogs, #171), `detail`, `sensors`, `docker`, `docker_overview`, `ports`, `editor`, `import`, `keys`, `strategy` (Update Strategy page, #122), `logins` (Log info page, #126), `database` (one inner window per connection), `files` (one inner window per host), `file_view` (#260: `prepare` = a pane's list kept until its `BaseKey` / filters / folded groups change, icons view, View menu), `text_editor` (its editor window: tabs, gutter, colours, find bar; `embedded` = the same editor for a text that is not a file, e.g. the Portainer stack editor #173), `host_sync`, `confirm`, `update_window`, `security` (Security page: Findings / Hosts / IOCs / Hunt / Settings tabs, host page section and button, #235-#240), `certs` (Certificates page and host page section, #233 / #234), `preview` (#252: file preview pane / Quick Look body, `markdown`). Only the main OS window exists; pages and dialogs are drawn inside it |
-| `src/table.rs` | The table component (#153) every table uses: `Col` (title, width, sort / filter / export, `named` for icon columns), `Spec` (`Kind::Simple` / `Fill` / `Paged`, row height, selection, drag, min width), `show` (in memory: `TableState` in `Drafts::tables`) and `controlled` (the view keeps the order: Hosts, file panes, database grid, Log info) → `Output`; text-fitted columns fill the page (`fill_widths`, kept `Layout`: dragged widths, double-click / Auto-fit, button columns' content width, #156); header band and hover highlight (`Palette::head`, #151), title left / sort caret right-aligned, filter row above the titles (#223: own `filter_row` band, box a text box's height centred with equal padding) with a trailing funnel that opens the column's value dropdown (#170, `Controlled::all`), header click sort, right-click menu = `Ev::Menu` own items + Filter by / Clear All Filters / Export CSV, Excel, PDF / Copy as JSON (`export_msg`, `export_rows`) |
-| `src/keymap.rs` | Editor keyboard shortcut profiles (#205): `Cmd`, `PROFILES` (VS Code default, Sublime Text, JetBrains, Notepad++, Emacs, nano; sequences as text, `*` = Telepad's own choice), `NATIVE` (keys left to the text field), `Matcher::take` (removes matched keys from the frame's input before the text field; Ctrl+X / C / V arrive as clipboard events; Alt+key text dropped; two-key sequences kept in `pending`), `set` / `current` / `matcher` (per frame from `Drafts::editor_keymap`), `help_rows`; ignored test `manual_table` prints the manual's table |
-| `src/editor_theme.rs` | Editor colour schemes (#183): `Scheme` (background, text, line numbers, current line, selection, token colours; `apply` to the editor's visuals), `SCHEMES`, `set` / `current` / `chosen_key` (per frame from `Drafts::editor_scheme`) |
-| `src/widgets.rs` | Shared drawing helpers and colours (bars, status dot, fan, thresholds, action buttons `Act`: red danger / yellow edit / green add / amber caution, `host_menu` (right-click host menu), `light_visuals` (blue-grey slate scale, #167) / `dark_visuals` (navy selection), `dialog_window` (#246: movable dialog that opens centred each time; never a bare `egui::Window`), `Palette::title` (focused / unfocused title bar), `Palette::nav` / shared `HEAD` (#218: one navy for headers, focused title bar, shown sidebar page, pager buttons in both themes); `Palette::filter_row` (#223: table filter row, lighter blue light / darker blue dark); pointer cursor (#223: `interact_cursor` in both visuals, `hand_cursor` per frame from `app.rs` for clickables egui leaves at the arrow, `no_hand` for table rows / plain header titles); sidebar (#224): `nav_button` (flat row / folded square, accent bar, accesskit label), `side_toggle`, `side_section`, `side_tint`; tabs (#225): `tab` / `tab_bar`, `Palette::tab` (every tab bar uses them, never `selectable_label`) |
-| `src/icons.rs` | Phosphor icon font glyphs and OS logo detection; `assets/` holds the font and logos |
-| `assets/icon/` | App icon (`telepad.png` window icon, `.ico` exe/installer, `.icns` macOS app), generated by `scripts/make-icon.py` |
-| `build.rs` | Windows only: embeds `telepad.ico` and version info into `telepad.exe` (`winresource`) |
+| `src/main.rs` | Arguments (`--config`, `--db`, `--prefs`, `--history`, `--update-db`, `--open-ssh <alias>`), the X11 fallback, opens the window; no console window in Windows release builds |
+| `src/core.rs` | `Core`: `State` + `Runtime`. `send(Msg)` is the only way into `update()`; it notifies the views. `GpuiWindow` is the `telepad_runtime::Window` (its calls come from any thread and go through a channel) |
+| `src/shell.rs` | Top bar, sidebar, status bar, settings menu, what a page shows (`content`); asks before closing |
+| `src/desk.rs` | `Desk`, the workspace: inner windows with tabs, move / resize (`Drag`), snap layouts, the strip of minimized windows; geometry is in pure functions with tests |
+| `src/picker.rs` | Searchable dropdowns: workspaces, open windows |
+| `src/pages.rs` | Title, icon, closing message and first size of every page |
+| `src/dialogs.rs` | Dialogs drawn while the model asks for them |
+| `src/ui.rs` | What pages build with: `P` (model, drafts, `send`, `edit`), `Field` (a text field bound to a draft), `Act` buttons by risk, `Dialog`, `tool`, `Part` |
+| `src/table.rs` | The table every page uses: `Table::new` (cells as text, state in `Drafts::tables`) and `Table::controlled`; filter row, value list, fitted widths, pager, row drag, exports |
+| `src/menu.rs` | Right-click menus as a list of `Item`s with submenus; the window shows one (`Core::menu`) |
+| `src/hosts.rs` | Hosts page: table and cards, cells, a host's right-click menu |
+| `src/host.rs` | Host page and My Computer: buttons, system, maintenance, usage, disks, network, sensors, graphics, ports, applications |
+| `src/host_editor.rs` | Dialogs: add / edit a host with Remote Desktop settings, import, paste, how a container runs |
+| `src/sets.rs` | Groups, Clusters, Hosts - [name] and their dialogs |
+| `src/security.rs`, `src/certs.rs` | Security and Certificates pages, and their sections of a host page |
+| `src/keys.rs`, `src/mykeys.rs` | Authorized keys page: by server, by key, Add / revoke with its typed word, all accounts, My keys with Generate and Convert |
+| `src/host_sync.rs`, `src/logins.rs`, `src/strategy.rs`, `src/config.rs` | Host Management, Log info with security events, Update Strategy, Config |
+| `src/text_editor.rs` | The editor (`Ed`, one per editor window, kept while the window is hidden): tabs, find bar, status bar, compare, its dialogs. `view(p, Kind, editable)` puts the same editor in any page; a new kind of text = a new `Kind` |
+| `src/keymap.rs`, `src/schemes.rs` | The six shortcut styles (`press` looks a key up before the text sees it) and the colour schemes |
+| `src/files.rs` | File windows: one `Fm` per window (focus of the two lists, prepared lists, pictures, sizes of its parts), keys, dragging, navigation, details and icons, row and View menus |
+| `src/file_list.rs` | What a pane shows, prepared once until something changes: rows, groups, icons of file kinds, lines of the icons view (no drawing) |
+| `src/files_panel.rs`, `src/files_dialogs.rs`, `src/preview.rs` | The panel below (transfers, history, shelf, search, disk use), every dialog of a file window, previews and Quick Look (Markdown as text, nothing loaded from outside) |
+| `src/database.rs` | Database windows: login, tree, the five tabs, data grid with editing, queries (in the text editor, `Kind::Query`), SQL log |
+| `src/database_structure.rs`, `src/database_dialogs.rs` | The structure editor; every dialog (exact SQL before anything runs, export, import, dumps, SQL files) |
+| `src/portainer.rs` | Portainers, Portainer - [name], Stack page (containers, compose file, review), Variables, and their dialogs |
+| `src/docker.rs`, `src/cluster.rs` | Docker / Podman, Kubernetes and Docker Swarm pages, and their sections of a host page |
+| `src/theme.rs` | Telepad's light and dark colours as gpui-kit's theme |
+| `src/icons.rs`, `src/assets.rs` | Phosphor glyphs, system logos  |
+| `src/tests.rs` | Headless window tests (`#[gpui_kit::test]`): the real pages clicked, typed into and dragged |
+| `assets/` | Fonts (Phosphor icons, Hack, Ubuntu for PDF exports), system logos, app icon (`.png`, `.ico`, `.icns`) |
+| `build.rs` | Windows only: embeds `telepad.ico` and version info into `telepad.exe` with `winresource` |
 
 ### Data flow
 
 ```
           ┌──────── Msg (click, typing done, Tick) ────────┐
           │                                                ▼
- views::draw(&Model, &mut Drafts)            update(&mut State, Msg, now)
+   pages: fn(&P) → element                 update(&mut State, Msg, now)
           ▲                                                │ Vec<Effect>
           │                                                ▼
         State ◄──── Msg (HostsLoaded, Collected, …) ─── Runtime
@@ -157,12 +176,12 @@ telepad-gui ──► telepad-runtime ──► telepad-app ──► telepad-co
   read by `Effect::CollectLocal` while the page is open (`update.rs` `local_due`). File and database
   windows find it through `update.rs` `host_of`; its file window is `files::Mode::Local` (both panes
   this computer, `FileSession::local_side`, transfers through `transfer::Remote` = `ThisComputer`).
-- **Tables** (#153): build every new table with `crate::table` (`show` for rows in memory, `controlled`
-  when the view keeps its own sort / filter state) — never a bare `TableBuilder` / `egui::Grid` with a
-  header row. Sort, filter boxes and page live in `Drafts::tables` (key per table); exports go through
+- **Tables** (#153): build every new table with `crate::table` (`Table::new` for rows in memory,
+  `Table::controlled` when the view keeps its own sort / filter state). Sort, filter boxes and page
+  live in `Drafts::tables` (key per table); exports go through
   `Msg::Table` → `Effect::ExportTable` / `Effect::CopyText`.
-- **Views** read `&Model`, may edit `&mut Drafts` (form text, search filter, toggles —
-  never I/O), and return `Msg`s. They never call core I/O, `platform`, `rfd` or threads.
+- **Views** (`fn page(&P)`) read `p.m` (model) and `p.d` (drafts); their handlers answer with
+  `p.send(Msg)` or `p.edit(…)` (form text, search filter, toggles — never I/O). They never call core I/O, `platform`, `rfd` or threads.
 - **`update()`** is the only code that changes the `Model`. It does no I/O, takes the time
   as a parameter, and returns `Effect`s. Every behaviour change gets a test in `tests.rs`.
 - **The runtime** (`telepad-runtime`) is the only app code that touches the database, ssh, network, files,
@@ -259,13 +278,11 @@ in `update()` with a test → run the effect in `telepad-runtime` → draw/emit 
   (trust on first use; changed keys still rejected).
 - Self-update downloads only from `https://github.com/<repo>/releases/download/`, verifies the
   SHA-256 before anything is replaced, and never touches `telepad.db`, `preference.db`, `history.db`, `update.db`, `security_rules.toml`, `config` or `.env`.
-- UI text may use any character, but the GUI test `every_character_in_the_ui_has_a_glyph` must
-  pass (proportional text falls back to Hack; Phosphor holds the icons).
+- UI text may use any character (the system's fonts fill in); icons only from `icons.rs` (Phosphor).
 - Test data uses documentation addresses (`192.0.2.0/24`, `198.51.100.0/24`) and made-up
   host names — never real inventory.
-- **GPUI migration** (#273, owner decisions 2026-12-21): new window features wait, and no release is made,
-  until the whole window is GPUI (then 0.11.0; owner decision "go", steps #278-#286 in `crates/telepad-gpui`); fixes in `telepad-core` / `telepad-app` go on. Linux without a graphics
-  driver (virtual machines) must work: it is tried first in #275 and can stop the migration.
+- **GPUI** (#273): the window is GPUI since 0.11.0 (it was egui). Linux without a graphics driver
+  (virtual machines) must work: X11 / XWayland with software OpenGL, checked in CI.
 - Conventional commits: `feat(collector): ...`, `fix(ui): ...`, referencing the issue (`#12`).
 - Docs live in `README.md` (overview, install, quick start), `docs/USER_MANUAL.md` (every screen,
   button and message), `docs/DEVELOPER_GUIDE.md` (how the code works: MVU, inner windows, the table

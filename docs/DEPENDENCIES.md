@@ -30,8 +30,8 @@ library at all in `telepad-app`), and add an entry here in the same PR.
 
 | Library | Crate | Used for |
 |---|---|---|
-| [eframe / egui](#eframe-and-egui) | gui | the window and every widget |
-| [egui_extras](#egui_extras) | gui | table builder, SVG / image loaders |
+| [gpui-kit](#gpui-kit) | gui | the window and every widget |
+| [async-channel](#async-channel) | gui | results of threads to the window |
 | [pulldown-cmark](#pulldown-cmark) | gui | Markdown in the file preview |
 | [rfd](#rfd) | runtime | native open / save file dialogs |
 | [arboard](#arboard) | runtime | system clipboard |
@@ -72,48 +72,35 @@ and `known_hosts` work exactly as in their terminal.
 
 ## GUI
 
-### eframe and egui
+### gpui-kit
 
-- **What:** [egui](https://github.com/emilk/egui) is an immediate-mode GUI library in pure
-  Rust: every frame the code describes the whole UI again, and egui works out what to draw
-  and what was clicked. **eframe** is its official app framework: it opens the OS window,
-  creates the OpenGL context, runs the event loop and calls our `App::ui` once per frame.
-  egui is re-exported by eframe (`eframe::egui`), so we depend on eframe only.
+- **What:** [gpui-kit](https://github.com/longbridge/gpui-kit) is [GPUI](https://gpui.rs/), the UI
+  framework of the Zed editor, with Longbridge's components on top (buttons, fields, menus, a text
+  editor, virtual lists). Apache-2.0.
 - **Who:** `telepad-gui` only.
-- **Where:** `app.rs` (`eframe::run_native`, `NativeOptions`, `ViewportBuilder`, window icon,
-  `on_exit`), every file in `views/`, `table.rs`, `widgets.rs`, `editor_theme.rs`, `icons.rs`
-  (fonts), `window.rs` (`egui::Context::request_repaint` from the runtime's threads).
-- **When:** all the time — every page, inner window, dialog, table and the editor is egui.
-- **Why:** a single native executable with no web runtime, no C++ toolkit and no installer
-  needs; the same code on Windows, macOS and Linux; immediate mode fits MVU well — the view is
-  a plain function of `(&Model, &mut Drafts)` with no widget tree to keep in sync.
-- **How:** `default-features = false` with `glow` (OpenGL renderer — smaller than wgpu and
-  works on old GPUs and RDP sessions), `default_fonts`, `accesskit` (screen readers),
-  `clipboard`, `wayland` and `x11` (Linux). One OS window only; inner windows are drawn with
-  `egui::Area` / painter calls by `views/workspace.rs`. Themes are `egui::Visuals` from
-  `widgets::light_visuals` / `dark_visuals`. Fonts: egui's defaults plus Phosphor icons
-  (`icons::install`). See the [developer guide](DEVELOPER_GUIDE.md#egui-as-telepad-uses-it).
+- **Where:** everywhere in it; `core.rs` and `ui.rs` keep most of its API away from the pages.
+- **When:** all the time — every page, inner window, dialog, table and the editor.
+- **Why:** drawn by the graphics card and only after a change, so an idle window costs almost
+  nothing; text editor, menus and lists of 100 000 rows ready to use; the same code on Windows
+  (Direct3D), macOS (Metal) and Linux (Vulkan or OpenGL, also in software). It replaced egui in
+  0.11.0 (#273); measurements in the [study](studies/gpui.md).
+- **How:** exact version `=1.1.0` (the API still moves between versions); feature `test-support` in
+  tests only. One OS window; colours, fonts and buttons by risk are set in `theme.rs`. Its Markdown
+  view is not used, as it would load pictures from the network. See the [developer guide](DEVELOPER_GUIDE.md#gpui-as-telepad-uses-it).
 
-### egui_extras
+### async-channel
 
-- **What:** companion crate of egui with extra widgets and loaders.
+- **What:** a channel whose receiver can be awaited. Apache-2.0 / MIT.
 - **Who:** `telepad-gui`.
-- **Where:** `table.rs` (`TableBuilder`, `Column`) and the views that pass column specs to it
-  (`overview`, `files`, `database`, `host_sync`, `logins`); `app.rs`
-  (`install_image_loaders`).
-- **When:** every table (Hosts, file panes, database grid, Log info, …); drawing the OS logos.
-- **Why:** `TableBuilder` gives virtual scrolling (only visible rows are laid out — the
-  database grid and file panes can have tens of thousands of rows), resizable columns and a
-  sticky header; the image loaders render the bundled SVG logos.
-- **How:** `default-features = false`, feature `svg`. Views never use `TableBuilder` directly:
-  they go through `crate::table` (`show` / `controlled`), which adds sort, the filter row, the
-  value dropdown, the pager and exports on top.
+- **Where:** `core.rs` (`GpuiWindow`).
+- **When:** a background thread asks for a frame, a copy or the end.
+- **Why:** the runtime calls the window from any thread; GPUI's state belongs to its own one.
 
 ### pulldown-cmark
 
 - **What:** a CommonMark (Markdown) parser that gives a stream of events.
 - **Who:** `telepad-gui`, without its HTML feature.
-- **Where:** `views/preview.rs` (`markdown`).
+- **Where:** `preview.rs` (`markdown`).
 - **When:** a `.md` file is previewed in a file window (#252).
 - **Why:** Telepad draws the text itself from the events, so a link is only shown with its
   address and a picture only by its text: nothing is opened or loaded.
@@ -127,7 +114,7 @@ and `known_hosts` work exactly as in their terminal.
 - **When:** choosing an IdentityFile, importing / exporting hosts, `.rdp` files, keys,
   database import / export files, table exports, the Host Management config file.
 - **Why:** users expect their own OS dialog (favourites, network drives, recent places);
-  drawing our own in egui would be worse and much more code.
+  drawing our own would be worse and much more code.
 - **How:** a view returns a `Msg`, `update()` returns an `Effect::Pick…`, and the runtime opens
   the dialog. It is the **one allowed blocking call on the UI thread** (dialogs are modal
   anyway); views never call it.
@@ -139,21 +126,11 @@ and `known_hosts` work exactly as in their terminal.
 - **Where:** `src/lib.rs` (`arboard::Clipboard::new()`, `set_text`, `get_text`).
 - **When:** copy buttons (Copy as JSON from a table, copy paths in the file window, copy a
   key in My keys) and "Paste from clipboard" buttons (pasted host import, #42).
-- **Why:** Ctrl+C / Ctrl+V inside text fields go through eframe's `clipboard` feature (#71),
-  but egui only hands copied text to the OS on the next frame of the viewport that asked,
-  which may not come; a button that copies or pastes needs the clipboard right away.
+- **Why:** Ctrl+C / Ctrl+V inside text fields go through GPUI; the runtime has buttons of its own
+  that copy or paste and knows no window.
 - **How:** `default-features = false` (text only, no image support). Called only from the
   runtime for `Effect::ReadClipboard` and the `CopyText` effects; a failure is shown as a
   message, never a panic.
-
-### gpui-kit and async-channel (trial only)
-
-- **What:** GPUI, Zed's UI framework, with Longbridge's components; a channel to its async tasks.
-- **Who:** only `telepad-gpui` (#275), which is not released and has its own `Cargo.lock`.
-- **Where:** [gpui-kit](https://github.com/longbridge/gpui-kit), Apache-2.0, exact version `=1.1.0`;
-  [async-channel](https://github.com/smol-rs/async-channel), Apache-2.0 / MIT.
-- **Why:** to decide with facts whether Telepad's window moves to GPUI; see the
-  [study](studies/gpui.md).
 
 ## Storage and data
 
@@ -194,7 +171,8 @@ and `known_hosts` work exactly as in their terminal.
 ### image and resvg
 
 - **What:** `image` decodes PNG, JPEG, GIF, WebP and BMP; `resvg` draws SVG.
-- **Who:** `telepad-core`; the versions eframe / egui_extras already bring into the build.
+- **Who:** `telepad-core`; `telepad-gui` uses `image` for the window icon and to hand pictures to
+  GPUI, which brings both into the build anyway.
 - **Where:** `files/preview.rs` only.
 - **When:** a picture is previewed in a file window (#252).
 - **Why:** previews are made on a worker thread, never on the UI thread. The size of a picture is
@@ -377,7 +355,7 @@ and `known_hosts` work exactly as in their terminal.
 - **Who:** `telepad-core`.
 - **Where:** `platform.rs` `notify` only (#256).
 - **When:** a copy of 10 seconds or more ends while Telepad is not the window in front.
-- **Why:** egui can only flash the taskbar button; the three systems have three different APIs.
+- **Why:** the three systems have three different APIs.
 - **How:** default features (Linux: `zbus`, pure Rust, no `libdbus`), called on its own thread; an
   error is ignored. Telepad registers no application ID on Windows, so the toast appears under
   *Windows PowerShell*.

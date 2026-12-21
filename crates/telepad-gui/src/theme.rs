@@ -1,4 +1,4 @@
-//! Telepad's colours (`widgets.rs` of the egui window) as gpui-kit's theme.
+//! Telepad's colours as gpui-kit's theme.
 
 use gpui_kit::component::{ActiveTheme, Theme, ThemeMode};
 use gpui_kit::*;
@@ -89,6 +89,8 @@ pub fn apply(dark: bool, cx: &mut App) {
     Theme::change(mode, None, cx);
     let h = |c: u32| -> Hsla { rgb(c).into() };
     Theme::update(cx, |t| {
+        // The font inside the program: the same on every system.
+        t.mono_font_family = "Hack".into();
         // The navy both themes share (#218): headers, the shown page.
         t.table_head = h(0x22355c);
         t.table_head_foreground = h(0xe2e8f4);
@@ -156,4 +158,50 @@ pub fn apply(dark: bool, cx: &mut App) {
             t.status_bar = h(0xd9e1ec);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Act, DARK, LIGHT};
+
+    fn lum(c: u32) -> f64 {
+        let f = |v: u32| {
+            let v = f64::from(v & 0xff) / 255.0;
+            if v <= 0.03928 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * f(c >> 16) + 0.7152 * f(c >> 8) + 0.0722 * f(c)
+    }
+
+    fn contrast(a: u32, b: u32) -> f64 {
+        let (x, y) = (lum(a), lum(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    /// Coloured texts on the page and on every second table row, and the
+    /// text of each button by risk.
+    #[test]
+    fn colours_are_readable() {
+        for (p, dark, papers) in [
+            (&DARK, true, [0x1b1b1b, 0x212121]),
+            (&LIGHT, false, [0xffffff, 0xeef2f8]),
+        ] {
+            for c in [p.red, p.amber, p.green, p.blue, p.cyan, p.purple, p.grey] {
+                for bg in papers {
+                    let r = contrast(c, bg);
+                    assert!(r >= 4.5, "{c:06x} on {bg:06x}: {r:.2}");
+                }
+            }
+            for a in [Act::Danger, Act::Edit, Act::Add, Act::Caution] {
+                let [rest, hover, press, text] = a.colors(dark);
+                for bg in [rest, hover, press] {
+                    let r = contrast(text, bg);
+                    assert!(r >= 4.5, "{a:?} {text:06x} on {bg:06x}: {r:.2}");
+                }
+            }
+        }
+    }
 }

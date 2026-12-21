@@ -1,6 +1,5 @@
-//! The Hosts page: every host as a table or as cards, live (`overview.rs`
-//! and `cards.rs` of the egui window). Also the hosts of one group or
-//! cluster, and a host's right-click menu.
+//! The Hosts page: every host as a table or as cards, live.
+//! Also the hosts of one group or cluster, and a host's right-click menu.
 
 use std::rc::Rc;
 use std::time::Instant;

@@ -1,17 +1,21 @@
 //! Files inside the program: gpui-kit's icons, the operating system logos and
-//! the Phosphor icon font of the egui window.
+//! the fonts: Phosphor icons, Hack for code, and the text font of PDF exports.
 
 use std::borrow::Cow;
 
 use gpui_kit::*;
 
-pub const PHOSPHOR: &[u8] = include_bytes!("../../telepad-gui/assets/fonts/Phosphor.ttf");
+pub const PHOSPHOR: &[u8] = include_bytes!("../assets/fonts/Phosphor.ttf");
+/// Fixed-width text; also has arrows and symbols many text fonts lack.
+pub const HACK: &[u8] = include_bytes!("../assets/fonts/Hack-Regular.ttf");
+/// Text of PDF exports.
+pub const UBUNTU: &[u8] = include_bytes!("../assets/fonts/Ubuntu-Light.ttf");
 
 macro_rules! logos {
     ($($name:literal),* $(,)?) => {
         const LOGOS: &[(&str, &[u8])] = &[$((
             concat!("os/", $name, ".svg"),
-            include_bytes!(concat!("../../telepad-gui/assets/os/", $name, ".svg")),
+            include_bytes!(concat!("../assets/os/", $name, ".svg")),
         )),*];
     };
 }
@@ -73,7 +77,8 @@ impl AssetSource for Assets {
 }
 
 pub fn add_fonts(cx: &App) -> Result<()> {
-    cx.text_system().add_fonts(vec![Cow::Borrowed(PHOSPHOR)])
+    cx.text_system()
+        .add_fonts(vec![Cow::Borrowed(PHOSPHOR), Cow::Borrowed(HACK)])
 }
 
 /// Logo and brand colour (`None` = the text colour) of a host's system.

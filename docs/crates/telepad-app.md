@@ -24,7 +24,7 @@ outside libraries: [DEPENDENCIES.md](../DEPENDENCIES.md)
 - **No I/O.** No files, sockets, processes, threads, clipboard or clock. Work for the outside
   world is returned as an `Effect`; its result comes back later as a `Msg`.
 - **Time is a parameter.** `update(&mut State, Msg, now: Instant)` — tests pass any time they like.
-- **No GUI types.** No egui; the workspace keeps window rectangles as its own `Rect = [f32; 4]`.
+- **No GUI types.** No GUI toolkit; the workspace keeps window rectangles as its own `Rect = [f32; 4]`.
 - **Every behaviour change gets a test** in the matching `tests_*.rs` file.
 
 ## The core types
