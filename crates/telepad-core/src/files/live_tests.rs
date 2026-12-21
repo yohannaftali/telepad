@@ -726,3 +726,58 @@ fn batch_rename_swaps_on_a_host() {
         "test \"$(ls -A ~/'batch 257' | wc -l)\" -eq 3; r=$?; rm -rf ~/'batch 257'; exit $r",
     );
 }
+
+/// Search on a host (#253): the BusyBox / GNU script, names, filters,
+/// content, a search text that looks like code, cancel.
+#[test]
+fn search_on_a_host() {
+    use super::search::{Query, remote};
+    let Some((s, host, _)) = lab() else {
+        eprintln!("TELEPAD_TEST_SSH not set: skipped");
+        return;
+    };
+    lab_sh(
+        &s,
+        &host,
+        "chmod -R u+rwx ~/s253 2>/dev/null; rm -rf ~/s253; mkdir -p ~/s253/a/b ~/s253/locked && cd ~/s253 \
+         && printf 'one\\nthe Due Date $(id)\\n' > a/notes.txt && echo x > a/b/notes.md \
+         && head -c 9000000 /dev/zero > a/big.log && printf 'due date $(id)\\000x' > a/bin.dat \
+         && ln -s / a/root-link && touch locked/hidden.txt && chmod 000 locked",
+    );
+    let mut c = Sftp::connect(&s, &host).unwrap();
+    let root = sftp::join(&c.realpath(".").unwrap(), "s253");
+    let no = AtomicBool::new(false);
+    let run = |text: &str| {
+        let q = Query::parse(text, 0).unwrap();
+        let mut hits = Vec::new();
+        let st = remote(&s, &host, &root, &q, &no, &mut |v| hits.extend(v)).unwrap();
+        let mut names: Vec<String> = hits.iter().map(|h| h.name.clone()).collect();
+        names.sort();
+        (names, hits, st)
+    };
+    let (names, hits, st) = run("notes");
+    assert_eq!(names, ["notes.md", "notes.txt"]);
+    assert!(
+        hits.iter()
+            .all(|h| h.mtime.is_some() && h.path.starts_with(&root))
+    );
+    assert_eq!(st.denied, 1, "the locked folder is counted");
+    assert_eq!(run("*.log size:>1mb").0, ["big.log"]);
+    assert_eq!(run("type:folder").0, ["a", "b", "locked"]);
+    assert_eq!(
+        run("root-link").0,
+        ["root-link"],
+        "a link is found, not followed"
+    );
+    let (names, hits, st) = run(r#"content:"due date $(id)""#);
+    assert_eq!(names, ["notes.txt"]);
+    assert_eq!(hits[0].line.as_ref().map(|l| l.0), Some(2));
+    assert_eq!((st.big, st.binary), (1, 1));
+    let stop = AtomicBool::new(true);
+    let q = Query::parse("notes", 0).unwrap();
+    let st = remote(&s, &host, &root, &q, &stop, &mut |_| {}).unwrap();
+    assert!(st.cancelled);
+    let gone = remote(&s, &host, "/no/such/folder", &q, &no, &mut |_| {});
+    assert!(gone.unwrap_err().contains("cannot open"));
+    lab_sh(&s, &host, "chmod 700 ~/s253/locked; rm -rf ~/s253");
+}

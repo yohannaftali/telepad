@@ -103,6 +103,8 @@ struct FileWorker {
     /// Previews (#252), on their own thread and connection, so a long
     /// listing or copy never waits behind them, nor they behind it.
     preview: Option<PreviewWorker>,
+    /// Stops the search running in this window (#253).
+    search: Option<Arc<AtomicBool>>,
 }
 
 struct PreviewWorker {
@@ -1244,6 +1246,50 @@ impl Runtime {
                     })
                 })
             }
+            FmEffect::Search {
+                id,
+                seq,
+                side,
+                root,
+                text,
+            } => {
+                use telepad_core::files::search::{self, Query};
+                let ssh = self.ssh.clone()?;
+                let w = self.files.get_mut(&id)?;
+                if let Some(old) = w.search.take() {
+                    old.store(true, Ordering::Relaxed);
+                }
+                let cancel = Arc::new(AtomicBool::new(false));
+                w.search = Some(cancel.clone());
+                let host = w.host.clone();
+                let local = side == Side::Local || host.is_local();
+                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                thread::spawn(move || {
+                    let send = |m: FmMsg| {
+                        let _ = tx.send(fm(m));
+                        ctx.request_repaint();
+                    };
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_secs() as i64);
+                    let result = Query::parse(&text, now).and_then(|q| {
+                        let mut found = |hits| send(FmMsg::SearchFound { id, seq, hits });
+                        if local {
+                            Ok(search::local(&root, &q, &cancel, &mut found))
+                        } else {
+                            search::remote(&ssh, &host, &root, &q, &cancel, &mut found)
+                        }
+                    });
+                    send(FmMsg::SearchDone { id, seq, result });
+                });
+                None
+            }
+            FmEffect::SearchCancel(id) => {
+                if let Some(c) = self.files.get(&id).and_then(|w| w.search.as_ref()) {
+                    c.store(true, Ordering::Relaxed);
+                }
+                None
+            }
             FmEffect::PreviewCancel(id) => {
                 if let Some(pw) = self.files.get(&id).and_then(|w| w.preview.as_ref()) {
                     pw.latest.store(0, Ordering::Relaxed);
@@ -1295,6 +1341,7 @@ impl Runtime {
                         stop: stop.clone(),
                         host: host.clone(),
                         preview: None,
+                        search: None,
                     },
                 ) {
                     old.stop.store(true, Ordering::Relaxed);

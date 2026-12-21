@@ -17,6 +17,7 @@ use telepad_core::files::edit::Stamp;
 use telepad_core::files::ops::{Measure, Report, check_name};
 use telepad_core::files::places::{Favorite, Places};
 use telepad_core::files::preview::{self, Shown};
+use telepad_core::files::search::{self, Hit, Stats};
 use telepad_core::files::transfer::{
     Decision, Direction, Event, Item, Options, Source, TransferMode,
 };
@@ -29,8 +30,9 @@ use crate::editor::{EdDraft, EdMsg, FileEditor, Load, TabId, Unsaved, has_unsave
 
 pub type FmId = u64;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Side {
+    #[default]
     Local,
     Remote,
 }
@@ -491,6 +493,20 @@ pub enum PvState {
     NoPreview(String),
 }
 
+/// A search below a pane's folder (#253) and what it found.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SearchView {
+    pub seq: u64,
+    pub side: Side,
+    pub root: String,
+    /// The search as it was run.
+    pub text: String,
+    pub running: bool,
+    pub hits: Vec<Hit>,
+    pub stats: Option<Stats>,
+    pub error: Option<String>,
+}
+
 /// An item put on the shelf (#251), on any computer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShelfItem {
@@ -557,6 +573,9 @@ pub struct FileSession {
     /// Tabs whose listing is on its way, per pane, in the order asked: the
     /// window's worker answers in that order.
     listing: BTreeMap<Side, std::collections::VecDeque<u64>>,
+    /// The search of the Search tab (#253).
+    pub search: Option<SearchView>,
+    next_search: u64,
     /// The preview shown (#252) and the number of the last one asked for.
     pub preview: Option<Preview>,
     next_preview: u64,
@@ -769,6 +788,15 @@ pub struct FileDraft {
     pub preview_wait: Option<(Side, String, Instant)>,
     /// Names of each pane as drawn, for Quick Look's arrow keys.
     pub order: BTreeMap<Side, Vec<String>>,
+    /// The Search tab is shown (#253), its text, and on this computer the
+    /// text waited for while it is typed.
+    pub show_search: bool,
+    pub search_text: String,
+    pub search_wait: Option<(String, Instant)>,
+    /// The search box takes the keys when it is next drawn.
+    pub search_focus: bool,
+    /// Selected once its folder is listed (a search result opened).
+    pub select_after: Option<(Side, String)>,
     /// The Shelf tab of the transfer panel is shown (#251).
     pub show_shelf: bool,
     /// Panes whose path is a text box now, not its clickable parts (#249).
@@ -984,6 +1012,28 @@ impl FileDraft {
         self.parent_selected.insert(side);
         self.cursor.insert(side, (PARENT.to_string(), 0));
     }
+    /// Typing on this computer searches after this pause (#253).
+    pub const SEARCH_DELAY: Duration = Duration::from_millis(400);
+
+    /// The text to search for now while typing on this computer: once it
+    /// has not changed for [`Self::SEARCH_DELAY`].
+    pub fn search_due(&mut self, now: Instant) -> bool {
+        let text = self.search_text.trim().to_string();
+        match &self.search_wait {
+            Some((t, at)) if *t == text => {
+                let due = now.saturating_duration_since(*at) >= Self::SEARCH_DELAY;
+                if due {
+                    self.search_wait = None;
+                }
+                due
+            }
+            _ => {
+                self.search_wait = Some((text, now));
+                false
+            }
+        }
+    }
+
     /// The preview pane waits this long after the selection moved (#252).
     pub const PREVIEW_DELAY: Duration = Duration::from_millis(350);
 
@@ -1252,6 +1302,42 @@ pub enum FmMsg {
     /// This computer only: open with its app, show in the file manager.
     PreviewOpenApp(FmId),
     PreviewReveal(FmId),
+    /// Open the Search tab for a pane's folder (#253).
+    SearchShow {
+        id: FmId,
+        side: Side,
+    },
+    /// Search for the draft's text.
+    SearchRun(FmId),
+    SearchCancel(FmId),
+    SearchFound {
+        id: FmId,
+        seq: u64,
+        hits: Vec<Hit>,
+    },
+    SearchDone {
+        id: FmId,
+        seq: u64,
+        result: Result<Stats, String>,
+    },
+    /// A result: show its folder with it selected, open it in the editor,
+    /// copy it to the other pane's folder, put it on the shelf.
+    SearchGo {
+        id: FmId,
+        index: usize,
+    },
+    SearchEdit {
+        id: FmId,
+        index: usize,
+    },
+    SearchCopy {
+        id: FmId,
+        index: usize,
+    },
+    SearchShelf {
+        id: FmId,
+        index: usize,
+    },
     /// The selection onto the shelf (#251).
     ShelfAdd {
         id: FmId,
@@ -1512,6 +1598,16 @@ pub enum FmEffect {
         items: Vec<Item>,
         decisions: HashMap<usize, Decision>,
     },
+    /// Search → [`FmMsg::SearchFound`]…, [`FmMsg::SearchDone`]; a search
+    /// still running in this window stops.
+    Search {
+        id: FmId,
+        seq: u64,
+        side: Side,
+        root: String,
+        text: String,
+    },
+    SearchCancel(FmId),
     /// Read for a preview → [`FmMsg::Previewed`]; an older one still
     /// running stops.
     Preview {
@@ -2184,6 +2280,13 @@ pub fn update(
                     let names: BTreeSet<String> =
                         p.entries.iter().map(|e| e.name.clone()).collect();
                     d.selected_mut(side).retain(|n| names.contains(n));
+                    if let Some((s2, n)) = d.select_after.take() {
+                        if s2 == side && names.contains(&n) {
+                            d.select_one(side, &n);
+                        } else if s2 != side {
+                            d.select_after = Some((s2, n));
+                        }
+                    }
                     if let Some(from) = from {
                         // Up or back: the cursor on the folder come from.
                         if let Some(n) = child_towards(local, &path, &from)
@@ -2429,6 +2532,126 @@ pub fn update(
                     tabs.swap(i, j);
                 }
             });
+        }
+        FmMsg::SearchShow { side, .. } => {
+            d.show_search = true;
+            d.search_focus = true;
+            d.show_history = false;
+            d.show_shelf = false;
+            let root = s.pane(side).path.clone();
+            let running = s.search.as_ref().is_some_and(|v| v.running);
+            if !running && !root.is_empty() {
+                let old = s.search.take().unwrap_or_default();
+                // The same folder: the results stay.
+                s.search = Some(if old.side == side && old.root == root {
+                    old
+                } else {
+                    SearchView {
+                        side,
+                        root,
+                        ..Default::default()
+                    }
+                });
+            }
+        }
+        FmMsg::SearchRun(_) => {
+            let text = d.search_text.trim().to_string();
+            d.search_wait = None;
+            let Some(v) = s.search.as_mut() else {
+                return fx;
+            };
+            if text.is_empty() {
+                return fx;
+            }
+            if let Err(e) = search::Query::parse(&text, 0) {
+                v.error = Some(e);
+                return fx;
+            }
+            if v.running {
+                fx.push(FmEffect::SearchCancel(id));
+            }
+            s.next_search += 1;
+            let v = s.search.as_mut().map(|v| {
+                v.seq = s.next_search;
+                v.text = text.clone();
+                v.running = true;
+                v.hits.clear();
+                v.stats = None;
+                v.error = None;
+                v.clone()
+            });
+            if let Some(v) = v {
+                fx.push(FmEffect::Search {
+                    id,
+                    seq: v.seq,
+                    side: v.side,
+                    root: v.root,
+                    text,
+                });
+            }
+        }
+        FmMsg::SearchCancel(_) => {
+            if s.search.as_ref().is_some_and(|v| v.running) {
+                fx.push(FmEffect::SearchCancel(id));
+            }
+        }
+        FmMsg::SearchFound { seq, hits, .. } => {
+            if let Some(v) = s.search.as_mut().filter(|v| v.seq == seq) {
+                let room = search::MAX_HITS.saturating_sub(v.hits.len());
+                v.hits.extend(hits.into_iter().take(room));
+            }
+        }
+        FmMsg::SearchDone { seq, result, .. } => {
+            if let Some(v) = s.search.as_mut().filter(|v| v.seq == seq) {
+                v.running = false;
+                match result {
+                    Ok(st) => v.stats = Some(st),
+                    Err(e) => v.error = Some(e),
+                }
+            }
+        }
+        FmMsg::SearchGo { index, .. } => {
+            let Some((side, hit)) = search_hit(s, index) else {
+                return fx;
+            };
+            let local = s.local_side(side);
+            if let Some(dir) = parent(local, &hit.path) {
+                d.clear_selection(side);
+                d.select_after = Some((side, hit.name.clone()));
+                d.active = Some(side);
+                list(&mut fx, s, d, side, dir);
+            }
+        }
+        FmMsg::SearchEdit { index, .. } => {
+            if let Some((side, hit)) = search_hit(s, index).filter(|(_, h)| !h.is_dir) {
+                let path = hit.path;
+                crate::editor::update(s, d, EdMsg::OpenPath { side, path }, &mut fx);
+            }
+        }
+        FmMsg::SearchCopy { index, .. } => {
+            if let Some((side, hit)) = search_hit(s, index) {
+                let r = Relocate {
+                    from: place_key(s, side).to_string(),
+                    sources: vec![(hit.path, hit.is_dir)],
+                    to: other(side),
+                    dest: s.pane(other(side)).path.clone(),
+                    mv: false,
+                };
+                relocate(s, d, r, false, host_entry, &mut fx);
+            }
+        }
+        FmMsg::SearchShelf { index, .. } => {
+            if let Some((side, hit)) = search_hit(s, index) {
+                let alias = place_key(s, side).to_string();
+                if !shelf.iter().any(|x| x.alias == alias && x.path == hit.path) {
+                    shelf.push(ShelfItem {
+                        alias,
+                        path: hit.path,
+                        name: hit.name,
+                        is_dir: hit.is_dir,
+                    });
+                }
+            }
         }
         FmMsg::PreviewOpen {
             side, name, quick, ..
@@ -3143,6 +3366,12 @@ pub fn update(
         }
     }
     fx
+}
+
+/// A result of the search, with the pane it belongs to.
+fn search_hit(s: &FileSession, index: usize) -> Option<(Side, Hit)> {
+    let v = s.search.as_ref()?;
+    Some((v.side, v.hits.get(index)?.clone()))
 }
 
 fn preview_read(id: FmId, p: &Preview) -> FmEffect {
@@ -3965,6 +4194,7 @@ fn msg_id(m: &FmMsg) -> FmId {
     use FmMsg::*;
     match m {
         Open(_) | Restore { .. } | OpenFile { .. } | PlacesLoaded { .. } => 0,
+        SearchRun(id) | SearchCancel(id) => *id,
         PreviewFull(id) | PreviewClose(id) | PreviewOpenApp(id) | PreviewReveal(id) => *id,
         SaveFavorites(id) | ShelfClear(id) | Undo(id) | Redo(id) | Undone { id, .. } => *id,
         Discard(id) | Background(id) | HistoryClear(id) | HistoryExport(id) => *id,
@@ -3982,6 +4212,13 @@ fn msg_id(m: &FmMsg) -> FmId {
         | TabClose { id, .. }
         | TabPin { id, .. }
         | TabMove { id, .. }
+        | SearchShow { id, .. }
+        | SearchFound { id, .. }
+        | SearchDone { id, .. }
+        | SearchGo { id, .. }
+        | SearchEdit { id, .. }
+        | SearchCopy { id, .. }
+        | SearchShelf { id, .. }
         | PreviewOpen { id, .. }
         | Previewed { id, .. }
         | ShelfAdd { id, .. }
