@@ -2,6 +2,15 @@
 
 Newest first.
 
+## [2026-12-21] — Telepad 0.10.0
+- The Files window becomes a file explorer (#248):
+  - Navigation: back / forward, clickable path bar, favorites, visited folders (#249); the panes work from the keyboard, with a status row (#250); tabs and a shelf (#251).
+  - Cut, copy, paste, move, duplicate, drops from the file manager (#254); undo / redo and the Recycle Bin (#255); batch rename with preview (#257).
+  - Preview pane and Quick Look (#252); search in subfolders by name, type, size, date and content (#253); archives opened, extracted and made (#258); folder sizes, disk use and checksums (#259).
+  - Transfers: pause, Retry that goes on, queue, small files over several connections, Verify, Keep both, a notification at the end (#256).
+  - Details or icons with thumbnails, groups and columns, remembered per folder; 100 000 files scroll smoothly (#260).
+- Dialogs open centred (#246).
+
 ## [2026-12-21] — Tested and merged: #256 transfer queue, #260 folder views; #248 done
 - Merged in #271 and #272; CI green on Windows, macOS and Linux (incl. files-live and all release builds).
 - The overview #248 is closed: #249-#260 are all in.
