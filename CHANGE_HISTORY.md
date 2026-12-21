@@ -2,6 +2,9 @@
 
 Newest first.
 
+## [2026-12-21] — Tested and merged: #259 sizes, disk use, checksums
+- Merged in #269; CI green on Windows, macOS and Linux (incl. files-live and all release builds).
+
 ## [2026-12-21] — feat(files): folder sizes, disk use and checksums (#259)
 - Core: `files/shell.rs` (the read-only `sh` runner shared with search), `files/usage.rs` (tree largest first, 50 files kept per folder, unreadable folders counted; this computer walked, a host by `find -xdev` + `stat`, over SFTP when its `stat` is not GNU / BusyBox), `files/checksum.rs` (SHA-256 + MD5; `sha256sum` / `md5sum` on a host, else read over SFTP). New: `md-5`.
 - App: `Pane::sizes` (Calculate size, until the next listing), `UsageView` (Disk use tab: Scan, into / up, show in the pane), Properties checksums with an expected value; nothing is counted without a click.

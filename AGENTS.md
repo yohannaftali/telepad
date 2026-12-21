@@ -451,5 +451,5 @@ the updater sets the execute bit on `telepad-check` (`platform::make_executable`
 | #256 | feat(files): transfer queue — pause, resume, retry, several files at once, verify, keep both | open | 2026-12-21 |
 | #257 | feat(files): batch rename with preview | closed | 2026-12-21 |
 | #258 | feat(files): archives — look inside, extract and compress zip and tar.gz | open | 2026-12-21 |
-| #259 | feat(files): folder sizes, disk use by folder and checksums in Properties | ready-for-review | 2026-12-21 |
+| #259 | feat(files): folder sizes, disk use by folder and checksums in Properties | closed | 2026-12-21 |
 | #260 | feat(files): remember view per folder, grouping, and an icon view with thumbnails | open | 2026-12-21 |
