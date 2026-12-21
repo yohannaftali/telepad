@@ -206,6 +206,9 @@ and update with the same `cargo install` command instead of the in-app updater.
 - **Key-based** SSH access to your hosts. Password logins are not supported: Telepad
   never shows a password prompt, it reports "authentication failed" instead.
 - Windows Terminal is recommended for **Open SSH** (otherwise a console window opens).
+- Linux: an X11 or Wayland desktop with fontconfig and `libxkbcommon-x11` (on every common desktop).
+  A graphics card is not needed: without Vulkan Telepad draws through X11 / XWayland with OpenGL,
+  also in software (virtual machines).
 
 ### Requirements on the hosts
 
@@ -275,7 +278,7 @@ The **top bar** holds the tools for those windows:
 ![Authorized keys, by server](docs/images/authorized-keys.png)
 
 **Buttons tell you what they do by colour:** red deletes or revokes, yellow edits, green
-adds, amber opens a session (SSH / RDP). **☰ → Settings → Theme** switches System / Light /
+adds, amber opens a session (SSH / RDP). **☰ → Theme** switches System / Light /
 Dark:
 
 ![The Hosts page in the light theme](docs/images/hosts-light.png)

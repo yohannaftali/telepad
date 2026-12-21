@@ -55,8 +55,8 @@ CI runs the same checks on Windows, Linux and macOS for every pull request.
 |---|---|
 | All | Current stable Rust via [rustup](https://rustup.rs) |
 | Windows | **Visual Studio Build Tools** with *Desktop development with C++* (the MSVC linker and C compiler for the bundled SQLite and TLS code); use the default `x86_64-pc-windows-msvc` toolchain |
-| Debian / Ubuntu | `sudo apt install build-essential pkg-config libgtk-3-dev libxkbcommon-dev libwayland-dev` |
-| Fedora | `sudo dnf install gcc pkgconf-pkg-config gtk3-devel libxkbcommon-devel wayland-devel` |
+| Debian / Ubuntu | `sudo apt install build-essential pkg-config clang cmake libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev` |
+| Fedora | `sudo dnf install gcc gcc-c++ pkgconf-pkg-config clang cmake fontconfig-devel libxkbcommon-devel libxkbcommon-x11-devel libxcb-devel wayland-devel` |
 | macOS | Xcode Command Line Tools: `xcode-select --install` |
 
 ### Build and run

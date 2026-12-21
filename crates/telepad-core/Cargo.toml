@@ -56,7 +56,7 @@ resvg = { version = "0.45.1", default-features = false }
 # Recycle Bin / Trash (#255), only used in files/trash.rs. The last release:
 # upstream is no longer maintained (see docs/DEPENDENCIES.md).
 trash = "5.4.2"
-ttf-parser = "0.25.1"
+ttf-parser.workspace = true
 ureq.workspace = true
 zeroize = "1"
 zip.workspace = true

@@ -914,10 +914,11 @@ fn editor(p: &P<'_>, e: &StackEditor, d: &EditorDraft) -> Vec<AnyElement> {
             "Portainer {} · stack {}{}",
             e.portainer,
             e.stack_id,
-            e.detail.as_ref().map_or(String::new(), |x| format!(
-                " · updated {}",
-                unix_time(x.updated)
-            ))
+            e.detail
+                .as_ref()
+                .map(|x| unix_time(x.updated))
+                .filter(|t| !t.is_empty())
+                .map_or(String::new(), |t| format!(" · updated {t}"))
         )))
         .map(|d| {
             if e.loading {

@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_kit::component::menu::DropdownMenu;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Disableable};
@@ -20,6 +20,7 @@ use telepad_core::update::CURRENT_VERSION;
 use crate::core::Core;
 use crate::desk::Desk;
 use crate::icons::{self, icon, label};
+use crate::menu::Item;
 use crate::pages::title;
 use crate::picker::{Kind, Picker};
 use crate::theme::{self, pal};
@@ -368,10 +369,11 @@ fn arrange(p: &P<'_>) -> impl IntoElement + use<> {
     p.button("arrange", icons::GRID_FOUR, "Arrange")
         .dropdown_caret(true)
         .disabled(groups.is_empty())
-        .dropdown_menu(move |menu, _, cx| {
+        .dropdown_menu(move |menu, window, cx| {
             // The size when the menu opens, not when the bar was drawn.
             let [w, h] = core.read(cx).state.drafts.ws_area;
-            [
+            let p = P::new(&core, cx);
+            let items = [
                 (icons::GRID_FOUR, "Tile", shown, WsMsg::Tile { w, h }),
                 (icons::BROWSERS, "Stack", shown, WsMsg::Stack { w, h }),
                 (
@@ -387,24 +389,9 @@ fn arrange(p: &P<'_>) -> impl IntoElement + use<> {
                     WsMsg::RestoreAll,
                 ),
             ]
-            .into_iter()
-            .fold(menu, |menu, (glyph, text, on, msg)| {
-                menu.item(menu_item(&core, glyph, text, Msg::Ws(msg)).disabled(!on))
-            })
+            .map(|(glyph, text, on, msg)| Item::new(&p, glyph, text, Msg::Ws(msg)).enabled(on));
+            crate::menu::fill(&items, menu, window, cx)
         })
-}
-
-/// A menu row with an icon that sends `msg`.
-fn menu_item(
-    core: &Entity<Core>,
-    glyph: &'static str,
-    text: &'static str,
-    msg: Msg,
-) -> PopupMenuItem {
-    let core = core.clone();
-    PopupMenuItem::element(move |_, _| label(glyph, text))
-        .accessibility_label(text)
-        .on_click(move |_, _, cx| core.update(cx, |c, cx| c.send(msg.clone(), cx)))
 }
 
 /// The menu at the top right: theme, Update Strategy, software update.
@@ -417,37 +404,25 @@ fn settings_menu(p: &P<'_>) -> impl IntoElement + use<> {
         .child(icon(icons::MENU).text_size(px(20.)))
         .dropdown_menu(move |menu, window, cx| {
             let now = core.read(cx).state.drafts.theme;
-            let menu = ThemePref::ALL
-                .into_iter()
-                .fold(menu.label("Theme"), |menu, t| {
-                    let core = core.clone();
-                    menu.item(PopupMenuItem::new(t.title()).checked(t == now).on_click(
-                        move |_, _, cx| {
-                            core.update(cx, |c, cx| c.send(Msg::SetTheme(t), cx));
-                        },
-                    ))
-                });
             let p = P::new(&core, cx);
+            let mut items = vec![Item::Label("Theme".into())];
+            items.extend(
+                ThemePref::ALL.map(|t| Item::check(&p, t.title(), t == now, Msg::SetTheme(t))),
+            );
             let schemes = crate::text_editor::scheme_items(&p);
-            let editor = crate::menu::Item::sub(icons::PALETTE, "Editor colours", schemes);
-            crate::menu::fill(
-                &[crate::menu::Item::Sep, editor, crate::menu::Item::Sep],
-                menu,
-                window,
-                cx,
-            )
-            .item(menu_item(
-                &core,
-                icons::CLOCK,
-                "Update Strategy…",
-                Msg::StrategyOpen,
-            ))
-            .item(menu_item(
-                &core,
-                icons::IMPORT,
-                "Software update…",
-                Msg::UpdateWindow(true),
-            ))
+            items.extend([
+                Item::Sep,
+                Item::sub(icons::PALETTE, "Editor colours", schemes),
+                Item::Sep,
+                Item::new(&p, icons::CLOCK, "Update Strategy…", Msg::StrategyOpen),
+                Item::new(
+                    &p,
+                    icons::IMPORT,
+                    "Software update…",
+                    Msg::UpdateWindow(true),
+                ),
+            ]);
+            crate::menu::fill(&items, menu, window, cx)
         })
 }
 

@@ -3,12 +3,12 @@
 
 use std::rc::Rc;
 
+use gpui_kit::component::Icon;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
 use telepad_app::{Drafts, Msg};
 
 use crate::core::Core;
-use crate::icons::label;
 use crate::ui::P;
 
 type Run = Rc<dyn Fn(&mut App)>;
@@ -112,6 +112,12 @@ impl Item {
     }
 }
 
+/// An icon as the picture a menu's icon place takes: all texts of a menu
+/// start at the same place.
+fn picture(glyph: &str) -> Option<Icon> {
+    crate::assets::glyph_path(glyph).map(|p| Icon::empty().path(p))
+}
+
 /// `items` as a gpui-kit menu.
 pub fn fill(
     items: &[Item],
@@ -130,30 +136,33 @@ pub fn fill(
             run,
         } => {
             let shown = text.clone();
-            menu.item(
-                PopupMenuItem::element(move |_, _| {
-                    let l = label(glyph, shown.clone());
-                    match color {
-                        Some(c) if on => l.text_color(rgb(c)),
-                        _ => l,
-                    }
-                })
-                .accessibility_label(text)
-                .disabled(!on)
-                .on_click(move |_, _, cx| run(cx)),
-            )
+            let color = color.filter(|_| on);
+            let item = PopupMenuItem::element(move |_, _| {
+                let d = div().child(shown.clone());
+                match color {
+                    Some(c) => d.text_color(rgb(c)),
+                    None => d,
+                }
+            })
+            .accessibility_label(text)
+            .disabled(!on)
+            .on_click(move |_, _, cx| run(cx));
+            menu.item(match (picture(glyph), color) {
+                (Some(i), Some(c)) => item.icon(i.text_color(rgb(c))),
+                (Some(i), None) => item.icon(i),
+                (None, _) => item,
+            })
         }
         Item::Check { text, checked, run } => menu.item(
             PopupMenuItem::new(text)
                 .checked(checked)
                 .on_click(move |_, _, cx| run(cx)),
         ),
-        Item::Sub { glyph, text, items } => menu.submenu(
-            format!("{glyph}  {text}"),
-            window,
-            cx,
-            move |menu, w, cx| fill(&items, menu, w, cx),
-        ),
+        Item::Sub { glyph, text, items } => {
+            menu.submenu_with_icon(picture(glyph), text, window, cx, move |menu, w, cx| {
+                fill(&items, menu, w, cx)
+            })
+        }
     })
 }
 

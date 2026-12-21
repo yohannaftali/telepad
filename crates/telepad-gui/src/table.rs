@@ -498,16 +498,8 @@ pub fn fill_widths(
     if total < room {
         let mut wide: Vec<usize> = free.iter().copied().filter(|&i| grow[i]).collect();
         if wide.is_empty() {
-            // No column asks for it: those with long text, else every one
-            // that is not at its least width.
+            // No column asks for it: those with long text.
             wide = free.iter().copied().filter(|&i| want[i] >= 100.0).collect();
-        }
-        if wide.is_empty() {
-            wide = free
-                .iter()
-                .copied()
-                .filter(|&i| want[i] > least[i])
-                .collect();
         }
         let weight: f32 = wide.iter().map(|&i| w[i]).sum();
         if weight > 0.0 {
@@ -922,7 +914,11 @@ impl RenderOnce for Table {
                     }
                 }
             }
-            let grow: Vec<bool> = self.cols.iter().map(|c| c.grow).collect();
+            let mut grow: Vec<bool> = self.cols.iter().map(|c| c.grow).collect();
+            // Short texts only: every text column takes its part, buttons do not.
+            if !grow.contains(&true) && (0..n).all(|i| want[i] < 100.0) {
+                grow = self.cols.iter().map(|c| c.width.is_none()).collect();
+            }
             // The bar of a table that scrolls itself.
             let bar = if self.kind == Kind::Fill { 12.0 } else { 0.0 };
             fill_widths(&want, &least, &s.manual, &grow, s.room - bar)

@@ -58,6 +58,9 @@ impl AssetSource for Assets {
         if let Some(svg) = own {
             return Ok(Some(Cow::Borrowed(svg)));
         }
+        if let Some(hex) = path.strip_prefix(GLYPH) {
+            return Ok(glyph_svg(hex).map(|s| Cow::Owned(s.into_bytes())));
+        }
         match LOGOS.iter().find(|(p, _)| *p == path) {
             Some((_, b)) => Ok(Some(Cow::Borrowed(b))),
             None => gpui_kit::assets::Assets.load(path),
@@ -74,6 +77,48 @@ impl AssetSource for Assets {
         );
         Ok(l)
     }
+}
+
+const GLYPH: &str = "glyph/";
+
+/// Path of an icon of the Phosphor font as an SVG, for gpui-kit's own icon
+/// places (menus), which take pictures and no text.
+pub fn glyph_path(glyph: &str) -> Option<SharedString> {
+    let c = glyph.chars().next()?;
+    Some(format!("{GLYPH}{:x}", u32::from(c)).into())
+}
+
+fn glyph_svg(hex: &str) -> Option<String> {
+    struct Path(String, f32);
+    impl ttf_parser::OutlineBuilder for Path {
+        fn move_to(&mut self, x: f32, y: f32) {
+            self.0 += &format!("M{x} {}", self.1 - y);
+        }
+        fn line_to(&mut self, x: f32, y: f32) {
+            self.0 += &format!("L{x} {}", self.1 - y);
+        }
+        fn quad_to(&mut self, a: f32, b: f32, x: f32, y: f32) {
+            let t = self.1;
+            self.0 += &format!("Q{a} {} {x} {}", t - b, t - y);
+        }
+        fn curve_to(&mut self, a: f32, b: f32, c: f32, d: f32, x: f32, y: f32) {
+            let t = self.1;
+            self.0 += &format!("C{a} {} {c} {} {x} {}", t - b, t - d, t - y);
+        }
+        fn close(&mut self) {
+            self.0.push('Z');
+        }
+    }
+    let c = char::from_u32(u32::from_str_radix(hex, 16).ok()?)?;
+    let font = ttf_parser::Face::parse(PHOSPHOR, 0).ok()?;
+    let id = font.glyph_index(c)?;
+    let mut path = Path(String::new(), f32::from(font.ascender()));
+    font.outline_glyph(id, &mut path)?;
+    let (w, h) = (font.glyph_hor_advance(id)?, font.height());
+    Some(format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}"><path d="{}"/></svg>"#,
+        path.0
+    ))
 }
 
 pub fn add_fonts(cx: &App) -> Result<()> {
@@ -117,4 +162,22 @@ pub fn os_logo(r: &telepad_core::model::HostReport) -> Option<(&'static str, Opt
         .find(|(k, _, _)| s.contains(k))
         .map(|(_, p, c)| (*p, *c))
         .or((t == "linux").then_some(("os/linux.svg", Some(0xFCC624))))
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::AssetSource;
+
+    use super::{Assets, glyph_path};
+
+    #[test]
+    fn icons_of_the_font_are_pictures_for_menus() {
+        for g in [crate::icons::STACK, crate::icons::PALETTE] {
+            let svg = Assets.load(&glyph_path(g).unwrap()).unwrap().unwrap();
+            let svg = String::from_utf8(svg.into_owned()).unwrap();
+            assert!(svg.contains("<path d=\"M"), "{svg}");
+        }
+        assert!(glyph_path("").is_none());
+        assert!(Assets.load("glyph/none").unwrap().is_none());
+    }
 }
