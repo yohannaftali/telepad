@@ -11,14 +11,21 @@
 extern crate gpui_kit as gpui;
 
 mod assets;
+mod certs;
+mod cluster;
 mod core;
 mod desk;
 mod dialogs;
+mod docker;
+mod host;
+mod host_editor;
 mod hosts;
 mod icons;
 mod menu;
 mod pages;
 mod picker;
+mod security;
+mod sets;
 mod shell;
 mod speed;
 mod table;

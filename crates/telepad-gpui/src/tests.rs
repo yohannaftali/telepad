@@ -438,3 +438,97 @@ fn a_paged_table_turns_its_pages(cx: &mut TestAppContext) {
     click(w, "First page", cx);
     assert!(sees("row 249", cx), "Z to A, by number");
 }
+
+/// Every page that has moved draws, empty and with hosts.
+#[gpui_kit::test]
+fn every_page_draws(cx: &mut TestAppContext) {
+    let (w, core, _) = window(cx);
+    for page in [
+        "My Computer",
+        "Groups",
+        "Clusters",
+        "Hosts",
+        "Security",
+        "Certificates",
+        "Docker / Podman",
+        "Kubernetes",
+        "Docker Swarm",
+    ] {
+        click(w, page, cx);
+        cx.update_window(w, |_, w, cx| w.render_frame(cx))
+            .expect(page);
+    }
+    core.update(cx, |c, cx| c.send(Msg::Select(Some(1)), cx));
+    cx.run_until_parked();
+    core.update(cx, |c, cx| {
+        let r = c.state.model.hosts[1].report.as_mut().expect("reported");
+        r.disks = vec![telepad_core::model::Disk {
+            filesystem: "/dev/sda1".into(),
+            mount: "/srv".into(),
+            total_kb: 100,
+            used_kb: 40,
+            available_kb: 60,
+        }];
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let (page, disk) = cx
+        .update_window(w, |_, w, cx| {
+            w.render_frame(cx);
+            (
+                w.try_find_by_label("Copy ssh command").is_some(),
+                w.try_find_by_label("/srv").map(|e| e.bounds()),
+            )
+        })
+        .expect("open");
+    assert!(page, "the host page");
+    // The table keeps its height inside the scrolling page: the row stands
+    // below the header.
+    let disk = disk.expect("the disk's row");
+    assert!(disk.size.height > px(20.), "{disk:?}");
+    let n = cx.read(|cx| core.read(cx).state.model.ws.groups.len());
+    assert_eq!(n, 10);
+}
+
+#[gpui_kit::test]
+fn a_host_is_edited_in_its_dialog(cx: &mut TestAppContext) {
+    let (w, core, _) = window(cx);
+    core.update(cx, |c, cx| c.send(Msg::Edit(0), cx));
+    cx.run_until_parked();
+    // The alias has the keyboard: typing goes on after it.
+    type_text(w, "9", cx);
+    click(w, "Save", cx);
+    let saved = cx.read(|cx| {
+        let fx = &core.read(cx).effects;
+        fx.iter().find_map(|e| match e {
+            Effect::SaveHost(h) => Some(h.alias.clone()),
+            _ => None,
+        })
+    });
+    let saved = saved.expect("saved");
+    assert!(saved.contains('9') && saved.contains("web-01"), "{saved}");
+}
+
+#[gpui_kit::test]
+fn a_group_is_added_and_deleted_after_asking(cx: &mut TestAppContext) {
+    use telepad_app::sets::StMsg;
+    use telepad_core::config::SetKind;
+    let (w, core, _) = window(cx);
+    click(w, "Groups", cx);
+    click(w, "Add group…", cx);
+    type_text(w, "Shop", cx);
+    let name = cx.read(|cx| {
+        let form = &core.read(cx).state.drafts.sets.form;
+        form.as_ref().map(|f| f.name.clone())
+    });
+    assert_eq!(name.as_deref(), Some("Shop"));
+    click(w, "Cancel", cx);
+    let delete = StMsg::Delete {
+        kind: SetKind::Group,
+        name: "Shop".into(),
+    };
+    core.update(cx, |c, cx| c.send(Msg::Sets(delete), cx));
+    cx.run_until_parked();
+    click(w, "Cancel", cx);
+    assert!(cx.read(|cx| core.read(cx).state.drafts.sets.delete.is_none()));
+}

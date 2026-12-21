@@ -34,6 +34,8 @@ pub fn all(p: &P<'_>) -> Vec<AnyElement> {
         export_pdf(p),
     ]
     .into_iter()
+    .chain(crate::host_editor::dialogs(p))
+    .chain(crate::sets::dialogs(p))
     .flatten()
     .map(IntoElement::into_any_element)
     .collect()

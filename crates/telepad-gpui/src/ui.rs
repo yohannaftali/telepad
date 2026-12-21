@@ -4,8 +4,8 @@
 
 use std::rc::Rc;
 
-use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
@@ -14,6 +14,7 @@ use telepad_app::{Drafts, Model, Msg};
 
 use crate::core::Core;
 use crate::icons::{self, icon, label};
+use crate::menu::{self, Item};
 use crate::theme::pal;
 
 /// What a page reads while it is drawn, and how it answers.
@@ -40,6 +41,12 @@ impl<'a> P<'a> {
     pub fn send(&self, msg: Msg) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         let core = self.core.clone();
         move |_, _, cx| core.update(cx, |c, cx| c.send(msg.clone(), cx))
+    }
+
+    /// The same outside a click (Enter in a field).
+    pub fn sends(&self, msg: Msg) -> Rc<dyn Fn(&mut App)> {
+        let core = self.core.clone();
+        Rc::new(move |cx| core.update(cx, |c, cx| c.send(msg.clone(), cx)))
     }
 
     /// A handler that changes the drafts (a checkbox, a choice).
@@ -70,6 +77,35 @@ impl<'a> P<'a> {
             .child(text)
     }
 
+    /// The ☰ of a row: opens `items` under the mouse.
+    pub fn menu_button(
+        &self,
+        id: impl Into<ElementId>,
+        tip: &'static str,
+        items: impl Fn(&P<'_>) -> Vec<Item> + 'static,
+    ) -> impl Part {
+        let core = self.core.clone();
+        tool(id, icons::MENU, tip).on_click(move |e, w, cx| {
+            cx.stop_propagation();
+            let items = items(&P::new(&core, cx));
+            menu::open(&core, &items, e.position(), w, cx);
+        })
+    }
+
+    pub fn color(&self, c: u32, text: impl Into<SharedString>) -> Div {
+        div().text_color(rgb(c)).child(text.into())
+    }
+
+    pub fn amber(&self, text: impl Into<SharedString>) -> Div {
+        self.color(pal(self.cx).amber, text)
+    }
+
+    pub fn mono(&self, text: impl Into<SharedString>) -> Div {
+        div()
+            .font_family(self.cx.theme().mono_font_family.clone())
+            .child(text.into())
+    }
+
     pub fn weak(&self) -> Hsla {
         self.cx.theme().muted_foreground
     }
@@ -98,6 +134,7 @@ impl<'a> P<'a> {
             focus: false,
             masked: false,
             small: false,
+            rows: 1,
             commit: false,
             set: Rc::new(move |text, cx| {
                 core.update(cx, |c, cx| {
@@ -109,6 +146,52 @@ impl<'a> P<'a> {
         }
     }
 
+    /// Tabs: icon, name, shown, what a click sends.
+    pub fn tabs(
+        &self,
+        tabs: impl IntoIterator<Item = (&'static str, &'static str, bool, Msg)>,
+    ) -> Div {
+        let dark = self.cx.theme().is_dark();
+        let (bg, fg) = if dark {
+            (0x1a2a4c, 0xdbe6fb)
+        } else {
+            (0xd6e4fb, 0x1a3366)
+        };
+        wrap()
+            .gap_1()
+            .children(tabs.into_iter().map(|(glyph, name, on, msg)| {
+                label(glyph, name)
+                    .id(name)
+                    .role(Role::Tab)
+                    .test_support()
+                    .aria_label(name)
+                    .h(px(28.))
+                    .px_3()
+                    .rounded_t(px(6.))
+                    .cursor_pointer()
+                    .map(|d| {
+                        if on {
+                            d.bg(rgb(0x1e3f8a))
+                                .text_color(rgb(0xf1f5ff))
+                                .font_weight(FontWeight::SEMIBOLD)
+                        } else {
+                            d.bg(rgb(bg)).text_color(rgb(fg)).hover(|s| s.opacity(0.85))
+                        }
+                    })
+                    .on_click(self.send(msg))
+            }))
+    }
+
+    /// A button that shows the current choice and opens the others.
+    pub fn choice(&self, id: impl Into<ElementId>, shown: &str, items: Vec<Item>) -> Button {
+        let core = self.core.clone();
+        Button::new(id)
+            .outline()
+            .label(shown.to_string())
+            .dropdown_caret(true)
+            .on_click(move |e, w, cx| menu::open(&core, &items, e.position(), w, cx))
+    }
+
     /// A button in its risk colour.
     pub fn act(
         &self,
@@ -117,18 +200,16 @@ impl<'a> P<'a> {
         glyph: &'static str,
         text: &str,
     ) -> Button {
-        let [fill, hover, press, fg] = act.colors(self.cx.theme().is_dark());
-        let h = |c: u32| -> Hsla { rgb(c).into() };
-        Button::new(id)
-            .custom(
-                ButtonCustomVariant::new(self.cx)
-                    .color(h(fill))
-                    .hover(h(hover))
-                    .active(h(press))
-                    .foreground(h(fg)),
-            )
-            .accessibility_label(text.to_string())
-            .child(label(glyph, text.to_string()))
+        // The theme gives these four their colours (`Act::colors`).
+        let b = Button::new(id);
+        match act {
+            Act::Danger => b.danger(),
+            Act::Edit => b.warning(),
+            Act::Add => b.success(),
+            Act::Caution => b.info(),
+        }
+        .accessibility_label(text.to_string())
+        .child(label(glyph, text.to_string()))
     }
 
     /// An ordinary button with an icon.
@@ -156,20 +237,22 @@ impl<T> Part for T where
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Act {
     Danger,
-    #[expect(dead_code, reason = "the pages with edit buttons follow (#280)")]
     Edit,
     Add,
+    Caution,
 }
 
 impl Act {
     /// Rest, hover, pressed, text: as in the egui window.
-    fn colors(self, dark: bool) -> [u32; 4] {
+    pub fn colors(self, dark: bool) -> [u32; 4] {
         match (self, dark) {
             (Act::Danger, true) => [0x8f1d1d, 0xa82424, 0x731616, 0xffe4e4],
             (Act::Danger, false) => [0xdc2626, 0xc81e1e, 0xb21a1a, 0xffffff],
             (Act::Edit, true) => [0xca8a04, 0xdb9a10, 0xa87203, 0x1a1000],
             (Act::Edit, false) => [0xfacc15, 0xf0bf0a, 0xd9ab06, 0x422006],
             (Act::Add, true) => [0x166534, 0x1b7a3f, 0x11522a, 0xe6ffee],
+            (Act::Caution, true) => [0xb45309, 0xbd5410, 0x92400e, 0xffffff],
+            (Act::Caution, false) => [0xc2410c, 0xb23c0b, 0x9a3412, 0xffffff],
             (Act::Add, false) => [0x15803d, 0x13703a, 0x0f5e30, 0xffffff],
         }
     }
@@ -188,6 +271,8 @@ pub struct Field {
     focus: bool,
     masked: bool,
     small: bool,
+    /// More than one line.
+    rows: usize,
     /// Leaving the field counts as Enter.
     commit: bool,
     set: Set,
@@ -195,6 +280,12 @@ pub struct Field {
 }
 
 impl Field {
+    /// Several lines high, for text of several lines.
+    pub fn rows(mut self, n: usize) -> Self {
+        self.rows = n;
+        self
+    }
+
     pub fn small(mut self) -> Self {
         self.small = true;
         self
@@ -208,6 +299,12 @@ impl Field {
 
     pub fn placeholder(mut self, text: impl Into<SharedString>) -> Self {
         self.placeholder = text.into();
+        self
+    }
+
+    /// A password: dots instead of letters.
+    pub fn masked(mut self) -> Self {
+        self.masked = true;
         self
     }
 
@@ -234,8 +331,63 @@ struct FieldState {
     _sub: Subscription,
 }
 
+struct AreaState {
+    input: Entity<TextareaState>,
+    last: String,
+    set: Set,
+    _sub: Subscription,
+}
+
+impl Field {
+    fn area(self, window: &mut Window, cx: &mut App) -> AnyElement {
+        let (value, hint, set) = (self.value, self.placeholder, self.set);
+        let st = window.use_keyed_state(self.id.clone(), cx, |w, cx: &mut Context<AreaState>| {
+            let text = value.clone();
+            let input = cx.new(|cx| {
+                TextareaState::new(w, cx)
+                    .placeholder(hint)
+                    .default_value(text)
+            });
+            let _sub = cx.subscribe(&input, |s: &mut AreaState, input, e: &InputEvent, cx| {
+                if matches!(e, InputEvent::Change) {
+                    let text = input.read(cx).value().to_string();
+                    if text != s.last {
+                        s.last = text.clone();
+                        let set = s.set.clone();
+                        cx.defer(move |cx| set(text, cx));
+                    }
+                }
+            });
+            AreaState {
+                input,
+                last: value.clone(),
+                set: set.clone(),
+                _sub,
+            }
+        });
+        let changed = st.update(cx, |s, _| {
+            s.set = set;
+            let changed = s.last != value;
+            if changed {
+                s.last = value.clone();
+            }
+            changed
+        });
+        let input = st.read(cx).input.clone();
+        if changed {
+            input.update(cx, |i, cx| i.set_value(value, window, cx));
+        }
+        Textarea::new(&input)
+            .h(px(20. * self.rows as f32 + 16.))
+            .into_any_element()
+    }
+}
+
 impl RenderOnce for Field {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if self.rows > 1 {
+            return self.area(window, cx);
+        }
         let (value, hint, focus, masked) = (self.value, self.placeholder, self.focus, self.masked);
         let (set, enter, commit) = (self.set, self.enter, self.commit);
         let st = window.use_keyed_state(self.id.clone(), cx, |w, cx: &mut Context<FieldState>| {
@@ -299,7 +451,135 @@ impl RenderOnce for Field {
             .id(self.id)
             // In a table's filter row the box around it draws the frame.
             .when(small, |i| i.small().appearance(false))
+            .into_any_element()
     }
+}
+
+/// A heading with a line under it.
+pub fn section(p: &P<'_>, glyph: &'static str, title: &str) -> Div {
+    label(glyph, title.to_string())
+        .flex_none()
+        .mt_3()
+        .pb_1()
+        .text_size(px(17.))
+        .border_b_1()
+        .border_color(p.cx.theme().border)
+}
+
+/// Names on the left, what is known on the right.
+pub fn facts(rows: Vec<(SharedString, AnyElement)>) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .flex_col()
+        .gap_1()
+        .children(rows.into_iter().map(|(name, value)| {
+            div()
+                .flex()
+                .items_start()
+                .gap_4()
+                .child(
+                    div()
+                        .w(px(190.))
+                        .flex_none()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(name),
+                )
+                .child(div().flex_1().min_w_0().child(value))
+        }))
+}
+
+/// Buttons and texts that wrap onto more lines.
+pub fn wrap() -> Div {
+    div().flex().flex_none().flex_wrap().items_center().gap_2()
+}
+
+type Head = Rc<dyn Fn(bool) -> AnyElement>;
+
+/// A part that opens and closes with a click on its head.
+#[derive(IntoElement)]
+pub struct Fold {
+    id: ElementId,
+    open: bool,
+    head: Head,
+    /// Beside the head: not part of the click.
+    beside: Vec<AnyElement>,
+    body: Vec<AnyElement>,
+}
+
+impl Fold {
+    /// `head` gets whether it is open; `open`: at first.
+    pub fn new(
+        id: impl Into<ElementId>,
+        open: bool,
+        head: impl Fn(bool) -> AnyElement + 'static,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            open,
+            head: Rc::new(head),
+            beside: Vec::new(),
+            body: Vec::new(),
+        }
+    }
+
+    pub fn beside(mut self, e: impl IntoElement) -> Self {
+        self.beside.push(e.into_any_element());
+        self
+    }
+}
+
+impl ParentElement for Fold {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.body.extend(elements);
+    }
+}
+
+impl RenderOnce for Fold {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let first = self.open;
+        let st = window.use_keyed_state(self.id.clone(), cx, |_, _| first);
+        let open = *st.read(cx);
+        let head = (self.head)(open);
+        div()
+            .id(self.id)
+            .flex()
+            .flex_none()
+            .flex_col()
+            .gap_1()
+            .child(
+                wrap()
+                    .child(
+                        div()
+                            .id("head")
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .cursor_pointer()
+                            .child(icon(if open {
+                                icons::CARET_DOWN
+                            } else {
+                                icons::CARET_RIGHT
+                            }))
+                            .child(head)
+                            .on_click(move |_, _, cx| {
+                                st.update(cx, |open, cx| {
+                                    *open = !*open;
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .children(self.beside),
+            )
+            .when(open, |d| {
+                d.child(div().flex().flex_col().gap_1().pl_4().children(self.body))
+            })
+    }
+}
+
+/// Text that is copied with a click handler.
+pub fn copies(text: String) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
 }
 
 /// A small icon button without a frame (title bars, rows).

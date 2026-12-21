@@ -2,6 +2,11 @@
 
 Newest first.
 
+## [2026-12-21] — feat(gui): GPUI pages Monitor (#280); Docker, Kubernetes, Swarm (#281)
+- Host page and My Computer, Groups, Clusters, Hosts - [name], Security, Certificates; host editor with Remote Desktop settings, import, paste, How it runs.
+- Docker / Podman, Kubernetes and Docker Swarm pages. Portainers follow.
+- Buttons by risk take their colours from the theme (gpui-kit draws custom button colours at 20 %).
+
 ## [2026-12-21] — feat(gui): GPUI table component (#279)
 - `table.rs`, built on GPUI's own list: sort, filter row with value list, fitted and dragged widths, pager and continuous mode, row drag, right-click menu with Filter by, exports and Copy as JSON. `menu.rs`: menus with submenus.
 - Hosts page on it, with cards, Group / Cluster columns and reordering.

@@ -12,7 +12,7 @@ use gpui_kit::component::{ActiveTheme, Disableable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use telepad_app::workspace::{Win, WkMsg, WsMsg};
-use telepad_app::{Msg, UpdatePhase};
+use telepad_app::{ClusterKind, Msg, UpdatePhase};
 use telepad_core::config::SetKind;
 use telepad_core::store::ThemePref;
 use telepad_core::update::CURRENT_VERSION;
@@ -24,7 +24,7 @@ use crate::pages::title;
 use crate::picker::{Kind, Picker};
 use crate::theme::{self, pal};
 use crate::ui::{Act, P};
-use crate::{dialogs, hosts};
+use crate::{certs, cluster, dialogs, docker, host, hosts, security, sets};
 
 pub struct Shell {
     core: Entity<Core>,
@@ -558,6 +558,15 @@ fn content(core: &Entity<Core>, win: Win, cx: &App) -> AnyElement {
     let p = P::new(core, cx);
     match win {
         Win::Overview => hosts::page(&p),
+        Win::Sets(kind) => sets::page(&p, kind),
+        Win::SetHosts(id) => sets::hosts_page(&p, id),
+        Win::Host => host::host_page(&p),
+        Win::MyComputer => host::local_page(&p),
+        Win::Security => security::page(&p),
+        Win::Certificates => certs::page(&p),
+        Win::Docker => docker::page(&p),
+        Win::Kube => cluster::page(&p, ClusterKind::Kube),
+        Win::Swarm => cluster::page(&p, ClusterKind::Swarm),
         _ => div()
             .size_full()
             .flex()

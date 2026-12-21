@@ -50,6 +50,8 @@ pub struct Col {
     filter: bool,
     export: bool,
     mono: bool,
+    /// Room for icons beside the text.
+    beside: f32,
     tip: Option<SharedString>,
 }
 
@@ -66,12 +68,12 @@ impl Col {
             filter: true,
             export: true,
             mono: false,
+            beside: 0.0,
             tip: None,
         }
     }
 
     /// Buttons or icons: a fixed width, no sort, filter or export.
-    #[allow(dead_code, reason = "the pages with button columns follow (#280)")]
     pub fn action(title: impl Into<SharedString>, width: f32) -> Self {
         Self {
             width: Some(width),
@@ -105,7 +107,12 @@ impl Col {
         self
     }
 
-    #[allow(dead_code, reason = "address columns of the next pages (#280)")]
+    /// Room for icons drawn beside the text.
+    pub fn beside(mut self, w: f32) -> Self {
+        self.beside = w;
+        self
+    }
+
     pub fn mono(mut self) -> Self {
         self.mono = true;
         self
@@ -189,7 +196,7 @@ pub struct Table {
     menu: Option<MenuFn>,
     click: Option<ClickFn>,
     selected: Option<Rc<dyn Fn(usize, &App) -> bool>>,
-    reorder: Option<Rc<dyn Fn(usize, usize, bool) -> Msg>>,
+    reorder: Option<Rc<dyn Fn(usize, usize, bool) -> Option<Msg>>>,
     paging: Option<Paging>,
     scroll_to: Option<usize>,
 }
@@ -200,7 +207,6 @@ fn table_state<'a>(d: &'a mut Drafts, key: &str) -> &'a mut TableState {
 
 impl Table {
     /// Rows in memory: `cells[row][column]`.
-    #[allow(dead_code, reason = "the simple tables of the next pages (#280)")]
     pub fn new(
         p: &P<'_>,
         key: impl Into<SharedString>,
@@ -291,7 +297,6 @@ impl Table {
     }
 
     /// Fills the height left above a pager, over the rows of [`Table::new`].
-    #[allow(dead_code, reason = "the long lists of the next pages (#282)")]
     pub fn paged(mut self, p: &P<'_>) -> Self {
         let st = p.d.tables.get(self.key.as_ref()).cloned();
         let pager = st.unwrap_or_default().pager;
@@ -343,14 +348,25 @@ impl Table {
         })
     }
 
-    #[allow(dead_code, reason = "tables with a chosen row follow (#281)")]
     pub fn selected(mut self, f: impl Fn(usize, &App) -> bool + 'static) -> Self {
         self.selected = Some(Rc::new(f));
         self
     }
 
+    /// A double-click on a row.
+    pub fn on_double(self, f: impl Fn(usize, usize, &P<'_>) -> Option<Msg> + 'static) -> Self {
+        let core = self.core.clone();
+        self.on_row(move |e, _, cx| {
+            if e.count == 2
+                && let Some(msg) = f(e.row, e.col, &P::new(&core, cx))
+            {
+                core.update(cx, |c, cx| c.send(msg, cx));
+            }
+        })
+    }
+
     /// Rows are dragged to another place: (from, onto, below its middle).
-    pub fn reorder(mut self, f: impl Fn(usize, usize, bool) -> Msg + 'static) -> Self {
+    pub fn reorder(mut self, f: impl Fn(usize, usize, bool) -> Option<Msg> + 'static) -> Self {
         self.reorder = Some(Rc::new(f));
         self
     }
@@ -466,7 +482,7 @@ struct Rows {
     menu: Option<MenuFn>,
     click: Option<ClickFn>,
     selected: Option<Rc<dyn Fn(usize, &App) -> bool>>,
-    reorder: Option<Rc<dyn Fn(usize, usize, bool) -> Msg>>,
+    reorder: Option<Rc<dyn Fn(usize, usize, bool) -> Option<Msg>>>,
     filters: Option<Vec<String>>,
     set_filter: SetFilter,
 }
@@ -621,7 +637,7 @@ impl Rows {
                     .h_full()
                     .px(px(CELL_PAD))
                     .overflow_hidden()
-                    .child(div().w_full().min_w_0().child(content))
+                    .child(div().w_full().min_w_0().whitespace_nowrap().child(content))
                     .when_some(click, |d, f| {
                         d.on_click(move |e, w, cx| {
                             let click = RowClick {
@@ -660,8 +676,9 @@ impl Rows {
                     .on_drop(move |d: &RowDrag, _, cx| {
                         // Dropped on a row: it takes that row's place.
                         let below = d.row < src;
-                        let msg = f(d.row, src, below);
-                        me.core.update(cx, |c, cx| c.send(msg, cx));
+                        if let Some(msg) = f(d.row, src, below) {
+                            me.core.update(cx, |c, cx| c.send(msg, cx));
+                        }
                     })
             })
             .into_any_element()
@@ -754,6 +771,9 @@ impl RenderOnce for Table {
                             .iter()
                             .map(|r| s.measure(&r[c], false, window))
                             .fold(0.0, f32::max)
+                            // Bold and monospace cells run a little wider.
+                            * if col.mono { 1.15 } else { 1.05 }
+                            + col.beside
                             + 2.0 * CELL_PAD
                             + 2.0;
                         let w = head.max(body).clamp(40.0, 420.0);
@@ -845,15 +865,11 @@ impl RenderOnce for Table {
             }
         };
         let t = cx.theme();
-        let empty = (count == 0).then(|| {
+        let empty = (count == 0 && rows.filtered()).then(|| {
             div()
                 .p_2()
                 .text_color(t.muted_foreground)
-                .child(if rows.filtered() {
-                    "No rows match the filters."
-                } else {
-                    "Nothing here."
-                })
+                .child("No rows match the filters.")
         });
         let grid = div()
             .id("across")
@@ -878,7 +894,11 @@ impl RenderOnce for Table {
             .w_full()
             .flex()
             .flex_col()
-            .when(kind == Kind::Fill, |d| d.size_full().min_h_0())
+            .map(|d| match kind {
+                Kind::Fill => d.size_full().min_h_0(),
+                // Never squeezed by the page it scrolls with.
+                Kind::Simple => d.flex_none(),
+            })
             .rounded(px(4.))
             .border_1()
             .border_color(t.border)
