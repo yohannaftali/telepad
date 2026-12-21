@@ -35,10 +35,16 @@ logos!(
     "ubuntu",
 );
 
+/// Turned by the sensors table.
+const FAN: &[u8] = include_bytes!("../assets/fan.svg");
+
 pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if path == "fan.svg" {
+            return Ok(Some(Cow::Borrowed(FAN)));
+        }
         match LOGOS.iter().find(|(p, _)| *p == path) {
             Some((_, b)) => Ok(Some(Cow::Borrowed(b))),
             None => gpui_kit::assets::Assets.load(path),

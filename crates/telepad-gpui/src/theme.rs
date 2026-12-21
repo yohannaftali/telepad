@@ -4,6 +4,8 @@ use gpui_kit::component::{ActiveTheme, Theme, ThemeMode};
 use gpui_kit::*;
 use telepad_app::Severity;
 
+use crate::ui::Act;
+
 /// Colours a view asks for by meaning, for one theme.
 #[derive(Clone, Copy)]
 pub struct Palette {
@@ -11,9 +13,11 @@ pub struct Palette {
     pub amber: u32,
     pub green: u32,
     pub blue: u32,
+    pub cyan: u32,
+    pub purple: u32,
     pub grey: u32,
-    /// Fill of a usage bar: high, warm, normal.
-    pub bar: [u32; 3],
+    /// Fill of a usage bar: high, warm, normal, information.
+    pub bar: [u32; 4],
 }
 
 const DARK: Palette = Palette {
@@ -21,8 +25,10 @@ const DARK: Palette = Palette {
     amber: 0xe8a326,
     green: 0x3fb96e,
     blue: 0x5aa2f0,
+    cyan: 0x2cc0e8,
+    purple: 0xb392ec,
     grey: 0xb4bcc8,
-    bar: [0xa82a2a, 0x8a5000, 0x1b6b3c],
+    bar: [0xa82a2a, 0x8a5000, 0x1b6b3c, 0x1c5a9c],
 };
 
 const LIGHT: Palette = Palette {
@@ -30,8 +36,10 @@ const LIGHT: Palette = Palette {
     amber: 0x8a5200,
     green: 0x156b34,
     blue: 0x1d4ed8,
+    cyan: 0x0e607a,
+    purple: 0x6d28d9,
     grey: 0x4b5563,
-    bar: [0xfecaca, 0xfcd34d, 0x86efac],
+    bar: [0xfecaca, 0xfcd34d, 0x86efac, 0x93c5fd],
 };
 
 pub fn pal(cx: &App) -> &'static Palette {
@@ -95,6 +103,27 @@ pub fn apply(dark: bool, cx: &mut App) {
         t.button_primary_active = h(0x16306a);
         t.button_primary_foreground = h(0xf1f5ff);
         t.ring = h(0x4f86e8);
+        // Buttons by risk (#76).
+        let [fill, hover, press, text] = Act::Danger.colors(dark).map(h);
+        t.button_danger = fill;
+        t.button_danger_hover = hover;
+        t.button_danger_active = press;
+        t.button_danger_foreground = text;
+        let [fill, hover, press, text] = Act::Edit.colors(dark).map(h);
+        t.button_warning = fill;
+        t.button_warning_hover = hover;
+        t.button_warning_active = press;
+        t.button_warning_foreground = text;
+        let [fill, hover, press, text] = Act::Add.colors(dark).map(h);
+        t.button_success = fill;
+        t.button_success_hover = hover;
+        t.button_success_active = press;
+        t.button_success_foreground = text;
+        let [fill, hover, press, text] = Act::Caution.colors(dark).map(h);
+        t.button_info = fill;
+        t.button_info_hover = hover;
+        t.button_info_active = press;
+        t.button_info_foreground = text;
         if dark {
             t.background = h(0x1b1b1b);
             t.foreground = h(0xdde1e7);

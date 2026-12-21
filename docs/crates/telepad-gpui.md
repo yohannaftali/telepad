@@ -37,6 +37,11 @@ It opens the same `telepad.db` as Telepad: do not run both on one database, give
 | `src/table.rs` | The table every page uses: `Table::new` (cells as text, state in `Drafts::tables`) and `Table::controlled`; filter row, value list, fitted widths, pager, row drag, exports |
 | `src/menu.rs` | Right-click menus as a list of `Item`s with submenus; the window shows one (`Core::menu`) |
 | `src/hosts.rs` | Hosts page: table and cards, cells, a host's right-click menu |
+| `src/host.rs` | Host page and My Computer: buttons, system, maintenance, usage, disks, network, sensors, graphics, ports, applications |
+| `src/host_editor.rs` | Dialogs: add / edit a host with Remote Desktop settings, import, paste, how a container runs |
+| `src/sets.rs` | Groups, Clusters, Hosts - [name] and their dialogs |
+| `src/security.rs`, `src/certs.rs` | Security and Certificates pages, and their sections of a host page |
+| `src/docker.rs`, `src/cluster.rs` | Docker / Podman, Kubernetes and Docker Swarm pages, and their sections of a host page |
 | `src/theme.rs` | Telepad's light and dark colours as gpui-kit's theme |
 | `src/icons.rs`, `src/assets.rs` | Phosphor glyphs, system logos (files of `telepad-gui/assets`) |
 | `src/speed.rs` | The 100 000 row page |

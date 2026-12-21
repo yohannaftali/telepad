@@ -25,7 +25,7 @@ use crate::icons::{self, icon, label};
 use crate::menu::{self, Item};
 use crate::table::{Col, Controlled, Kind, Table};
 use crate::theme::pal;
-use crate::ui::P;
+use crate::ui::{P, Part};
 
 /// Columns before Group / Cluster and Updated.
 const COLUMNS: [SortKey; 11] = [
@@ -68,18 +68,21 @@ fn column(key: SortKey) -> Col {
     ));
     match key {
         SortKey::Status => col.width(46.),
-        SortKey::Description | SortKey::Os | SortKey::Docker => col.grow(),
+        SortKey::Os => col.beside(22.).grow(),
+        SortKey::Description | SortKey::Docker => col.grow(),
         SortKey::Host => col.keep(),
         SortKey::Cpu => col.width(90.).least(56.),
         SortKey::Memory => col.width(170.).least(100.),
         SortKey::Disk => col.width(150.).least(90.),
         SortKey::Flags => col.width(170.).grow(),
+        // The pause sign.
+        SortKey::Updated => col.beside(16.),
         _ => col,
     }
 }
 
 /// Hosts in display order: search and sort, then only one group / cluster.
-fn view_rows(m: &Model, filter: &str, sort: Sort, only: Option<(SetKind, &str)>) -> Vec<usize> {
+pub fn view_rows(m: &Model, filter: &str, sort: Sort, only: Option<(SetKind, &str)>) -> Vec<usize> {
     let mut rows = overview_rows(m, filter, sort);
     if let Some((kind, name)) = only {
         rows.retain(|&i| m.hosts[i].entry.set(kind).eq_ignore_ascii_case(name));
@@ -103,7 +106,7 @@ pub fn page(p: &P<'_>) -> AnyElement {
             div()
                 .flex_1()
                 .min_h_0()
-                .child(table(p, None, &extra, 0))
+                .child(table(p, &p.d.filter, None, &extra, 0))
                 .into_any_element()
         })
         .into_any_element()
@@ -111,27 +114,6 @@ pub fn page(p: &P<'_>) -> AnyElement {
 
 fn toolbar(p: &P<'_>) -> Div {
     let d = p.d;
-    let view = |id: &'static str, glyph, text: &'static str, on: bool, cards: bool| {
-        let t = p.cx.theme();
-        label(glyph, text)
-            .id(id)
-            .role(Role::Button)
-            .test_support()
-            .aria_label(text)
-            .h(px(26.))
-            .px_2()
-            .rounded(px(4.))
-            .cursor_pointer()
-            .map(|d| {
-                if on {
-                    d.bg(t.sidebar_primary)
-                        .text_color(t.sidebar_primary_foreground)
-                } else {
-                    d.hover(|s| s.bg(t.accent))
-                }
-            })
-            .on_click(p.send(Msg::SetOverviewCards(cards)))
-    };
     let bar = div()
         .flex()
         .flex_none()
@@ -140,20 +122,14 @@ fn toolbar(p: &P<'_>) -> Div {
         .gap_2()
         .child(search_box(p))
         .child(p.note("View"))
-        .child(view(
-            "view-table",
-            icons::OVERVIEW,
-            "Table",
-            !d.overview_cards,
-            false,
-        ))
-        .child(view(
-            "view-cards",
-            icons::GAUGE,
-            "Cards",
-            d.overview_cards,
-            true,
-        ));
+        .child(
+            view_button(p, icons::OVERVIEW, "Table", !d.overview_cards)
+                .on_click(p.send(Msg::SetOverviewCards(false))),
+        )
+        .child(
+            view_button(p, icons::GAUGE, "Cards", d.overview_cards)
+                .on_click(p.send(Msg::SetOverviewCards(true))),
+        );
     if d.overview_cards {
         return bar.child(p.note("Sort by")).children(card_sort(p));
     }
@@ -183,6 +159,28 @@ fn toolbar(p: &P<'_>) -> Div {
             .text_size(px(12.))
             .child(label(icons::GRIP, format!("To reorder hosts, {why}")))
     }))
+}
+
+/// Half of the Table / Cards switch.
+pub fn view_button(p: &P<'_>, glyph: &'static str, text: &'static str, on: bool) -> impl Part {
+    let t = p.cx.theme();
+    label(glyph, text)
+        .id(text)
+        .role(Role::Button)
+        .aria_label(text)
+        .h(px(26.))
+        .px_2()
+        .rounded(px(4.))
+        .cursor_pointer()
+        .map(|d| {
+            if on {
+                d.bg(t.sidebar_primary)
+                    .text_color(t.sidebar_primary_foreground)
+            } else {
+                d.hover(|s| s.bg(t.accent))
+            }
+        })
+        .test_support()
 }
 
 /// The search box of the Hosts and Docker pages.
@@ -243,11 +241,17 @@ fn card_sort(p: &P<'_>) -> Vec<AnyElement> {
 }
 
 /// A hosts table: every host, or those of one group / cluster.
-pub fn table(p: &P<'_>, only: Option<(SetKind, &str)>, extra: &[SetKind], salt: u64) -> Table {
+pub fn table(
+    p: &P<'_>,
+    filter: &str,
+    only: Option<(SetKind, &str)>,
+    extra: &[SetKind],
+    salt: u64,
+) -> Table {
     let (m, d) = (p.m, p.d);
     let key = format!("hosts:{salt}");
     let keys = Rc::new(keys(extra));
-    let all = view_rows(m, &d.filter, d.sort, only);
+    let all = view_rows(m, filter, d.sort, only);
     let mut filters = d
         .tables
         .get(&key)
@@ -280,7 +284,7 @@ pub fn table(p: &P<'_>, only: Option<(SetKind, &str)>, extra: &[SetKind], salt: 
         Some((c, dir))
     });
     // Dragging rows changes the inventory order: only on the full list.
-    let reorder = only.is_none() && can_reorder(&d.filter, false, d.sort) && !filtered;
+    let reorder = only.is_none() && can_reorder(filter, false, d.sort) && !filtered;
     let (core, model) = (p.core.clone(), p.core.clone());
     let (k1, k2, k3, k4) = (keys.clone(), keys.clone(), keys.clone(), keys.clone());
     let cols = keys.iter().map(|&k| column(k)).collect();
@@ -335,9 +339,11 @@ pub fn table(p: &P<'_>, only: Option<(SetKind, &str)>, extra: &[SetKind], salt: 
     })
     .map(|t| {
         if reorder {
-            t.reorder(|from, onto, below| Msg::MoveHost {
-                from,
-                to: drop_index(from, onto, below),
+            t.reorder(|from, onto, below| {
+                Some(Msg::MoveHost {
+                    from,
+                    to: drop_index(from, onto, below),
+                })
             })
         } else {
             t
@@ -452,6 +458,11 @@ pub fn ago(t: Option<Instant>) -> String {
 
 /// A usage bar with its text.
 pub fn bar(p: &P<'_>, pct: f32, text: impl Into<SharedString>) -> Div {
+    bar_of(p, pct, pal(p.cx).usage_fill(pct), text)
+}
+
+/// A bar in a colour of its own.
+pub fn bar_of(p: &P<'_>, pct: f32, fill: Hsla, text: impl Into<SharedString>) -> Div {
     div()
         .relative()
         .w_full()
@@ -466,7 +477,7 @@ pub fn bar(p: &P<'_>, pct: f32, text: impl Into<SharedString>) -> Div {
                 .top_0()
                 .h_full()
                 .w(relative((pct / 100.).clamp(0., 1.)))
-                .bg(pal(p.cx).usage_fill(pct)),
+                .bg(fill),
         )
         .child(
             div()
@@ -636,7 +647,7 @@ fn cell(p: &P<'_>, h: &HostState, i: usize, key: SortKey, grip: bool) -> Option<
 }
 
 /// One card per host, wrapping to the page's width.
-fn cards(p: &P<'_>, rows: &[usize]) -> AnyElement {
+pub fn cards(p: &P<'_>, rows: &[usize]) -> AnyElement {
     if rows.is_empty() {
         return p.note("No hosts match the search.").into_any_element();
     }

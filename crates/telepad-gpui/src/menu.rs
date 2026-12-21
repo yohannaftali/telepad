@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
-use telepad_app::Msg;
+use telepad_app::{Drafts, Msg};
 
 use crate::core::Core;
 use crate::icons::label;
@@ -62,6 +62,21 @@ impl Item {
             text: text.into(),
             checked,
             run: sends(p, msg),
+        }
+    }
+
+    /// A choice that only changes the drafts.
+    pub fn edit(p: &P<'_>, text: &str, checked: bool, f: impl Fn(&mut Drafts) + 'static) -> Self {
+        let core = p.core.clone();
+        Item::Check {
+            text: text.to_string(),
+            checked,
+            run: Rc::new(move |cx| {
+                core.update(cx, |c, cx| {
+                    f(&mut c.state.drafts);
+                    cx.notify();
+                });
+            }),
         }
     }
 
