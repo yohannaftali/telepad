@@ -2,6 +2,10 @@
 
 Newest first.
 
+## [2026-12-21] — Telepad 0.9.21
+- Database windows, SQL dumps (#244): Export database… writes a whole MySQL / MariaDB or PostgreSQL database to `.sql`, `.sql.gz` or `.sql.zip` (tables, rows, views, routines, triggers, events, sequences); Run SQL file… restores such a file after a preview and the database name typed, never on Read-only; table Export / Export result can be compressed and Import reads `.gz` / `.zip`. Merged in #245.
+- Query tab (#243): MySQL / MariaDB scripts with `DELIMITER` run; Run current statement sends a whole `BEGIN … END` block. Merged in #245.
+
 ## [2026-12-18] — Tested and merged: #243 DELIMITER, #244 SQL dumps
 - Merged in #245 (72a0449); both issues closed by the PR.
 - Tested on Windows 11 with throwaway MariaDB 11.8 / PostgreSQL 16 containers and throwaway Telepad data files: live dump / restore round trips on both engines; GUI driven through UI Automation (Export database, Run SQL file, typed-name and Read-only gates, zip chooser, compressed table export / import); owner's manual check of the Query tab (#243).
