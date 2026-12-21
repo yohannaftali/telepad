@@ -44,7 +44,7 @@ fn window(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Core>, Entity<She
         host(2, "db-01", 91.0),
         host(3, "files-01", 40.0),
     ];
-    let core = cx.new(|_| Core::test(state));
+    let core = cx.new(|_| Core::without_runtime(state));
     let mut shell = None;
     let c = core.clone();
     let w = cx.open_window(size(px(1900.), px(800.)), |w, cx| {
@@ -56,8 +56,18 @@ fn window(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Core>, Entity<She
     (w.into(), core, shell.expect("the window ran its builder"))
 }
 
-fn rows(shell: &Entity<Shell>, cx: &TestAppContext) -> Vec<usize> {
-    cx.read(|cx| shell.read(cx).table.read(cx).delegate().rows.clone())
+/// Hosts as the page lists them, read from the cells on screen.
+fn rows(w: AnyWindowHandle, cx: &mut TestAppContext) -> Vec<String> {
+    cx.update_window(w, |_, w, cx| {
+        w.render_frame(cx);
+        let mut at: Vec<_> = ["web-01", "db-01", "files-01"]
+            .into_iter()
+            .filter_map(|n| Some((w.try_find_by_label(n)?.bounds().top(), n.to_string())))
+            .collect();
+        at.sort_by(|a, b| f32::from(a.0).total_cmp(&f32::from(b.0)));
+        at.into_iter().map(|(_, n)| n).collect()
+    })
+    .expect("the window is open")
 }
 
 fn press(w: AnyWindowHandle, label: &str, button: MouseButton, cx: &mut TestAppContext) {
@@ -78,16 +88,20 @@ fn click(w: AnyWindowHandle, label: &str, cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_header_click_sorts_the_hosts(cx: &mut TestAppContext) {
-    let (w, core, shell) = window(cx);
-    assert_eq!(rows(&shell, cx), [0, 1, 2]);
+    let (w, core, _) = window(cx);
     click(w, "Hosts", cx);
     click(w, "Maximize", cx);
+    assert_eq!(rows(w, cx), ["web-01", "db-01", "files-01"]);
     click(w, "Sort by CPU", cx);
-    assert_eq!(rows(&shell, cx), [1, 2, 0], "busiest first");
+    assert_eq!(
+        rows(w, cx),
+        ["db-01", "files-01", "web-01"],
+        "busiest first"
+    );
     let key = cx.read(|cx| core.read(cx).state.drafts.sort.key);
     assert_eq!(key, Some(SortKey::Cpu));
     click(w, "Sort by CPU", cx);
-    assert_eq!(rows(&shell, cx), [0, 2, 1]);
+    assert_eq!(rows(w, cx), ["web-01", "files-01", "db-01"]);
 }
 
 #[gpui_kit::test]
@@ -294,7 +308,7 @@ fn a_workspace_is_added_from_the_keyboard(cx: &mut TestAppContext) {
 /// in the field: typing goes on from the empty text.
 #[gpui_kit::test]
 fn a_field_and_its_draft_stay_the_same(cx: &mut TestAppContext) {
-    let (w, core, shell) = window(cx);
+    let (w, core, _) = window(cx);
     click(w, "Hosts", cx);
     cx.update_window(w, |_, w, cx| {
         w.render_frame(cx);
@@ -302,16 +316,125 @@ fn a_field_and_its_draft_stay_the_same(cx: &mut TestAppContext) {
     })
     .expect("open");
     type_text(w, "db", cx);
-    assert_eq!(rows(&shell, cx), [1]);
+    assert_eq!(rows(w, cx), ["db-01"]);
     core.update(cx, |c, cx| {
         c.state.drafts.filter.clear();
         cx.notify();
     });
     cx.run_until_parked();
-    assert_eq!(rows(&shell, cx), [0, 1, 2]);
+    assert_eq!(rows(w, cx), ["web-01", "db-01", "files-01"]);
     type_text(w, "web", cx);
     assert_eq!(
         cx.read(|cx| core.read(cx).state.drafts.filter.clone()),
         "web"
     );
+}
+
+fn hosts_page(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Core>) {
+    let (w, core, _) = window(cx);
+    click(w, "Hosts", cx);
+    click(w, "Maximize", cx);
+    (w, core)
+}
+
+/// The filter row (#153), its value list (#170) and the menu's items.
+#[gpui_kit::test]
+fn a_table_filters_by_box_value_list_and_menu(cx: &mut TestAppContext) {
+    let (w, core) = hosts_page(cx);
+    let boxes = |cx: &TestAppContext| {
+        cx.read(|cx| core.read(cx).state.drafts.tables["hosts:0"].filters.clone())
+    };
+    // The list: the values of the column; a click filters exactly.
+    click(w, "Values of Host", cx);
+    type_text(w, "files", cx);
+    cx.update_window(w, |_, w, cx| {
+        w.render_frame(cx);
+        w.press("down", cx);
+        w.press("enter", cx);
+    })
+    .expect("open");
+    cx.run_until_parked();
+    assert_eq!(rows(w, cx), ["files-01"]);
+    assert_eq!(boxes(cx)[1], "=files-01");
+    press(w, "files-01", MouseButton::Right, cx);
+    click(w, "Clear All Filters", cx);
+    assert_eq!(rows(w, cx).len(), 3);
+    press(w, "192.0.2.2", MouseButton::Right, cx);
+    click(w, "Filter by Address: 192.0.2.2", cx);
+    assert_eq!(rows(w, cx), ["db-01"]);
+}
+
+/// Copy as JSON takes the filtered list in the order on screen.
+#[gpui_kit::test]
+fn a_table_is_copied_as_json(cx: &mut TestAppContext) {
+    let (w, core) = hosts_page(cx);
+    click(w, "Sort by CPU", cx);
+    press(w, "db-01", MouseButton::Right, cx);
+    click(w, "Copy as JSON", cx);
+    let text = cx.read(|cx| {
+        let fx = &core.read(cx).effects;
+        fx.iter().find_map(|e| match e {
+            Effect::CopyText { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+    });
+    let text = text.expect("copied");
+    let at = |n: &str| text.find(n).expect("in the list");
+    assert!(at("db-01") < at("files-01") && at("files-01") < at("web-01"));
+    assert!(text.contains("\"Status\""), "icon columns have a name");
+}
+
+/// Cards: the same hosts; a click opens the host (#157).
+#[gpui_kit::test]
+fn hosts_are_shown_as_cards(cx: &mut TestAppContext) {
+    let (w, core) = hosts_page(cx);
+    click(w, "Cards", cx);
+    click(w, "Host db-01", cx);
+    assert_eq!(cx.read(|cx| core.read(cx).state.model.selected), Some(1));
+}
+
+/// A table in memory with a pager: 100 rows a page (#138), and typed sizes.
+#[gpui_kit::test]
+fn a_paged_table_turns_its_pages(cx: &mut TestAppContext) {
+    use crate::table::{Col, Table};
+    use gpui_kit::{Context, IntoElement, ParentElement, Render, Styled, Window, div};
+    struct Page(Entity<Core>);
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let p = crate::ui::P::new(&self.0, cx);
+            let cells = (0..250).map(|i| vec![format!("row {i}")]).collect();
+            div()
+                .size_full()
+                .child(Table::new(&p, "t", "Rows", vec![Col::new("Name")], cells).paged(&p))
+        }
+    }
+    cx.update(gpui_kit::init);
+    let core = cx.new(|_| Core::empty());
+    let c = core.clone();
+    let w: AnyWindowHandle = cx
+        .open_window(size(px(900.), px(600.)), |w, cx| {
+            let view = cx.new(|cx| {
+                cx.observe(&c, |_, _, cx| cx.notify()).detach();
+                Page(c)
+            });
+            Root::new(view, w, cx)
+        })
+        .into();
+    cx.run_until_parked();
+    let sees = |text: &str, cx: &mut TestAppContext| {
+        cx.update_window(w, |_, w, cx| {
+            w.render_frame(cx);
+            w.try_find_by_label(text).is_some()
+        })
+        .expect("open")
+    };
+    assert!(sees("row 0", cx) && !sees("row 100", cx));
+    click(w, "Next page", cx);
+    assert!(sees("row 100", cx) && !sees("row 0", cx));
+    click(w, "Last page", cx);
+    assert!(sees("row 200", cx));
+    click(w, "Sort by Name", cx);
+    click(w, "Sort by Name", cx);
+    click(w, "First page", cx);
+    assert!(sees("row 249", cx), "Z to A, by number");
 }

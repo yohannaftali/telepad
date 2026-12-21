@@ -54,6 +54,8 @@ impl telepad_runtime::Window for GpuiWindow {
 
 pub struct Core {
     pub state: State,
+    /// The right-click menu on screen.
+    pub menu: Option<crate::menu::Open>,
     /// `None` in tests: `update()` runs, its effects are kept in `effects`.
     runtime: Option<Runtime>,
     #[cfg(test)]
@@ -117,6 +119,7 @@ impl Core {
             .detach();
             Self {
                 state,
+                menu: None,
                 runtime: Some(runtime),
                 #[cfg(test)]
                 effects: Vec::new(),
@@ -125,11 +128,18 @@ impl Core {
         })
     }
 
-    #[cfg(test)]
-    pub fn test(state: State) -> Self {
+    /// No runtime and nothing to show (the speed page).
+    pub fn empty() -> Self {
+        Self::without_runtime(State::default())
+    }
+
+    /// `update()` runs, its effects do not.
+    pub fn without_runtime(state: State) -> Self {
         Self {
             state,
+            menu: None,
             runtime: None,
+            #[cfg(test)]
             effects: Vec::new(),
             focused: Arc::default(),
         }

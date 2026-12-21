@@ -1,164 +1,376 @@
-//! The Hosts page: every host as a table with live data (`overview.rs` of the
-//! egui window).
+//! The Hosts page: every host as a table or as cards, live (`overview.rs`
+//! and `cards.rs` of the egui window). Also the hosts of one group or
+//! cluster, and a host's right-click menu.
 
+use std::rc::Rc;
 use std::time::Instant;
 
 use gpui_kit::component::ActiveTheme;
-use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::component::table::{Column, TableDelegate, TableState};
+use gpui_kit::component::button::Button;
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use telepad_app::grid::{self, Dir};
 use telepad_app::sets::{StMsg, list, shown_name};
 use telepad_app::{
-    FlagKind, HostState, Model, Msg, SortKey, fullest_disk, hottest, overview_rows, state_flags,
+    Flag, FlagKind, HostState, Model, Msg, Sort, SortKey, can_reorder, drop_index, fullest_disk,
+    hottest, overview_rows, state_flags,
 };
 use telepad_core::config::{Access, SetKind};
 use telepad_core::model::{HostReport, PortainerRole, human_kb};
 
-use crate::core::Core;
 use crate::icons::{self, icon, label};
+use crate::menu::{self, Item};
+use crate::table::{Col, Controlled, Kind, Table};
 use crate::theme::pal;
+use crate::ui::P;
 
-/// Sort key, title, width.
-const COLUMNS: [(SortKey, &str, f32); 14] = [
-    (SortKey::Status, "", 34.),
-    (SortKey::Host, "Host", 130.),
-    (SortKey::Description, "Description", 160.),
-    (SortKey::Address, "Address", 120.),
-    (SortKey::Os, "OS", 190.),
-    (SortKey::Flags, "Flags", 170.),
-    (SortKey::Cpu, "CPU", 90.),
-    (SortKey::Memory, "Memory", 160.),
-    (SortKey::Disk, "Fullest disk", 150.),
-    (SortKey::Temp, "Temp", 70.),
-    (SortKey::Docker, "Docker", 150.),
-    (SortKey::Group, "Group", 110.),
-    (SortKey::Cluster, "Cluster", 110.),
-    (SortKey::Updated, "Updated", 90.),
+/// Columns before Group / Cluster and Updated.
+const COLUMNS: [SortKey; 11] = [
+    SortKey::Status,
+    SortKey::Host,
+    SortKey::Description,
+    SortKey::Address,
+    SortKey::Os,
+    SortKey::Flags,
+    SortKey::Cpu,
+    SortKey::Memory,
+    SortKey::Disk,
+    SortKey::Temp,
+    SortKey::Docker,
 ];
 
-pub struct Hosts {
-    core: Entity<Core>,
-    /// Indices into `Model::hosts`, filtered and sorted.
-    pub rows: Vec<usize>,
+fn keys(extra: &[SetKind]) -> Vec<SortKey> {
+    let extra = extra.iter().map(|k| match k {
+        SetKind::Group => SortKey::Group,
+        SetKind::Cluster => SortKey::Cluster,
+    });
+    COLUMNS
+        .into_iter()
+        .chain(extra)
+        .chain([SortKey::Updated])
+        .collect()
 }
 
-impl Hosts {
-    pub fn new(core: Entity<Core>, cx: &App) -> Self {
-        let mut h = Self {
-            core,
-            rows: Vec::new(),
-        };
-        h.fill(cx);
-        h
-    }
-
-    pub fn fill(&mut self, cx: &App) {
-        let s = &self.core.read(cx).state;
-        self.rows = overview_rows(&s.model, &s.drafts.filter, s.drafts.sort);
+fn column(key: SortKey) -> Col {
+    let title = match key {
+        SortKey::Status => "",
+        SortKey::Temp => "Temp",
+        k => k.title(),
+    };
+    let name = key.title().to_lowercase();
+    let col = Col::new(title).named(key.title()).tip(format!(
+        "Click to sort by {name} (again to reverse, a third time for inventory order). Columns \
+         fit the page by themselves; drag a border to set a width, double-click it to go back \
+         to automatic."
+    ));
+    match key {
+        SortKey::Status => col.width(46.),
+        SortKey::Description | SortKey::Os | SortKey::Docker => col.grow(),
+        SortKey::Host => col.keep(),
+        SortKey::Cpu => col.width(90.).least(56.),
+        SortKey::Memory => col.width(170.).least(100.),
+        SortKey::Disk => col.width(150.).least(90.),
+        SortKey::Flags => col.width(170.).grow(),
+        _ => col,
     }
 }
 
-impl TableDelegate for Hosts {
-    fn columns_count(&self, _: &App) -> usize {
-        COLUMNS.len()
+/// Hosts in display order: search and sort, then only one group / cluster.
+fn view_rows(m: &Model, filter: &str, sort: Sort, only: Option<(SetKind, &str)>) -> Vec<usize> {
+    let mut rows = overview_rows(m, filter, sort);
+    if let Some((kind, name)) = only {
+        rows.retain(|&i| m.hosts[i].entry.set(kind).eq_ignore_ascii_case(name));
     }
+    rows
+}
 
-    fn rows_count(&self, _: &App) -> usize {
-        self.rows.len()
-    }
+/// The Hosts page.
+pub fn page(p: &P<'_>) -> AnyElement {
+    let cards_on = p.d.overview_cards;
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(toolbar(p))
+        .child(if cards_on {
+            cards(p, &view_rows(p.m, &p.d.filter, p.d.sort, None))
+        } else {
+            let extra: Vec<SetKind> = p.d.sets.hosts_columns.iter().copied().collect();
+            div()
+                .flex_1()
+                .min_h_0()
+                .child(table(p, None, &extra, 0))
+                .into_any_element()
+        })
+        .into_any_element()
+}
 
-    fn column(&self, i: usize, _: &App) -> Column {
-        let (_, title, w) = COLUMNS[i];
-        Column::new(format!("c{i}"), title).width(px(w))
-    }
-
-    /// The model keeps the order, so the title sends `SortBy` itself.
-    fn render_th(
-        &mut self,
-        col: usize,
-        _: &mut Window,
-        cx: &mut Context<TableState<Self>>,
-    ) -> impl IntoElement {
-        let (key, title, _) = COLUMNS[col];
-        let caret = self.core.read(cx).state.drafts.sort.direction(key);
-        let core = self.core.clone();
-        div()
-            .id(("sort", col))
+fn toolbar(p: &P<'_>) -> Div {
+    let d = p.d;
+    let view = |id: &'static str, glyph, text: &'static str, on: bool, cards: bool| {
+        let t = p.cx.theme();
+        label(glyph, text)
+            .id(id)
             .role(Role::Button)
             .test_support()
-            .aria_label(format!("Sort by {}", key.title()))
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_between()
+            .aria_label(text)
+            .h(px(26.))
+            .px_2()
+            .rounded(px(4.))
             .cursor_pointer()
-            .child(div().truncate().child(title))
-            .children(caret.map(|down| {
-                icon(if down {
-                    icons::CARET_DOWN
+            .map(|d| {
+                if on {
+                    d.bg(t.sidebar_primary)
+                        .text_color(t.sidebar_primary_foreground)
                 } else {
-                    icons::CARET_UP
-                })
-                .text_size(px(11.))
-            }))
-            .on_click(move |_, _, cx| core.update(cx, |c, cx| c.send(Msg::SortBy(key), cx)))
+                    d.hover(|s| s.bg(t.accent))
+                }
+            })
+            .on_click(p.send(Msg::SetOverviewCards(cards)))
+    };
+    let bar = div()
+        .flex()
+        .flex_none()
+        .flex_wrap()
+        .items_center()
+        .gap_2()
+        .child(search_box(p))
+        .child(p.note("View"))
+        .child(view(
+            "view-table",
+            icons::OVERVIEW,
+            "Table",
+            !d.overview_cards,
+            false,
+        ))
+        .child(view(
+            "view-cards",
+            icons::GAUGE,
+            "Cards",
+            d.overview_cards,
+            true,
+        ));
+    if d.overview_cards {
+        return bar.child(p.note("Sort by")).children(card_sort(p));
     }
-
-    fn context_menu(
-        &mut self,
-        row: usize,
-        menu: PopupMenu,
-        _: &mut Window,
-        cx: &mut Context<TableState<Self>>,
-    ) -> PopupMenu {
-        match self.rows.get(row) {
-            Some(&i) => host_menu(menu, &self.core, i, cx),
-            None => menu,
+    let why = match (d.filter.trim().is_empty(), d.sort.key.is_none()) {
+        (true, true) => None,
+        (false, true) => Some("clear the search"),
+        (true, false) => Some("click the sorted header until its arrow is gone"),
+        (false, false) => {
+            Some("clear the search and click the sorted header until its arrow is gone")
         }
-    }
-
-    fn render_td(
-        &mut self,
-        row: usize,
-        col: usize,
-        _: &mut Window,
-        cx: &mut Context<TableState<Self>>,
-    ) -> impl IntoElement {
-        let m = &self.core.read(cx).state.model;
-        let Some(h) = self.rows.get(row).and_then(|&i| m.hosts.get(i)) else {
-            return div().into_any_element();
-        };
-        cell(m, h, row, COLUMNS[col].0, cx)
-    }
-
-    fn cell_label(&self, row: usize, col: usize, cx: &App) -> Option<SharedString> {
-        let m = &self.core.read(cx).state.model;
-        let h = m.hosts.get(*self.rows.get(row)?)?;
-        Some(cell_text(m, h, COLUMNS[col].0).into())
-    }
+    };
+    bar.children(SetKind::ALL.map(|kind| {
+        Checkbox::new(kind.title())
+            .label(kind.title())
+            .tooltip(format!("Show the {} column", kind.as_str()))
+            .checked(d.sets.hosts_columns.contains(&kind))
+            .on_click(p.edit(move |d, on: &bool| {
+                if *on {
+                    d.sets.hosts_columns.insert(kind);
+                } else {
+                    d.sets.hosts_columns.remove(&kind);
+                }
+            }))
+    }))
+    .children(why.map(|why| {
+        p.note("")
+            .text_size(px(12.))
+            .child(label(icons::GRIP, format!("To reorder hosts, {why}")))
+    }))
 }
 
-/// Text of a cell; also what a screen reader says.
+/// The search box of the Hosts and Docker pages.
+pub fn search_box(p: &P<'_>) -> Div {
+    div().w(px(230.)).child(
+        p.field("filter", &p.d.filter, |d, text| d.filter = text)
+            .placeholder("Search host, IP, OS, container"),
+    )
+}
+
+/// The cards' order: a list of keys, and its direction.
+fn card_sort(p: &P<'_>) -> Vec<AnyElement> {
+    let now = p.d.sort;
+    let core = p.core.clone();
+    let choose = Button::new("card-sort")
+        .outline()
+        .label(now.key.map_or("Inventory order", SortKey::title))
+        .dropdown_caret(true)
+        .dropdown_menu(move |menu, _, _| {
+            let item = |text: &'static str, to: Sort, on: bool| {
+                let core = core.clone();
+                PopupMenuItem::new(text)
+                    .checked(on)
+                    .on_click(move |_, _, cx| {
+                        core.update(cx, |c, cx| c.send(Msg::SetSort(to), cx));
+                    })
+            };
+            let first = item("Inventory order", Sort::default(), now.key.is_none());
+            SortKey::ALL
+                .into_iter()
+                .fold(menu.scrollable(true).item(first), |menu, key| {
+                    let to = Sort {
+                        key: Some(key),
+                        descending: key.starts_descending(),
+                    };
+                    menu.item(item(key.title(), to, now.key == Some(key)))
+                })
+        });
+    let mut v = vec![choose.into_any_element()];
+    if now.key.is_some() {
+        let (glyph, text) = if now.descending {
+            (icons::CARET_DOWN, "Highest / Z first")
+        } else {
+            (icons::CARET_UP, "Lowest / A first")
+        };
+        let to = Sort {
+            descending: !now.descending,
+            ..now
+        };
+        v.push(
+            p.button("card-dir", glyph, text)
+                .tooltip("Click to reverse")
+                .on_click(p.send(Msg::SetSort(to)))
+                .into_any_element(),
+        );
+    }
+    v
+}
+
+/// A hosts table: every host, or those of one group / cluster.
+pub fn table(p: &P<'_>, only: Option<(SetKind, &str)>, extra: &[SetKind], salt: u64) -> Table {
+    let (m, d) = (p.m, p.d);
+    let key = format!("hosts:{salt}");
+    let keys = Rc::new(keys(extra));
+    let all = view_rows(m, &d.filter, d.sort, only);
+    let mut filters = d
+        .tables
+        .get(&key)
+        .map(|s| s.filters.clone())
+        .unwrap_or_default();
+    filters.resize(keys.len(), String::new());
+    let filtered = filters.iter().any(|f| !f.trim().is_empty());
+    let rows: Vec<usize> = all
+        .iter()
+        .copied()
+        .filter(|&i| {
+            !filtered || {
+                let h = &m.hosts[i];
+                let cells: Vec<String> = keys.iter().map(|&k| cell_text(m, h, k)).collect();
+                grid::row_matches(&cells, &filters)
+            }
+        })
+        .collect();
+    let title = match only {
+        Some((kind, "")) => format!("Hosts - {}", kind.none_name()),
+        Some((_, name)) => format!("Hosts - {name}"),
+        None => "Hosts".to_string(),
+    };
+    let sort = keys.iter().enumerate().find_map(|(c, &k)| {
+        let dir = if d.sort.direction(k)? {
+            Dir::Desc
+        } else {
+            Dir::Asc
+        };
+        Some((c, dir))
+    });
+    // Dragging rows changes the inventory order: only on the full list.
+    let reorder = only.is_none() && can_reorder(&d.filter, false, d.sort) && !filtered;
+    let (core, model) = (p.core.clone(), p.core.clone());
+    let (k1, k2, k3, k4) = (keys.clone(), keys.clone(), keys.clone(), keys.clone());
+    let cols = keys.iter().map(|&k| column(k)).collect();
+    Table::controlled(
+        p,
+        key.clone(),
+        title,
+        cols,
+        Controlled {
+            sort,
+            on_sort: Rc::new(move |c, cx| {
+                let msg = Msg::SortBy(k1[c]);
+                core.update(cx, |core, cx| core.send(msg, cx));
+            }),
+            filters: Some(filters),
+            set_filter: Rc::new(move |d, c, text| {
+                *d.tables.entry(key.clone()).or_default().filter_mut(c) = text;
+            }),
+            rows: Rc::new(rows),
+            all: Some(Rc::new(all)),
+            text: Rc::new(move |i, c, cx| {
+                let m = &model.read(cx).state.model;
+                m.hosts
+                    .get(i)
+                    .map_or(String::new(), |h| cell_text(m, h, k2[c]))
+            }),
+        },
+    )
+    .kind(Kind::Fill)
+    .row_h(30.)
+    .cell(move |i, c, p| {
+        let h = p.m.hosts.get(i)?;
+        cell(p, h, i, k3[c], reorder)
+    })
+    .menu(|i, _, p| host_menu(p, i))
+    // A host's group / cluster opens its hosts page (#163); an empty cell,
+    // like every other cell, opens the host.
+    .on_click(move |i, c, p| {
+        let h = p.m.hosts.get(i)?;
+        let kind = match k4[c] {
+            SortKey::Group => Some(SetKind::Group),
+            SortKey::Cluster => Some(SetKind::Cluster),
+            _ => None,
+        };
+        Some(match kind.map(|k| (k, h.entry.set(k))) {
+            Some((kind, name)) if !name.is_empty() => Msg::Sets(StMsg::OpenHosts {
+                kind,
+                name: name.to_string(),
+            }),
+            _ => Msg::Select(Some(i)),
+        })
+    })
+    .map(|t| {
+        if reorder {
+            t.reorder(|from, onto, below| Msg::MoveHost {
+                from,
+                to: drop_index(from, onto, below),
+            })
+        } else {
+            t
+        }
+    })
+}
+
+/// Text of a cell: filters, exports and screen readers use it.
 pub fn cell_text(m: &Model, h: &HostState, key: SortKey) -> String {
     let r = h.report.as_ref();
     match key {
-        SortKey::Status => match (h.loading, h.online()) {
-            (_, Some(true)) => "up",
-            (_, Some(false)) => "down",
-            (true, None) => "loading",
-            (false, None) => "not checked",
+        SortKey::Status => if h.error.is_some() {
+            "down"
+        } else if r.is_some() {
+            "up"
+        } else if m.host_paused(h) {
+            "paused"
+        } else {
+            "not checked"
         }
         .into(),
         SortKey::Host => h.entry.alias.clone(),
         SortKey::Description => h.entry.note.clone(),
         SortKey::Address => h.entry.hostname.clone(),
         SortKey::Os => os_text(m, h),
-        SortKey::Flags => state_flags(h)
-            .iter()
-            .map(|f| f.short.clone())
-            .collect::<Vec<_>>()
-            .join(", "),
+        SortKey::Flags => match r {
+            Some(_) => state_flags(h)
+                .iter()
+                .map(|f| f.short.clone())
+                .collect::<Vec<_>>()
+                .join(", "),
+            None => String::new(),
+        },
         SortKey::Cpu => r
             .and_then(|r| r.cpu_usage_pct)
             .map_or(String::new(), |c| format!("{c:.0}%")),
@@ -199,7 +411,8 @@ fn os_text(m: &Model, h: &HostState) -> String {
     format!("{state}{known}")
 }
 
-fn docker_text(r: &HostReport) -> Option<String> {
+/// "12/14 running · agent" (with "(podman)"), or `None` without Docker.
+pub fn docker_text(r: &HostReport) -> Option<String> {
     if r.docker.unavailable.is_some() {
         return None;
     }
@@ -209,10 +422,23 @@ fn docker_text(r: &HostReport) -> Option<String> {
         Some((PortainerRole::Agent, _)) => " · agent",
         None => "",
     };
-    Some(format!("{run}/{} running{role}", r.docker.containers.len()))
+    let rt = if r.docker.is_podman() {
+        " (podman)"
+    } else {
+        ""
+    };
+    let badge = r
+        .cluster
+        .badge()
+        .map(|b| format!(" · {b}"))
+        .unwrap_or_default();
+    Some(format!(
+        "{run}/{} running{rt}{role}{badge}",
+        r.docker.containers.len()
+    ))
 }
 
-fn ago(t: Option<Instant>) -> String {
+pub fn ago(t: Option<Instant>) -> String {
     let Some(s) = t.map(|t| t.elapsed().as_secs()) else {
         return "never".into();
     };
@@ -225,14 +451,14 @@ fn ago(t: Option<Instant>) -> String {
 }
 
 /// A usage bar with its text.
-fn bar(pct: f32, text: String, cx: &App) -> AnyElement {
-    let bar = div()
+pub fn bar(p: &P<'_>, pct: f32, text: impl Into<SharedString>) -> Div {
+    div()
         .relative()
         .w_full()
         .h(px(18.))
         .rounded(px(4.))
         .overflow_hidden()
-        .bg(cx.theme().muted)
+        .bg(p.cx.theme().muted)
         .child(
             div()
                 .absolute()
@@ -240,7 +466,7 @@ fn bar(pct: f32, text: String, cx: &App) -> AnyElement {
                 .top_0()
                 .h_full()
                 .w(relative((pct / 100.).clamp(0., 1.)))
-                .bg(pal(cx).usage_fill(pct)),
+                .bg(pal(p.cx).usage_fill(pct)),
         )
         .child(
             div()
@@ -250,14 +476,8 @@ fn bar(pct: f32, text: String, cx: &App) -> AnyElement {
                 .text_size(px(12.))
                 .line_height(px(18.))
                 .truncate()
-                .child(text),
-        );
-    div()
-        .size_full()
-        .flex()
-        .items_center()
-        .child(bar)
-        .into_any_element()
+                .child(text.into()),
+        )
 }
 
 fn flag_icon(k: FlagKind) -> &'static str {
@@ -271,54 +491,103 @@ fn flag_icon(k: FlagKind) -> &'static str {
     }
 }
 
-fn cell(m: &Model, h: &HostState, row: usize, key: SortKey, cx: &App) -> AnyElement {
-    let p = pal(cx);
-    let weak = cx.theme().muted_foreground;
-    let r = h.report.as_ref();
-    let text = cell_text(m, h, key);
-    match key {
-        SortKey::Status => {
-            let c = match (h.loading, h.online()) {
-                (_, Some(false)) => p.red,
-                (_, Some(true)) => p.green,
-                (true, None) => p.blue,
-                (false, None) => p.grey,
-            };
-            div()
-                .h_full()
-                .flex()
-                .items_center()
-                .child(div().size(px(9.)).rounded_full().bg(rgb(c)))
-                .into_any_element()
+/// Flags as coloured icons with a short text, details on hover.
+pub fn flag_chips(p: &P<'_>, flags: Vec<Flag>) -> impl Iterator<Item = AnyElement> {
+    let c = pal(p.cx);
+    flags.into_iter().enumerate().map(move |(n, f)| {
+        let tip = SharedString::from(f.detail);
+        label(flag_icon(f.kind), f.short)
+            .flex_none()
+            .id(("flag", n))
+            .text_color(c.severity(f.severity))
+            .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+            .into_any_element()
+    })
+}
+
+pub fn status_dot(p: &P<'_>, h: &HostState) -> Div {
+    let c = pal(p.cx);
+    div()
+        .flex_none()
+        .size(px(9.))
+        .rounded_full()
+        .bg(rgb(match (h.loading, h.online()) {
+            (_, Some(false)) => c.red,
+            (_, Some(true)) => c.green,
+            (true, None) => c.blue,
+            (false, None) => c.grey,
+        }))
+}
+
+/// Logo of a host's system, an empty slot when it is not known.
+pub fn os_logo(p: &P<'_>, h: &HostState, size: f32) -> AnyElement {
+    let slot = div().flex_none().size(px(size));
+    if h.entry.access == Access::Rdp {
+        return windows_logo(size);
+    }
+    let Some(r) = h.shown() else {
+        return slot.into_any_element();
+    };
+    match crate::assets::os_logo(r) {
+        Some((path, c)) => svg()
+            .flex_none()
+            .size(px(size))
+            .path(path)
+            .text_color(c.map_or(p.cx.theme().foreground, |c| rgb(c).into()))
+            .into_any_element(),
+        None if format!("{}{}", r.os_type, r.os_name)
+            .to_lowercase()
+            .contains("windows") =>
+        {
+            windows_logo(size)
         }
+        None => slot.into_any_element(),
+    }
+}
+
+fn windows_logo(size: f32) -> AnyElement {
+    icon(icons::WINDOWS)
+        .text_size(px(size))
+        .text_color(rgb(0x0078d4))
+        .into_any_element()
+}
+
+/// Cells that are more than their text.
+fn cell(p: &P<'_>, h: &HostState, i: usize, key: SortKey, grip: bool) -> Option<AnyElement> {
+    let (m, c) = (p.m, pal(p.cx));
+    let r = h.report.as_ref();
+    let text = || cell_text(m, h, key);
+    Some(match key {
+        SortKey::Status => div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .when(grip, |d| {
+                d.child(icon(icons::GRIP).text_size(px(12.)).text_color(p.weak()))
+            })
+            .child(status_dot(p, h))
+            .into_any_element(),
         SortKey::Host => div()
             .truncate()
             .font_weight(FontWeight::SEMIBOLD)
-            .child(text)
+            .child(text())
             .into_any_element(),
-        SortKey::Description => div().truncate().italic().child(text).into_any_element(),
+        SortKey::Description => div().truncate().italic().child(text()).into_any_element(),
         SortKey::Os => {
             let color = match (r, &h.error) {
-                (Some(_), _) => cx.theme().foreground,
-                (None, Some(_)) => rgb(p.red).into(),
-                _ => weak,
+                (Some(_), _) => p.cx.theme().foreground,
+                (None, Some(_)) => rgb(c.red).into(),
+                _ => p.weak(),
             };
-            let logo = r.and_then(crate::assets::os_logo).map(|(path, c)| {
-                svg()
-                    .flex_none()
-                    .size(px(16.))
-                    .path(path)
-                    .text_color(c.map_or(cx.theme().foreground, |c| rgb(c).into()))
-            });
-            let tip = SharedString::from(text.clone());
+            let tip = SharedString::from(text());
             div()
-                .id(("os", row))
+                .id(("os", i))
                 .flex()
                 .items_center()
                 .gap_1p5()
                 .text_color(color)
-                .children(logo)
-                .child(div().truncate().child(text))
+                .children(r.map(|_| os_logo(p, h, 16.)))
+                .child(div().truncate().child(tip.clone()))
                 .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
                 .into_any_element()
         }
@@ -326,89 +595,247 @@ fn cell(m: &Model, h: &HostState, row: usize, key: SortKey, cx: &App) -> AnyElem
             .flex()
             .gap_2()
             .overflow_hidden()
-            .children(state_flags(h).into_iter().enumerate().map(|(n, f)| {
-                let tip = SharedString::from(f.detail);
-                label(flag_icon(f.kind), f.short)
-                    .id(("flag", row * 16 + n))
-                    .text_color(p.severity(f.severity))
-                    .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-            }))
+            .when(r.is_some(), |d| d.children(flag_chips(p, state_flags(h))))
             .into_any_element(),
         SortKey::Cpu | SortKey::Memory | SortKey::Disk => {
             let pct = r.and_then(|r| match key {
                 SortKey::Cpu => r.cpu_usage_pct,
                 SortKey::Memory => r.memory.as_ref().map(|m| m.used_pct()),
                 _ => fullest_disk(r).map(|d| d.used_pct()),
-            });
-            match pct {
-                Some(pct) => bar(pct, text, cx),
-                None => div().into_any_element(),
-            }
+            })?;
+            bar(p, pct, text()).into_any_element()
         }
-        SortKey::Temp => match r.and_then(hottest) {
-            Some(t) => div().text_color(p.temp(t)).child(text).into_any_element(),
-            None => div().into_any_element(),
-        },
+        SortKey::Temp => div()
+            .text_color(c.temp(r.and_then(hottest)?))
+            .child(text())
+            .into_any_element(),
+        SortKey::Group | SortKey::Cluster => {
+            let name = text();
+            if name.is_empty() {
+                return None;
+            }
+            p.link(("set", i), name).truncate().into_any_element()
+        }
         SortKey::Updated => {
             let paused = m.host_paused(h);
             div()
                 .flex()
+                .items_center()
                 .gap_1()
-                .text_color(if paused { rgb(p.amber).into() } else { weak })
+                .text_color(if paused {
+                    rgb(c.amber).into()
+                } else {
+                    p.weak()
+                })
                 .children(paused.then(|| icon(icons::PAUSE)))
-                .child(text)
+                .child(text())
                 .into_any_element()
         }
-        _ => div().truncate().child(text).into_any_element(),
-    }
-}
-
-/// A menu row with an icon in its risk colour that sends `msg`.
-fn entry(
-    core: &Entity<Core>,
-    glyph: &'static str,
-    text: &'static str,
-    color: Option<u32>,
-    msg: Msg,
-) -> PopupMenuItem {
-    let core = core.clone();
-    PopupMenuItem::element(move |_, _| {
-        let l = label(glyph, text);
-        match color {
-            Some(c) => l.text_color(rgb(c)),
-            None => l,
-        }
+        _ => return None,
     })
-    .accessibility_label(text)
-    .on_click(move |_, _, cx| core.update(cx, |c, cx| c.send(msg.clone(), cx)))
 }
 
-/// A host's right-click menu, as in the egui window. Groups and clusters are
-/// listed in it: the table hands out no context to build a submenu with.
-fn host_menu(menu: PopupMenu, core: &Entity<Core>, i: usize, cx: &App) -> PopupMenu {
-    let p = pal(cx);
-    let m = &core.read(cx).state.model;
+/// One card per host, wrapping to the page's width.
+fn cards(p: &P<'_>, rows: &[usize]) -> AnyElement {
+    if rows.is_empty() {
+        return p.note("No hosts match the search.").into_any_element();
+    }
+    div()
+        .id("cards")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .children(rows.iter().map(|&i| card(p, i))),
+        )
+        .into_any_element()
+}
+
+fn card(p: &P<'_>, i: usize) -> AnyElement {
+    let h = &p.m.hosts[i];
+    let t = p.cx.theme();
+    let small = |d: Div| d.text_size(px(12.));
+    let sub = [h.entry.hostname.as_str(), h.entry.note.as_str()]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let sets: Vec<AnyElement> = [
+        (SetKind::Group, icons::FOLDERS),
+        (SetKind::Cluster, icons::CIRCLES_THREE),
+    ]
+    .into_iter()
+    .filter(|(kind, _)| !h.entry.set(*kind).is_empty())
+    .map(|(kind, glyph)| {
+        let name = h.entry.set(kind).to_string();
+        let open = p.send(Msg::Sets(StMsg::OpenHosts {
+            kind,
+            name: name.clone(),
+        }));
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(icon(glyph))
+            .child(p.link((kind.as_str(), i), name).on_click(move |e, w, cx| {
+                // Its hosts page instead of the host (#163).
+                cx.stop_propagation();
+                open(e, w, cx);
+            }))
+            .into_any_element()
+    })
+    .collect();
+    let body = match &h.report {
+        Some(r) => {
+            let flags = state_flags(h);
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(small(div()).truncate().child(r.os_pretty.clone()))
+                .when(!flags.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .children(flag_chips(p, flags)),
+                    )
+                })
+                .children(r.cpu_usage_pct.map(|c| bar(p, c, format!("CPU {c:.0}%"))))
+                .children(r.memory.as_ref().map(|m| {
+                    let u = m.used_pct();
+                    bar(p, u, format!("RAM {u:.0}%"))
+                }))
+                .children(fullest_disk(r).map(|d| {
+                    let u = d.used_pct();
+                    bar(p, u, format!("Disk {u:.0}%  {}", d.mount))
+                }))
+                .child(
+                    small(div())
+                        .flex()
+                        .gap_1()
+                        .children(hottest(r).map(|c| {
+                            div()
+                                .text_color(pal(p.cx).temp(c))
+                                .child(format!("{c:.0}°C ·"))
+                        }))
+                        .child(match docker_text(r) {
+                            Some(d) => label(icons::CONTAINER, d).into_any_element(),
+                            None => p.note("no Docker").into_any_element(),
+                        }),
+                )
+        }
+        None => match &h.error {
+            Some(e) => p.red(e.clone()),
+            None if h.loading => p.note("loading…"),
+            None => p.note("queued"),
+        },
+    };
+    let core = p.core.clone();
+    div()
+        .id(("card", i))
+        .role(Role::Button)
+        .test_support()
+        .aria_label(format!("Host {}", h.entry.alias))
+        .w(px(310.))
+        .min_h(px(190.))
+        .flex()
+        .flex_col()
+        .gap_1()
+        .p_2p5()
+        .rounded(px(6.))
+        .border_1()
+        .border_color(t.border)
+        .bg(t.background)
+        .cursor_pointer()
+        .hover(|s| s.border_color(t.ring))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(status_dot(p, h))
+                .child(os_logo(p, h, 20.))
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(16.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(h.entry.alias.clone()),
+                ),
+        )
+        .when(!sub.is_empty(), |d| {
+            d.child(p.note(sub).text_size(px(12.)).truncate())
+        })
+        .when(!sets.is_empty(), |d| {
+            d.child(small(div()).flex().gap_3().children(sets))
+        })
+        .child(body)
+        .child(div().flex_1())
+        .child(
+            p.note(format!("updated {}", ago(h.updated)))
+                .text_size(px(12.)),
+        )
+        .on_click(p.send(Msg::Select(Some(i))))
+        .on_mouse_down(MouseButton::Right, move |e, w, cx| {
+            let items = host_menu(&P::new(&core, cx), i);
+            menu::open(&core, &items, e.position, w, cx);
+        })
+        .into_any_element()
+}
+
+/// A host's right-click menu (tables, cards, sidebar).
+pub fn host_menu(p: &P<'_>, i: usize) -> Vec<Item> {
+    use telepad_core::db::detect;
+    let c = pal(p.cx);
+    let m = p.m;
     let Some(h) = m.hosts.get(i) else {
-        return menu;
+        return Vec::new();
     };
     let alias = &h.entry.alias;
     let ssh = h.entry.access == Access::Ssh;
+    let mut items = vec![Item::Label(alias.clone()), Item::Sep];
     let (glyph, text) = if ssh {
         (icons::TERMINAL, "Open SSH")
     } else {
         (icons::MONITOR, "Open RDP")
     };
-    let mut menu = menu.label(alias.clone()).separator().item(entry(
-        core,
-        glyph,
-        text,
-        Some(p.amber),
-        Msg::Ssh(i),
-    ));
-    if ssh && m.rdp.contains_key(alias) {
-        let msg = Msg::OpenRdp(i);
-        menu = menu.item(entry(core, icons::MONITOR, "Open RDP", Some(p.amber), msg));
+    items.push(Item::new(p, glyph, text, Msg::Ssh(i)).color(c.amber));
+    if ssh {
+        // An SSH host with saved Remote Desktop settings (#102).
+        if m.rdp.contains_key(alias) {
+            items.push(Item::new(p, icons::MONITOR, "Open RDP", Msg::OpenRdp(i)).color(c.amber));
+        }
+        let files = Msg::Files(telepad_app::files::FmMsg::Open(alias.clone()));
+        items.push(Item::new(p, icons::FOLDER, "Files", files).color(c.amber));
     }
+    if let Some(r) = &h.report {
+        let mut dbs = detect::host_targets(alias, r);
+        dbs.extend(
+            r.docker
+                .containers
+                .iter()
+                .filter_map(|c| detect::container_target(alias, c)),
+        );
+        if !dbs.is_empty() {
+            items.extend([Item::Sep, Item::Label("Databases".into())]);
+        }
+        items.extend(dbs.into_iter().map(|t| {
+            let title = t.title();
+            Item::new(
+                p,
+                icons::DATABASE,
+                title,
+                Msg::Db(telepad_app::db::DbMsg::Open(t)),
+            )
+        }));
+    }
+    items.push(Item::Sep);
     if !h.entry.unmonitored {
         let paused = m.host_paused(h);
         let (glyph, text) = if paused {
@@ -420,31 +847,52 @@ fn host_menu(menu: PopupMenu, core: &Entity<Core>, i: usize, cx: &App) -> PopupM
             aliases: vec![alias.clone()],
             paused: !paused,
         };
-        menu = menu.separator().item(entry(core, glyph, text, None, msg));
+        items.push(Item::new(p, glyph, text, msg));
     }
+    // Group / cluster (#144, #145): move the host, or take it out.
     for kind in SetKind::ALL {
         let now = h.entry.set(kind);
-        menu = menu.separator().label(kind.title());
-        let names = list(m, kind).iter().map(|s| s.name.as_str());
-        for name in names.chain([""]) {
-            let core = core.clone();
-            let msg = Msg::Sets(StMsg::Assign {
+        let glyph = match kind {
+            SetKind::Group => icons::FOLDERS,
+            SetKind::Cluster => icons::CIRCLES_THREE,
+        };
+        let assign = |name: &str| {
+            Msg::Sets(StMsg::Assign {
                 kind,
                 aliases: vec![alias.clone()],
                 name: name.to_string(),
-            });
-            menu = menu.item(
-                PopupMenuItem::new(shown_name(kind, name).to_string())
-                    .checked(name == now)
-                    .on_click(move |_, _, cx| {
-                        core.update(cx, |c, cx| c.send(msg.clone(), cx));
-                    }),
-            );
+            })
+        };
+        let mut sub: Vec<Item> = list(m, kind)
+            .iter()
+            .map(|s| Item::check(p, &s.name, s.name == now, assign(&s.name)))
+            .collect();
+        if sub.is_empty() {
+            sub.push(Item::Label(format!(
+                "No {}s yet: add them on the {}s page",
+                kind.as_str(),
+                kind.title()
+            )));
         }
+        sub.push(Item::Sep);
+        sub.push(Item::check(p, kind.none_name(), now.is_empty(), assign("")));
+        let text = format!("{}: {}", kind.title(), shown_name(kind, now));
+        items.push(Item::sub(glyph, text, sub));
     }
-    let open = Msg::Select(Some(i));
-    let delete = Msg::Delete(i);
-    menu.separator()
-        .item(entry(core, icons::DESKTOP, "Open host window", None, open))
-        .item(entry(core, icons::TRASH, "Delete…", Some(p.red), delete))
+    items.push(Item::Sep);
+    items.push(Item::new(
+        p,
+        icons::DESKTOP,
+        "Open host window",
+        Msg::Select(Some(i)),
+    ));
+    items.push(Item::new(p, icons::EDIT, "Edit", Msg::Edit(i)).color(c.amber));
+    items.push(Item::new(
+        p,
+        icons::CLONE,
+        "Clone (User, Port, IdentityFile)",
+        Msg::Clone(i),
+    ));
+    items.push(Item::new(p, icons::TRASH, "Delete…", Msg::Delete(i)).color(c.red));
+    items
 }
