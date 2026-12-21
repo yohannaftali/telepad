@@ -45,7 +45,7 @@ use crate::icons::{self, icon, label};
 use crate::menu::{self, Item};
 use crate::table::{Col, Controlled, Kind, Table};
 use crate::theme::pal;
-use crate::ui::{Act, P, tool, wrap};
+use crate::ui::{Act, Edge, P, tool, wrap};
 
 const ROW_H: f32 = 25.0;
 const SIDES: [Side; 2] = [Side::Local, Side::Remote];
@@ -134,13 +134,6 @@ impl Render for Ghost {
     }
 }
 
-/// A part of the window whose size is dragged.
-#[derive(Clone, Copy, PartialEq)]
-enum Edge {
-    Panel,
-    Preview,
-}
-
 /// Which two lists a comparison was made of.
 type MarksKey = [(u64, String, usize); 2];
 
@@ -163,7 +156,6 @@ pub struct Fm {
     icons: [VirtualListScrollHandle; 2],
     panel_h: f32,
     preview_w: f32,
-    drag: Option<(Edge, Pixels, f32)>,
     /// The right button is down: where it was pressed.
     right: Option<(Side, String)>,
     pictures: HashMap<(Side, String), (usize, Arc<RenderImage>)>,
@@ -282,7 +274,6 @@ impl Fm {
             ],
             panel_h: 190.0,
             preview_w: 320.0,
-            drag: None,
             right: None,
             pictures: HashMap::new(),
             image: None,
@@ -2601,79 +2592,24 @@ impl Fm {
         v
     }
 
-    /// A line between two parts that is dragged to change their sizes.
-    fn handle(&self, edge: Edge) -> Stateful<Div> {
+    /// The line above the panel, or beside the preview.
+    fn edge(&self, preview: bool) -> Edge {
         let me = self.me.clone();
-        let base = match edge {
-            Edge::Panel => self.panel_h,
-            Edge::Preview => self.preview_w,
-        };
-        let d = div()
-            .id(match edge {
-                Edge::Panel => "panel-edge",
-                Edge::Preview => "preview-edge",
-            })
-            .flex_none()
-            .hover(|s| s.bg(rgb(0x4f86e8)));
-        match edge {
-            Edge::Panel => d.h(px(5.)).w_full().cursor(CursorStyle::ResizeRow),
-            Edge::Preview => d.w(px(5.)).h_full().cursor(CursorStyle::ResizeColumn),
-        }
-        .on_mouse_down(MouseButton::Left, move |e, _, cx| {
-            let from = match edge {
-                Edge::Panel => e.position.y,
-                Edge::Preview => e.position.x,
-            };
+        let set = move |v: f32, cx: &mut App| {
             let _ = me.update(cx, |f, cx| {
-                f.drag = Some((edge, from, base));
+                if preview {
+                    f.preview_w = v;
+                } else {
+                    f.panel_h = v;
+                }
                 cx.notify();
             });
-        })
-    }
-
-    /// Follows a dragged line wherever the mouse goes.
-    fn follow(&self) -> impl IntoElement {
-        let (me, on) = (self.me.clone(), self.drag.is_some());
-        canvas(
-            |_, _, _| {},
-            move |_, _, w, _| {
-                if !on {
-                    return;
-                }
-                let (moving, up) = (me.clone(), me);
-                w.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
-                    if phase != DispatchPhase::Capture {
-                        return;
-                    }
-                    let _ = moving.update(cx, |f, cx| {
-                        let Some((edge, from, base)) = f.drag else {
-                            return;
-                        };
-                        match edge {
-                            Edge::Panel => {
-                                let by: f32 = (from - e.position.y).into();
-                                f.panel_h = (base + by).clamp(90.0, 700.0);
-                            }
-                            Edge::Preview => {
-                                let by: f32 = (from - e.position.x).into();
-                                f.preview_w = (base + by).clamp(200.0, 900.0);
-                            }
-                        }
-                        cx.notify();
-                    });
-                });
-                w.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
-                    if phase == DispatchPhase::Capture {
-                        let _ = up.update(cx, |f, cx| {
-                            f.drag = None;
-                            cx.notify();
-                        });
-                    }
-                });
-            },
-        )
-        .absolute()
-        .size_full()
+        };
+        if preview {
+            Edge::new("preview-edge", false, self.preview_w, 200.0..900.0, set)
+        } else {
+            Edge::new("panel-edge", true, self.panel_h, 90.0..700.0, set)
+        }
     }
 
     fn preview_pane(&self, p: &P<'_>, s: &FileSession, d: &FileDraft) -> Div {
@@ -2715,7 +2651,7 @@ impl Render for Fm {
         let (Some(s), Some(d)) = (session(p.m, self.id), p.d.files.get(&self.id)) else {
             return page;
         };
-        let page = page.child(self.follow()).child(self.top(&p, s, d));
+        let page = page.child(self.top(&p, s, d));
         let mid = if let Some(e) = &s.error {
             div().flex_1().child(p.red(e.to_string())).child(
                 p.button("retry", icons::REFRESH, "Retry")
@@ -2732,13 +2668,12 @@ impl Render for Fm {
                 .child(self.pane(&p, s, d, Side::Local, scroll[0]))
                 .child(self.pane(&p, s, d, Side::Remote, scroll[1]))
                 .when(d.show_preview, |m| {
-                    m.child(self.handle(Edge::Preview))
-                        .child(self.preview_pane(&p, s, d))
+                    m.child(self.edge(true)).child(self.preview_pane(&p, s, d))
                 })
         };
         page.children(self.notes(&p, s))
             .child(mid)
-            .child(self.handle(Edge::Panel))
+            .child(self.edge(false))
             .child(
                 div()
                     .flex_none()

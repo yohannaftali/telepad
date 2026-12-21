@@ -48,6 +48,8 @@ It opens the same `telepad.db` as Telepad: do not run both on one database, give
 | `src/files.rs` | File windows: one `Fm` per window (focus of the two lists, prepared lists, pictures, sizes of its parts), keys, dragging, navigation, details and icons, row and View menus |
 | `src/file_list.rs` | What a pane shows, prepared once until something changes: rows, groups, icons of file kinds, lines of the icons view (no drawing) |
 | `src/files_panel.rs`, `src/files_dialogs.rs`, `src/preview.rs` | The panel below (transfers, history, shelf, search, disk use), every dialog of a file window, previews and Quick Look (Markdown as text, nothing loaded from outside) |
+| `src/database.rs` | Database windows: login, tree, the five tabs, data grid with editing, queries (in the text editor, `Kind::Query`), SQL log |
+| `src/database_structure.rs`, `src/database_dialogs.rs` | The structure editor; every dialog (exact SQL before anything runs, export, import, dumps, SQL files) |
 | `src/portainer.rs` | Portainers, Portainer - [name], Stack page (containers, compose file, review), Variables, and their dialogs |
 | `src/docker.rs`, `src/cluster.rs` | Docker / Podman, Kubernetes and Docker Swarm pages, and their sections of a host page |
 | `src/theme.rs` | Telepad's light and dark colours as gpui-kit's theme |

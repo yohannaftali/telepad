@@ -2,6 +2,10 @@
 
 Newest first.
 
+## [2026-12-21] — feat(gui): GPUI database windows (#285)
+- Login, tree, Host / Database / Table / Data / Query tabs, grid with filters, pages, editing and Post, structure editor, export, import, whole-database dumps, Run SQL file, SQL log. Queries have the text editor (colours, find, undo).
+- With this every page of the window exists in GPUI. #287-#289 merged (#278, #279, part of #280); macOS key names fixed in the tests that stopped #290.
+
 ## [2026-12-21] — feat(gui): GPUI Files window (#284)
 - Both panes with tabs, details and icons view, groups, thumbnails, keys, drag and drop (between panes, onto folders, with the right button, from the file manager), transfers, history, shelf, search, disk use, preview, Quick Look, archives and every dialog.
 - Checked: behaviour tests on the real view; upload, preview, icons, delete question and editor on a demo host (Windows).

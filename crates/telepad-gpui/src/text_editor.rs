@@ -23,6 +23,7 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme, Disableable, Selectable, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use telepad_app::db::{DbId, DbMsg};
 use telepad_app::editor::{
     Answer, Bar, EdDraft, EdMsg, EdTab, OpenMode, TabState, Unsaved, indent_allowed,
 };
@@ -58,6 +59,8 @@ pub enum Kind {
     Stack(EditorId),
     /// The configuration as JSON.
     Json,
+    /// A query of a database window.
+    Query(DbId, usize),
 }
 
 impl Kind {
@@ -66,6 +69,7 @@ impl Kind {
             Kind::Files(id) => s.drafts.files.get(&id)?.editor.texts.get(&tab),
             Kind::Stack(id) => Some(&s.drafts.pt.editors.get(&id)?.file),
             Kind::Json => Some(&s.drafts.config.json),
+            Kind::Query(id, n) => s.drafts.db.get(&id)?.queries.get(n),
         }
     }
 
@@ -82,6 +86,14 @@ impl Kind {
                 }
             }
             Kind::Json => d.config.json = text,
+            Kind::Query(id, n) => {
+                if let Some(x) = d.db.get_mut(&id) {
+                    if x.queries.len() <= n {
+                        x.queries.resize(n + 1, String::new());
+                    }
+                    x.queries[n] = text;
+                }
+            }
         }
     }
 
@@ -93,6 +105,7 @@ impl Kind {
                 .any(|s| s.id == id && !s.editor.tabs.is_empty()),
             Kind::Stack(id) => m.pt_editors.iter().any(|e| e.id == id),
             Kind::Json => m.ws.is_open(Win::Config),
+            Kind::Query(id, n) => m.db.iter().any(|s| s.id == id && n < s.queries.len()),
         }
     }
 
@@ -101,6 +114,7 @@ impl Kind {
             Kind::Files(id) => Win::Editor(id),
             Kind::Stack(id) => Win::PtStack(id),
             Kind::Json => Win::Config,
+            Kind::Query(id, _) => Win::Db(id),
         }
     }
 
@@ -115,6 +129,7 @@ impl Kind {
                 .collect(),
             Kind::Stack(_) => vec![(0, Lang::Yaml, None)],
             Kind::Json => vec![(0, Lang::Json, None)],
+            Kind::Query(..) => vec![(0, Lang::Sql, None)],
         }
     }
 }
@@ -150,6 +165,14 @@ pub fn view(p: &P<'_>, kind: Kind, editable: bool) -> AnyElement {
         editable,
     }
     .into_any_element()
+}
+
+/// Runs the SQL of a query's editor, as its keys do.
+pub fn run_sql(kind: Kind, one: bool, cx: &mut App) {
+    let ed = cx.try_global::<Eds>().and_then(|e| e.0.get(&kind)).cloned();
+    if let Some(ed) = ed {
+        ed.update(cx, |e, cx| e.run_sql(one, cx));
+    }
 }
 
 #[derive(IntoElement)]
@@ -726,6 +749,15 @@ impl Ed {
                 return true;
             }
         }
+        // Run the query: the selection or all of it, or one statement.
+        if matches!(self.kind, Kind::Query(..)) {
+            let m = k.modifiers;
+            let run = k.key == "f9" || (k.key == "enter" && (m.control || m.platform));
+            if run && self.pending.is_empty() {
+                self.run_sql(m.shift, cx);
+                return true;
+            }
+        }
         let p = self.profile(cx);
         let waited = !self.pending.is_empty();
         match keymap::press(p, &mut self.pending, Stroke::of(k), text) {
@@ -964,6 +996,36 @@ impl Ed {
             let at = text::char_to_byte(&t.last, text::line_start(&t.last, line.max(1)));
             t.input.update(cx, |i, cx| i.set_selected_range(at..at, cx));
             self.close_bar(window, cx);
+        }
+    }
+
+    /// The selected SQL or everything; `one`: the statement at the cursor.
+    fn run_sql(&self, one: bool, cx: &mut Context<Self>) {
+        let (Kind::Query(id, _), Some(t)) = (self.kind, self.tab()) else {
+            return;
+        };
+        let i = t.input.read(cx);
+        let (sel, at) = (i.selected_range(), i.cursor());
+        let st = &self.core.read(cx).state;
+        let Some(s) = st.model.db.iter().find(|s| s.id == id) else {
+            return;
+        };
+        let msg = if one {
+            let r = telepad_core::db::sql::statement_at(s.engine(), &t.last, at);
+            r.map(|r| DbMsg::QueryRunOne {
+                id,
+                text: t.last[r].to_string(),
+            })
+        } else {
+            let part = t.last.get(sel).filter(|x| !x.is_empty());
+            Some(DbMsg::QueryRun {
+                id,
+                text: part.unwrap_or(&t.last).to_string(),
+            })
+        };
+        let idle = s.queries.get(s.query_tab).is_some_and(|q| !q.running);
+        if let Some(m) = msg.filter(|_| idle) {
+            self.core.update(cx, |c, cx| c.send(Msg::Db(m), cx));
         }
     }
 

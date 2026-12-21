@@ -2,6 +2,7 @@
 //! draft, buttons by risk, dialogs. A page is a plain function of the model
 //! that returns an element and sends `Msg`s, as in the egui window.
 
+use std::ops::Range;
 use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -146,6 +147,7 @@ impl<'a> P<'a> {
             value: value.to_string(),
             placeholder: "".into(),
             focus: false,
+            all: false,
             masked: false,
             small: false,
             rows: 1,
@@ -289,6 +291,7 @@ pub struct Field {
     value: String,
     placeholder: SharedString,
     focus: bool,
+    all: bool,
     masked: bool,
     small: bool,
     mono: bool,
@@ -354,6 +357,13 @@ impl Field {
     /// Takes the keyboard when it appears.
     pub fn focused(mut self) -> Self {
         self.focus = true;
+        self
+    }
+
+    /// Takes the keyboard with its whole text selected.
+    pub fn selected(mut self) -> Self {
+        self.focus = true;
+        self.all = true;
         self
     }
 
@@ -441,7 +451,7 @@ impl RenderOnce for Field {
         }
         let (value, hint, focus, masked) = (self.value, self.placeholder, self.focus, self.masked);
         let (set, enter, commit) = (self.set, self.enter, self.commit);
-        let lazy = self.lazy;
+        let (lazy, all) = (self.lazy, self.all);
         let st = window.use_keyed_state(self.id.clone(), cx, |w, cx: &mut Context<FieldState>| {
             let text = value.clone();
             let input = cx.new(|cx| {
@@ -451,7 +461,12 @@ impl RenderOnce for Field {
                     .default_value(text)
             });
             if focus {
-                input.update(cx, |i, cx| i.focus(w, cx));
+                input.update(cx, |i, cx| {
+                    i.focus(w, cx);
+                    if all {
+                        i.select_all(w, cx);
+                    }
+                });
             }
             let sub = cx.subscribe(&input, |s: &mut FieldState, input, e: &InputEvent, cx| {
                 match e {
@@ -849,5 +864,98 @@ impl RenderOnce for Dialog {
                 ),
         )
         .with_priority(10)
+    }
+}
+
+/// A line between two parts of a window, dragged to change the size of the
+/// part after it (below or to the right), or with `before` of the one before.
+#[derive(IntoElement)]
+pub struct Edge {
+    id: ElementId,
+    /// Dragged up and down; else sideways.
+    rows: bool,
+    before: bool,
+    size: f32,
+    range: Range<f32>,
+    set: Rc<dyn Fn(f32, &mut App)>,
+}
+
+impl Edge {
+    pub fn new(
+        id: impl Into<ElementId>,
+        rows: bool,
+        size: f32,
+        range: Range<f32>,
+        set: impl Fn(f32, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            rows,
+            before: false,
+            size,
+            range,
+            set: Rc::new(set),
+        }
+    }
+
+    /// The part before the line changes its size.
+    pub fn before(mut self) -> Self {
+        self.before = true;
+        self
+    }
+}
+
+impl RenderOnce for Edge {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // Where the drag began: mouse, size.
+        let st = window.use_keyed_state(self.id.clone(), cx, |_, _| None::<(Pixels, f32)>);
+        let (down, rows, size) = (st.clone(), self.rows, self.size);
+        let along = move |p: Point<Pixels>| if rows { p.y } else { p.x };
+        let on = st.read(cx).is_some();
+        let (set, range, sign) = (self.set, self.range, if self.before { 1.0 } else { -1.0 });
+        div()
+            .id(self.id)
+            .flex_none()
+            .map(|d| {
+                if rows {
+                    d.h(px(5.)).w_full().cursor(CursorStyle::ResizeRow)
+                } else {
+                    d.w(px(5.)).h_full().cursor(CursorStyle::ResizeColumn)
+                }
+            })
+            .when(on, |d| d.bg(rgb(0x4f86e8)))
+            .hover(|s| s.bg(rgb(0x4f86e8)))
+            .on_mouse_down(MouseButton::Left, move |e, _, cx| {
+                cx.stop_propagation();
+                down.update(cx, |s, cx| {
+                    *s = Some((along(e.position), size));
+                    cx.notify();
+                });
+            })
+            .child(canvas(
+                |_, _, _| {},
+                move |_, _, w, _| {
+                    if !on {
+                        return;
+                    }
+                    let (moving, up) = (st.clone(), st);
+                    w.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                        if phase == DispatchPhase::Capture
+                            && let Some((from, base)) = *moving.read(cx)
+                        {
+                            let by: f32 = (along(e.position) - from).into();
+                            set((base + sign * by).clamp(range.start, range.end), cx);
+                        }
+                    });
+                    w.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                        if phase == DispatchPhase::Capture {
+                            up.update(cx, |s, cx| {
+                                *s = None;
+                                cx.notify();
+                            });
+                        }
+                    });
+                },
+            ))
     }
 }

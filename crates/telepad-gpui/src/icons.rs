@@ -94,6 +94,8 @@ pub const FILE_VIDEO: &str = "\u{ea22}";
 pub const LINK: &str = "\u{e2e2}";
 pub const SCROLL: &str = "\u{eb7a}";
 pub const STAR: &str = "\u{e46a}";
+pub const ROW_PLUS: &str = "\u{e59e}";
+pub const TABLE: &str = "\u{e476}";
 /// Page icons that are other glyphs.
 pub const PORTAINER: &str = BROWSERS;
 pub const CERTIFICATE: &str = LOCK;

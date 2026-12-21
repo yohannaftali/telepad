@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 use gpui_kit::base::Root;
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{
-    AnyWindowHandle, AppContext, Entity, MouseButton, Pixels, Point, TestAppContext, px, size,
+    AnyWindowHandle, AppContext, Entity, InputEvent, MouseButton, MouseDownEvent, MouseUpEvent,
+    Pixels, Point, TestAppContext, px, size,
 };
 use telepad_app::workspace::Win;
 use telepad_app::{Effect, HostState, Msg, SortKey, State};
@@ -599,7 +600,7 @@ fn an_interval_is_typed_and_applied_on_enter(cx: &mut TestAppContext) {
         cx.update_window(w, |_, w, cx| {
             w.render_frame(cx);
             w.click(("every", 0usize), cx);
-            w.press("ctrl-a", cx);
+            w.press("secondary-a", cx);
             w.input(typed, cx);
             w.press("enter", cx);
         })
@@ -723,6 +724,13 @@ fn editor(files: &[(&str, &str)], cx: &mut TestAppContext) -> (AnyWindowHandle, 
     (w, core, id)
 }
 
+/// To the end of a text: a Mac has no Ctrl+End.
+const TEXT_END: &str = if cfg!(target_os = "macos") {
+    "cmd-down"
+} else {
+    "ctrl-end"
+};
+
 fn keys(w: AnyWindowHandle, keys: &[&str], cx: &mut TestAppContext) {
     for k in keys {
         cx.update_window(w, |_, w, cx| {
@@ -764,7 +772,7 @@ fn the_editor_types_finds_and_replaces(cx: &mut TestAppContext) {
     click(w, "Replace all", cx);
     assert_eq!(edited(&core, cx), " = 80\nhost = a\n = 81\n");
     // Escape gives the keyboard back to the text.
-    keys(w, &["escape", "ctrl-z", "ctrl-end"], cx);
+    keys(w, &["escape", "ctrl-z", TEXT_END], cx);
     type_text(w, "end", cx);
     assert_eq!(edited(&core, cx), "port = 80\nhost = a\nport = 81\nend");
 }
@@ -839,7 +847,7 @@ fn a_compare_and_a_reload_show_the_right_text(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     click(w, "Close compare", cx);
-    keys(w, &["ctrl-end"], cx);
+    keys(w, &[TEXT_END], cx);
     type_text(w, "x", cx);
     assert_eq!(edited(&core, cx), "new\nx");
 }
@@ -1144,4 +1152,205 @@ fn file_dialogs_and_panels_are_drawn(cx: &mut TestAppContext) {
         })
         .ok();
     }
+}
+
+/// A database window with `shop`.`items` (id, name) open: two rows.
+fn items_window(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Core>, u64) {
+    use telepad_app::db::DbMsg;
+    use telepad_core::db::{
+        Cell, Column, DatabaseInfo, DbTarget, Engine, Grid, Index, IndexKind, ServerInfo,
+        TableInfo, TableRef,
+    };
+    let (w, core, _) = window(cx);
+    let send = |m: DbMsg, cx: &mut TestAppContext| {
+        core.update(cx, |c, cx| c.send(Msg::Db(m), cx));
+        cx.run_until_parked();
+    };
+    let target = DbTarget {
+        host: "web-01".into(),
+        engine: Engine::MySql,
+        container: "shop-db".into(),
+        container_id: "0123456789ab".into(),
+        address: "192.0.2.5".into(),
+        port: 3306,
+    };
+    send(DbMsg::Open(target), cx);
+    let id = cx.read(|cx| core.read(cx).state.model.db[0].id);
+    let store = Ok(());
+    send(
+        DbMsg::Loaded {
+            id,
+            profile: None,
+            store,
+            saved_password: false,
+        },
+        cx,
+    );
+    send(DbMsg::Connect(id), cx);
+    let databases = vec![DatabaseInfo {
+        name: "shop".into(),
+        size: Some(1024),
+    }];
+    let version = "11.4.2-MariaDB".into();
+    let result = Ok(ServerInfo { version, databases });
+    send(DbMsg::Connected { id, result }, cx);
+    let table = TableRef {
+        database: "shop".into(),
+        schema: String::new(),
+        table: "items".into(),
+    };
+    send(
+        DbMsg::SelectTable {
+            id,
+            table: table.clone(),
+        },
+        cx,
+    );
+    let column = |name: &str, kind: &str| Column {
+        name: name.into(),
+        type_name: kind.into(),
+        nullable: name != "id",
+        ..Default::default()
+    };
+    let info = TableInfo {
+        table: table.clone(),
+        columns: vec![column("id", "INT"), column("name", "VARCHAR")],
+        indexes: vec![Index {
+            name: "PRIMARY".into(),
+            kind: IndexKind::Primary,
+            columns: vec!["id".into()],
+            constraint: true,
+        }],
+        ..Default::default()
+    };
+    send(
+        DbMsg::InfoLoaded {
+            id,
+            table: table.clone(),
+            result: Ok(info),
+        },
+        cx,
+    );
+    let grid = Grid {
+        columns: vec!["id".into(), "name".into()],
+        rows: vec![
+            vec![Cell::Text("1".into()), Cell::Text("alpha".into())],
+            vec![Cell::Text("2".into()), Cell::Null],
+        ],
+        truncated: false,
+    };
+    send(
+        DbMsg::PageLoaded {
+            id,
+            table,
+            offset: 0,
+            result: Ok(grid),
+            total: Some(2),
+        },
+        cx,
+    );
+    click(w, "Maximize", cx);
+    core.update(cx, |c, _| c.effects.clear());
+    (w, core, id)
+}
+
+/// A double-click edits a cell; nothing is sent before Post shows the SQL
+/// and Run is clicked (#53).
+#[gpui_kit::test]
+fn a_cell_is_edited_and_posted_after_asking(cx: &mut TestAppContext) {
+    use telepad_app::db::{DbEffect, DbJob};
+    let (w, core, _) = items_window(cx);
+    let double = |label: &str, cx: &mut TestAppContext| {
+        cx.update_window(w, |_, w, cx| {
+            w.render_frame(cx);
+            let position = w.find_by_label(label).bounds().center();
+            w.pointer_move(position, None, cx);
+            for click_count in 1..=2 {
+                let (button, modifiers) = (MouseButton::Left, w.modifiers());
+                let down = MouseDownEvent {
+                    button,
+                    position,
+                    modifiers,
+                    click_count,
+                    first_mouse: false,
+                };
+                w.dispatch_event(down.to_platform_input(), cx);
+                w.render_frame(cx);
+                let up = MouseUpEvent {
+                    button,
+                    position,
+                    modifiers,
+                    click_count,
+                };
+                w.dispatch_event(up.to_platform_input(), cx);
+                w.render_frame(cx);
+            }
+        })
+        .expect("open");
+        cx.run_until_parked();
+    };
+    double("alpha", cx);
+    type_text(w, "beta", cx);
+    keys(w, &["enter"], cx);
+    let edits = cx.read(|cx| core.read(cx).state.model.db[0].data.edits.changed.clone());
+    assert_eq!(edits.get(&(0, 1)), Some(&Some("beta".to_string())));
+    // Escape keeps what was there.
+    double("beta", cx);
+    type_text(w, "gamma", cx);
+    keys(w, &["escape"], cx);
+    let edits = cx.read(|cx| core.read(cx).state.model.db[0].data.edits.changed.clone());
+    assert_eq!(edits.get(&(0, 1)), Some(&Some("beta".to_string())));
+    let writes = |cx: &TestAppContext| {
+        cx.read(|cx| {
+            let fx = &core.read(cx).effects;
+            fx.iter()
+                .filter(|e| {
+                    matches!(
+                        e,
+                        Effect::Db(DbEffect::Job {
+                            job: DbJob::Apply { .. },
+                            ..
+                        })
+                    )
+                })
+                .count()
+        })
+    };
+    click(w, "Post (1)", cx);
+    assert_eq!(writes(cx), 0, "only asked");
+    click(w, "Run", cx);
+    assert_eq!(writes(cx), 1);
+}
+
+/// The query editor: F9 runs the text, Shift+F9 the statement at the cursor;
+/// every tab and the structure editor can be drawn.
+#[gpui_kit::test]
+fn queries_run_from_their_editor(cx: &mut TestAppContext) {
+    use telepad_app::db::{DbMsg, DbTab};
+    let (w, core, id) = items_window(cx);
+    for t in DbTab::ALL {
+        core.update(cx, |c, cx| c.send(Msg::Db(DbMsg::Tab(id, t)), cx));
+        cx.run_until_parked();
+        cx.update_window(w, |_, w, cx| w.render_frame(cx))
+            .expect("open");
+    }
+    core.update(cx, |c, cx| {
+        c.state.drafts.db.get_mut(&id).expect("a draft").queries[0] = "select 1; select 2".into();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    click(w, "Run current statement", cx);
+    let fx = cx.read(|cx| format!("{:?}", core.read(cx).effects));
+    assert!(fx.contains("select 1") && !fx.contains("select 2"), "{fx}");
+    core.update(cx, |c, cx| {
+        c.send(Msg::Db(DbMsg::Tab(id, DbTab::Table)), cx);
+        c.send(Msg::Db(DbMsg::StructureEdit(id)), cx);
+    });
+    cx.run_until_parked();
+    click(w, "Add column", cx);
+    let n = cx.read(|cx| {
+        let d = &core.read(cx).state.drafts.db[&id];
+        d.structure.as_ref().map(|e| e.columns.len())
+    });
+    assert_eq!(n, Some(3));
 }

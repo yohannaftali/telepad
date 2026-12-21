@@ -587,6 +587,7 @@ fn content(core: &Entity<Core>, win: Win, cx: &App) -> AnyElement {
         Win::Logins(id) => logins::page(&p, id),
         Win::HostSync => host_sync::page(&p),
         Win::Config => config::page(&p),
+        Win::Db(id) => crate::database::page(&p, id),
         Win::Files(id) => crate::files::page(&p, id),
         Win::Editor(id) => crate::text_editor::page(&p, id),
         Win::Portainers => portainer::page(&p),
@@ -600,16 +601,6 @@ fn content(core: &Entity<Core>, win: Win, cx: &App) -> AnyElement {
         Win::Docker => docker::page(&p),
         Win::Kube => cluster::page(&p, ClusterKind::Kube),
         Win::Swarm => cluster::page(&p, ClusterKind::Swarm),
-        _ => div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap_2()
-            .child(div().text_size(px(18.)).child(title(p.m, win).1))
-            .child(p.note("This page has not moved to the new window yet (#273)."))
-            .into_any_element(),
     }
 }
 

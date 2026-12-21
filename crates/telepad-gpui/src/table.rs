@@ -188,6 +188,18 @@ struct Paging {
     edit: PagerEdit,
     /// Sent after a change (the server reads the page).
     changed: Option<Msg>,
+    /// Continuous mode: asks the server for the rows after these.
+    load: Option<Msg>,
+}
+
+/// What a view does itself with the filter boxes and exports.
+#[derive(Clone)]
+struct Own {
+    /// Sent when a filter counts: Enter, a value picked, Clear All Filters.
+    filter: Msg,
+    cleared: Rc<dyn Fn(&mut Drafts)>,
+    /// `true`: the view has taken this export.
+    export: Rc<dyn Fn(Format, &mut App) -> bool>,
 }
 
 #[derive(IntoElement)]
@@ -210,6 +222,7 @@ pub struct Table {
     reorder: Option<Rc<dyn Fn(usize, usize, bool) -> Option<Msg>>>,
     paging: Option<Paging>,
     scroll_to: Option<usize>,
+    own: Option<Own>,
 }
 
 fn table_state<'a>(d: &'a mut Drafts, key: &str) -> &'a mut TableState {
@@ -290,6 +303,7 @@ impl Table {
             reorder: None,
             paging: None,
             scroll_to: None,
+            own: None,
         }
     }
 
@@ -334,6 +348,46 @@ impl Table {
             total: Some(total),
             edit: Rc::new(edit),
             changed: None,
+            load: None,
+        });
+        self
+    }
+
+    /// The rows are one page a server sent: `changed` asks for another one,
+    /// `load` for the rows after these (`None`: there are no more).
+    pub fn served(
+        mut self,
+        pager: &Pager,
+        total: Option<usize>,
+        edit: impl Fn(&mut Drafts, &mut dyn FnMut(&mut Pager)) + 'static,
+        changed: Msg,
+        load: Option<Msg>,
+    ) -> Self {
+        let mut pager = pager.clone();
+        pager.loaded = self.ctl.rows.len();
+        self.kind = Kind::Fill;
+        self.paging = Some(Paging {
+            pager,
+            total,
+            edit: Rc::new(edit),
+            changed: Some(changed),
+            load,
+        });
+        self
+    }
+
+    /// The filters count only when `filter` is sent (Enter, a value picked);
+    /// `cleared` runs with Clear All Filters; `export` may take an export.
+    pub fn filters_sent(
+        mut self,
+        filter: Msg,
+        cleared: impl Fn(&mut Drafts) + 'static,
+        export: impl Fn(Format, &mut App) -> bool + 'static,
+    ) -> Self {
+        self.own = Some(Own {
+            filter,
+            cleared: Rc::new(cleared),
+            export: Rc::new(export),
         });
         self
     }
@@ -538,9 +592,19 @@ struct Rows {
     reorder: Option<Rc<dyn Fn(usize, usize, bool) -> Option<Msg>>>,
     filters: Option<Vec<String>>,
     set_filter: SetFilter,
+    own: Option<Own>,
 }
 
 impl Rows {
+    /// The filters changed for good.
+    fn filter_done(&self, cx: &mut App) {
+        let msg = self.own.as_ref().map(|o| o.filter.clone());
+        self.core.update(cx, |c, cx| match msg {
+            Some(m) => c.send(m, cx),
+            None => cx.notify(),
+        });
+    }
+
     fn filtered(&self) -> bool {
         self.filters
             .as_ref()
@@ -584,7 +648,7 @@ impl Rows {
                 }
                 None => "Filter by".into(),
             };
-            let (core, set) = (self.core.clone(), self.set_filter.clone());
+            let (me, set) = (self.clone(), self.set_filter.clone());
             let on = by.is_some();
             let filter = Item::run(
                 icons::FUNNEL,
@@ -592,26 +656,28 @@ impl Rows {
                 Rc::new(move |cx| {
                     if let Some((c, v)) = &by {
                         let v = grid::filter_value(v);
-                        core.update(cx, |core, cx| {
-                            set(&mut core.state.drafts, *c, v);
-                            cx.notify();
-                        });
+                        me.core
+                            .update(cx, |core, _| set(&mut core.state.drafts, *c, v));
+                        me.filter_done(cx);
                     }
                 }),
             );
-            let (core, set, n) = (self.core.clone(), self.set_filter.clone(), self.cols.len());
+            let (me, set, n) = (self.clone(), self.set_filter.clone(), self.cols.len());
             items.push(filter.enabled(on));
             items.push(
                 Item::run(
                     icons::ERASER,
                     "Clear All Filters",
                     Rc::new(move |cx| {
-                        core.update(cx, |core, cx| {
+                        me.core.update(cx, |core, _| {
                             for c in 0..n {
                                 set(&mut core.state.drafts, c, String::new());
                             }
-                            cx.notify();
+                            if let Some(o) = &me.own {
+                                (o.cleared)(&mut core.state.drafts);
+                            }
                         });
+                        me.filter_done(cx);
                     }),
                 )
                 .enabled(self.filtered()),
@@ -624,6 +690,9 @@ impl Rows {
                 glyph,
                 text,
                 Rc::new(move |cx| {
+                    if me.own.as_ref().is_some_and(|o| (o.export)(format, cx)) {
+                        return;
+                    }
                     let data = me.data(cx);
                     let msg = Msg::Table(TableMsg::Export { data, format });
                     me.core.update(cx, |c, cx| c.send(msg, cx));
@@ -899,6 +968,7 @@ impl RenderOnce for Table {
             reorder: self.reorder,
             filters: ctl.filters,
             set_filter: ctl.set_filter,
+            own: self.own,
         });
         let head = header(
             &rows,
@@ -911,10 +981,15 @@ impl RenderOnce for Table {
         );
         let count = rows.rows.len();
         let more = self.paging.as_ref().and_then(|g| {
-            let total = g.total?;
+            if let Some(load) = &g.load {
+                let known = g.total.unwrap_or(usize::MAX / 2);
+                let more = g.pager.wants_more(known, true, true);
+                return more.then(|| (None, Some(load.clone()), known));
+            }
+            let total = g.total.filter(|_| g.changed.is_none())?;
             g.pager
                 .wants_more(total, true, true)
-                .then(|| (g.edit.clone(), g.changed.clone(), total))
+                .then(|| (Some(g.edit.clone()), g.changed.clone(), total))
         });
         let body = match kind {
             Kind::Simple => div()
@@ -932,9 +1007,11 @@ impl RenderOnce for Table {
                         let core = rows.core.clone();
                         w.defer(cx, move |_, cx| {
                             core.update(cx, |c, cx| {
-                                edit(&mut c.state.drafts, &mut |p| {
-                                    p.more(total);
-                                });
+                                if let Some(edit) = edit {
+                                    edit(&mut c.state.drafts, &mut |p| {
+                                        p.more(total);
+                                    });
+                                }
                                 match changed {
                                     Some(msg) => c.send(msg, cx),
                                     None => cx.notify(),
@@ -1205,8 +1282,10 @@ fn filter_box(
     let (me, state) = (rows.clone(), st.clone());
     let field = {
         let p = P::new(&rows.core, cx);
+        let done = rows.clone();
         p.field(("filter", c), &now, move |d, text| set(d, c, text))
             .small()
+            .on_enter(move |cx| done.filter_done(cx))
     };
     let color = if on {
         rgb(pal(cx).blue).into()
@@ -1317,13 +1396,12 @@ fn value_list(
     let last = shown.len();
     // A value (exact), or `None` = clear.
     let pick: Rc<dyn Fn(Option<String>, &mut App)> = {
-        let (core, set, st) = (rows.core.clone(), rows.set_filter.clone(), st.clone());
+        let (rows, set, st) = (rows.clone(), rows.set_filter.clone(), st.clone());
         Rc::new(move |value, cx| {
             let text = value.map(|v| grid::exact_filter(&v)).unwrap_or_default();
-            core.update(cx, |core, cx| {
-                set(&mut core.state.drafts, c, text);
-                cx.notify();
-            });
+            rows.core
+                .update(cx, |core, _| set(&mut core.state.drafts, c, text));
+            rows.filter_done(cx);
             st.update(cx, |s, cx| {
                 s.values = None;
                 cx.notify();
