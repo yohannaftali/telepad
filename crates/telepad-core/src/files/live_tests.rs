@@ -845,3 +845,78 @@ fn disk_use_and_checksums_on_a_host() {
     assert!(gone.unwrap_err().contains("not a file"));
     lab_sh(&s, &host, "chmod 700 ~/u259/locked; rm -rf ~/u259");
 }
+
+/// Archives on a host (#258): packed from the host over SFTP, copied here,
+/// listed, extracted back through `.telepad-part`, a link left out.
+#[test]
+fn archives_to_and_from_a_host() {
+    use super::archive::{self, Decision, Format};
+    use super::transfer::Remote;
+    let Some((s, host, _)) = lab() else {
+        eprintln!("TELEPAD_TEST_SSH not set: skipped");
+        return;
+    };
+    lab_sh(
+        &s,
+        &host,
+        "rm -rf ~/a258; mkdir -p ~/a258/src/sub ~/a258/out && cd ~/a258 \
+         && printf hello > src/a.txt && head -c 300000 /dev/urandom > src/sub/r.bin \
+         && ln -s /etc/passwd src/link",
+    );
+    let mut c = Sftp::connect(&s, &host).unwrap();
+    let root = sftp::join(&c.realpath(".").unwrap(), "a258");
+    let no = AtomicBool::new(false);
+    let here = std::env::temp_dir().join(format!("telepad-live-arch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&here);
+    std::fs::create_dir_all(&here).unwrap();
+    for format in [Format::Zip, Format::TarGz] {
+        let packed = here.join(format!("p.{}", format.label()));
+        let rep = archive::compress(
+            &mut c,
+            &root,
+            &["src".to_string()],
+            format,
+            std::fs::File::create(&packed).unwrap(),
+            &here,
+            &no,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!((rep.files, rep.bytes), (2, 300_005));
+        assert_eq!(
+            rep.skipped.len(),
+            1,
+            "the link is left out: {:?}",
+            rep.skipped
+        );
+        let ix = archive::index(&packed, &no, &mut |_| {}).unwrap();
+        assert_eq!(ix.format, format);
+        let mut p = archive::plan(&ix, "src", &[], false).unwrap();
+        let out = sftp::join(&root, "out");
+        for f in &p.files {
+            if let Some((size, t)) = c.exists(&sftp::join(&out, &f.rel)) {
+                p.existing.push((f.rel.clone(), size, t));
+            }
+        }
+        let rep = archive::extract(
+            &packed,
+            &ix,
+            &p,
+            None,
+            &mut c,
+            &out,
+            Decision::Overwrite,
+            &no,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!((rep.files, rep.errors.len()), (2, 0), "{rep:?}");
+    }
+    lab_sh(
+        &s,
+        &host,
+        "cd ~/a258 && cmp src/sub/r.bin out/sub/r.bin && cmp src/a.txt out/a.txt \
+         && ! ls out | grep -q telepad-part && rm -rf ~/a258",
+    );
+    std::fs::remove_dir_all(&here).unwrap();
+}

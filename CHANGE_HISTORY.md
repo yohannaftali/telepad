@@ -2,6 +2,12 @@
 
 Newest first.
 
+## [2026-12-21] — feat(files): archives — open, extract and compress zip and tar.gz (#258)
+- Core `files/archive.rs`: format by content, index, `entries_at`, `plan` (absolute / `..` / drive paths, links, devices and names this side cannot store refused; 1000:1 per entry, 64 GiB in all, tar.gz ratio), `extract` into any `Remote` through `.telepad-part` with an entry capped at its declared size, `password_ok` (ZipCrypto / AES), `compress` zip / tar.gz from any `Remote` (links left out). New: `tar`; `zip` gains `aes-crypto`.
+- App `archive.rs`: a pane shows an archive read-only (`Pane::archive`), Enter / Up / F5 / drag inside it, Extract here / to the other pane / to…, the existing-files question (Overwrite / Skip / Newer only), the password (per extraction, never kept), Compress…; `Pane::busy` loading screen with Cancel.
+- Runtime: a host's archive copied here over SFTP first (per-window temp folder, removed on close / exit), plan with existing files, extraction and compression on a thread.
+- Verified: fmt, clippy, workspace tests (round trips zip / tar / tar.gz, detection by content, unsafe paths, links, devices, Windows names, bombs by ratio / total / overlong entry, AES password, existing files by decision, dates; update() rules for open / navigate / read-only / extract / password / compress / no SFTP; everything drawn headless); live against the lab: packed from the host over SFTP, extracted back twice (overwrite), byte-identical, link left out, no `.telepad-part` left.
+- Not verified: the real window; the native folder picker of Extract to….
 ## [2026-12-21] — Tested and merged: #259 sizes, disk use, checksums
 - Merged in #269; CI green on Windows, macOS and Linux (incl. files-live and all release builds).
 

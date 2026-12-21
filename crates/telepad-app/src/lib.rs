@@ -9,6 +9,7 @@
 //!
 //! This crate does not depend on any GUI toolkit.
 
+mod archive;
 pub mod config;
 pub mod db;
 pub mod db_dump;
