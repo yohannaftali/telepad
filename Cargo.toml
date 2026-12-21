@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/telepad-core", "crates/telepad-app", "crates/telepad-gui", "crates/telepad-check"]
+members = ["crates/telepad-core", "crates/telepad-app", "crates/telepad-runtime", "crates/telepad-gui", "crates/telepad-check"]
 default-members = ["crates/telepad-gui", "crates/telepad-check"]
 
 [workspace.package]
@@ -12,6 +12,7 @@ repository = "https://github.com/yohannaftali/telepad"
 [workspace.dependencies]
 telepad-core = { path = "crates/telepad-core" }
 telepad-app = { path = "crates/telepad-app" }
+telepad-runtime = { path = "crates/telepad-runtime" }
 eframe = { version = "0.37.0", default-features = false, features = ["glow", "default_fonts", "accesskit", "clipboard", "wayland", "x11"] }
 egui_extras = { version = "0.37.0", default-features = false, features = ["svg"] }
 arboard = { version = "3.7.0", default-features = false }

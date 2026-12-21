@@ -4,8 +4,9 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use telepad_app::State;
+use telepad_runtime::Runtime;
 
-use crate::runtime::Runtime;
+use crate::window::EguiWindow;
 use crate::{icons, views};
 
 pub fn run(
@@ -68,7 +69,7 @@ impl TelepadApp {
             .set_visuals_of(egui::Theme::Dark, crate::widgets::dark_visuals());
         let mut state = State::default();
         let runtime = Runtime::start(
-            cc.egui_ctx.clone(),
+            std::sync::Arc::new(EguiWindow(cc.egui_ctx.clone())),
             &mut state,
             cli_config.as_deref(),
             cli_db.as_deref(),

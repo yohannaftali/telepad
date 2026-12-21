@@ -23,7 +23,7 @@ IP addresses and anything private before posting.** Security problems: see
    keep (they apply to humans and coding agents alike). The most important ones:
    - nothing Telepad runs may change a remote host;
    - views only read the model and send messages; `update()` in `telepad-app` is the only
-     place state changes (with a test), and the GUI runtime is the only place that does I/O;
+     place state changes (with a test), and `telepad-runtime` is the only place that does I/O;
    - the UI thread never runs ssh or network calls;
    - OS-specific code only in `crates/telepad-core/src/platform.rs`;
    - no `unwrap()`/`expect()` on anything that depends on a host, the config or the network.

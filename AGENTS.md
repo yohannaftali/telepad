@@ -25,18 +25,18 @@ default branch: `main`
 
 ## Architecture
 
-Cargo workspace, four crates. Arrows are the only allowed dependencies:
+Cargo workspace, five crates. Arrows are the only allowed dependencies (a crate may also use those further right):
 
 ```
-telepad-gui ──► telepad-app ──► telepad-core ◄── telepad-check
-     └──────────────────────────────►┘
+telepad-gui ──► telepad-runtime ──► telepad-app ──► telepad-core ◄── telepad-check
 ```
 
 | Crate | Role | May depend on |
 |---|---|---|
 | `crates/telepad-core` | Domain and I/O: inventory, ssh collection, parsers, platform, self-update | std + its own deps; **no GUI** |
 | `crates/telepad-app` | Model–View–Update: `State`, `Msg`, `Effect`, `update()` | `telepad-core` only; **no GUI, no I/O** |
-| `crates/telepad-gui` | egui views + runtime → binary `telepad` | core, app, eframe, rfd |
+| `crates/telepad-runtime` | Runs the effects, for any window (`trait Window`, #274) | core, app, rfd, arboard; **no GUI toolkit** |
+| `crates/telepad-gui` | egui views → binary `telepad` | core, app, runtime, eframe |
 | `crates/telepad-check` | Headless CLI → binary `telepad-check` | core only |
 
 ### telepad-core
@@ -117,13 +117,19 @@ telepad-gui ──► telepad-app ──► telepad-core ◄── telepad-check
 | `src/security.rs` | Security page (#235-#240): `SecModel` (settings, accepts, IOCs, `HostOpts`, rules, baselines, `HostSec` per host: integrity / appscan results, running jobs, mail queue history, CPU streaks, log and hunt findings, `findings`, `seen`), `Hunt`, `SecDraft` / `SettingsForm`, `ScMsg` / `ScEffect`, `Job`; `refresh` (rules → findings → `HostState::security_flag`), `on_collected` (daily jobs with the daily tier), `renamed`, `restore`, `state_flags`, `hunt_hosts`; `Win::Security` (layout key `security`); Log info's Security events tab via `logins.rs` (`LogTab`, `EventsView`, `LgMsg::ReadEvents` / `EventsLoaded` / `ApprovePages`) |
 | `src/tests_security.rs` | Behaviour tests for #235-#240 and #233 / #234 (certificates: `Job::Certs` with the slow tier, `SecModel::certs` / `cert_rows` / `cert_settings` / `cert_opts`, `refresh_certs` → `HostState::cert_flag` (`FlagKind::Certificate`), marks `CERT_EXPECTED` / `CERT_WATCH` as accept marks, `ScMsg::CertOpen` / `CertSettingsSave` / `CertHostSave`; `Win::Certificates`, layout key `certs`) |
 
+### telepad-runtime
+
+| Path | Role |
+|---|---|
+| `src/lib.rs` | `Runtime`: executes `Effect`s (database, ssh, collector, update threads, dialogs, clipboard read/write via `arboard`, OS) and feeds results back as `Msg`s; `Window` (repaint, focused, copy_text, close, pdf_fonts) is all it knows of the window; live tests with `Rig` (`TELEPAD_TEST_SSH`, in CI's `files-live`) |
+
 ### telepad-gui
 
 | Path | Role |
 |---|---|
 | `src/main.rs` | Arguments, `--open-ssh`; no console window in Windows release builds |
 | `src/app.rs` | eframe app: each frame `runtime.frame()`, `views::draw()`, dispatch the returned `Msg`s |
-| `src/runtime.rs` | Executes `Effect`s (database, ssh, collector, update threads, dialogs, clipboard read/write via `arboard`, OS) and feeds results back as `Msg`s |
+| `src/window.rs` | `EguiWindow`: `telepad_runtime::Window` for egui (#274), the fonts of PDF exports |
 | `src/views/` | One module per screen: `panels` (top bar, status bar), `detail` (host page and `local_page`, My Computer #129), `workspace` (page sidebar in sections Monitor / Containers / Tools incl. This computer files #224, inner windows: title bar, tabs, move / resize / minimize / maximize, minimized strip), `overview` (`TableView`: one group / cluster, extra Group / Cluster columns, by group; `fit_widths` auto column widths #143), `sets` (Groups / Clusters pages and "Hosts - [name]", #144 / #145), `portainer` (Portainers page, Portainer - [name], form / delete dialogs, #171), `detail`, `sensors`, `docker`, `docker_overview`, `ports`, `editor`, `import`, `keys`, `strategy` (Update Strategy page, #122), `logins` (Log info page, #126), `database` (one inner window per connection), `files` (one inner window per host), `file_view` (#260: `prepare` = a pane's list kept until its `BaseKey` / filters / folded groups change, icons view, View menu), `text_editor` (its editor window: tabs, gutter, colours, find bar; `embedded` = the same editor for a text that is not a file, e.g. the Portainer stack editor #173), `host_sync`, `confirm`, `update_window`, `security` (Security page: Findings / Hosts / IOCs / Hunt / Settings tabs, host page section and button, #235-#240), `certs` (Certificates page and host page section, #233 / #234), `preview` (#252: file preview pane / Quick Look body, `markdown`). Only the main OS window exists; pages and dialogs are drawn inside it |
 | `src/table.rs` | The table component (#153) every table uses: `Col` (title, width, sort / filter / export, `named` for icon columns), `Spec` (`Kind::Simple` / `Fill` / `Paged`, row height, selection, drag, min width), `show` (in memory: `TableState` in `Drafts::tables`) and `controlled` (the view keeps the order: Hosts, file panes, database grid, Log info) → `Output`; text-fitted columns fill the page (`fill_widths`, kept `Layout`: dragged widths, double-click / Auto-fit, button columns' content width, #156); header band and hover highlight (`Palette::head`, #151), title left / sort caret right-aligned, filter row above the titles (#223: own `filter_row` band, box a text box's height centred with equal padding) with a trailing funnel that opens the column's value dropdown (#170, `Controlled::all`), header click sort, right-click menu = `Ev::Menu` own items + Filter by / Clear All Filters / Export CSV, Excel, PDF / Copy as JSON (`export_msg`, `export_rows`) |
 | `src/keymap.rs` | Editor keyboard shortcut profiles (#205): `Cmd`, `PROFILES` (VS Code default, Sublime Text, JetBrains, Notepad++, Emacs, nano; sequences as text, `*` = Telepad's own choice), `NATIVE` (keys left to the text field), `Matcher::take` (removes matched keys from the frame's input before the text field; Ctrl+X / C / V arrive as clipboard events; Alt+key text dropped; two-key sequences kept in `pending`), `set` / `current` / `matcher` (per frame from `Drafts::editor_keymap`), `help_rows`; ignored test `manual_table` prints the manual's table |
@@ -158,13 +164,13 @@ telepad-gui ──► telepad-app ──► telepad-core ◄── telepad-check
   never I/O), and return `Msg`s. They never call core I/O, `platform`, `rfd` or threads.
 - **`update()`** is the only code that changes the `Model`. It does no I/O, takes the time
   as a parameter, and returns `Effect`s. Every behaviour change gets a test in `tests.rs`.
-- **The runtime** is the only GUI code that touches the database, ssh, network, files,
+- **The runtime** (`telepad-runtime`) is the only app code that touches the database, ssh, network, files,
   clipboard or OS. Quick effects run inline and return a `Msg` immediately; slow ones
   (collection, update check/download) run on threads and report through channels that
   `Runtime::frame` drains. The UI thread never waits on ssh or the network.
 
 New feature checklist: add the `Msg` (and `Effect` if it needs the outside world) → handle it
-in `update()` with a test → run the effect in `runtime.rs` → draw/emit it in a view.
+in `update()` with a test → run the effect in `telepad-runtime` → draw/emit it in a view.
 
 ## Conventions
 
@@ -256,6 +262,9 @@ in `update()` with a test → run the effect in `runtime.rs` → draw/emit it in
   pass (proportional text falls back to Hack; Phosphor holds the icons).
 - Test data uses documentation addresses (`192.0.2.0/24`, `198.51.100.0/24`) and made-up
   host names — never real inventory.
+- **GPUI migration** (#273, owner decisions 2026-12-21): new window features wait, and no release is made,
+  until the whole window is GPUI; fixes in `telepad-core` / `telepad-app` go on. Linux without a graphics
+  driver (virtual machines) must work: it is tried first in #275 and can stop the migration.
 - Conventional commits: `feat(collector): ...`, `fix(ui): ...`, referencing the issue (`#12`).
 - Docs live in `README.md` (overview, install, quick start), `docs/USER_MANUAL.md` (every screen,
   button and message), `docs/DEVELOPER_GUIDE.md` (how the code works: MVU, inner windows, the table
@@ -454,5 +463,5 @@ the updater sets the execute bit on `telepad-check` (`platform::make_executable`
 | #259 | feat(files): folder sizes, disk use by folder and checksums in Properties | closed | 2026-12-21 |
 | #260 | feat(files): remember view per folder, grouping, and an icon view with thumbnails | closed | 2026-12-21 |
 | #273 | feat(gui): Telepad window with GPUI instead of egui (overview) | open | 2026-12-21 |
-| #274 | refactor(runtime): move the runtime out of the egui crate into telepad-runtime | open | 2026-12-21 |
+| #274 | refactor(runtime): move the runtime out of the egui crate into telepad-runtime | ready-for-review | 2026-12-21 |
 | #275 | feat(gui): trial window with GPUI — shell and Hosts page on the real runtime, go / stop gate | open | 2026-12-21 |

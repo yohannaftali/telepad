@@ -14,6 +14,13 @@ table, code editor with diff, dock, dialogs) and a framework used by large comme
 Recommended: start with two small steps that are useful or cheap by themselves, then decide with
 facts (the gate below) before the large part begins.
 
+## Owner decisions (2026-12-21)
+
+1. The trial has to show everything: look, components and speed.
+2. New window features wait, and so do releases, until the whole window has moved to GPUI.
+3. Telepad must run on Linux without a graphics driver, for example in a virtual machine. This is tried
+   first; if it cannot be done, it stops the migration.
+
 ## What GPUI is today
 
 | | |
@@ -48,7 +55,7 @@ works; no copyleft licence other than one MPL-2.0 crate.
 | Part | Lines | With GPUI |
 |---|---|---|
 | `telepad-core`, `telepad-app`, `telepad-check` | 91 400 | unchanged; none of them uses egui |
-| `runtime.rs` | 4 600 | stays; it needs egui for four things only: ask for a repaint, is the window in front, copy text, close |
+| `runtime.rs` | 4 600 | its own crate `telepad-runtime` since #274; it needs five things of a window: repaint, is it in front, copy text, close, the fonts of PDF exports |
 | Views, widgets, table, keymap, themes | 30 400 | written again |
 | GUI tests | 55 (6 of the runtime) | the headless egui tests are written again with GPUI's test support |
 

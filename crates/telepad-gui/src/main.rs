@@ -8,10 +8,10 @@ mod app;
 mod editor_theme;
 mod icons;
 mod keymap;
-mod runtime;
 mod table;
 mod views;
 mod widgets;
+mod window;
 
 fn main() -> eframe::Result<()> {
     let mut args = std::env::args().skip(1);
