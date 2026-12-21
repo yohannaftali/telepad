@@ -2,6 +2,9 @@
 
 Newest first.
 
+## [2026-12-22] — #275, #278-#285 tested and merged
+- Pull requests #290-#295; the packaged programs start and draw on Windows, macOS and Linux (x86_64, aarch64) in CI.
+
 ## [2026-12-22] — release 0.11.0
 - **New window**: Telepad is drawn with GPUI instead of egui (#273). Same pages, data and settings, a modern look, text of the system's own font, an editor with undo per step, right-click menu, and SQL queries in the same editor. An idle window costs almost nothing.
 - Linux without a graphics driver works (X11 / XWayland with software OpenGL). Linux needs fontconfig and libxkbcommon-x11.

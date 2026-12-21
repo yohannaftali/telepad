@@ -486,10 +486,10 @@ the updater sets the execute bit on `telepad-check` (`platform::make_executable`
 | #275 | feat(gui): trial window with GPUI — shell and Hosts page on the real runtime, go / stop gate | closed | 2026-12-21 |
 | #278 | feat(gui): GPUI inner windows, workspaces and pickers | closed | 2026-12-21 |
 | #279 | feat(gui): GPUI table component with filters, value list, pager and exports | closed | 2026-12-21 |
-| #280 | feat(gui): GPUI pages - Monitor (My Computer, host page, groups, clusters, security, certificates) | ready-for-review | 2026-12-21 |
-| #281 | feat(gui): GPUI pages - Containers (Docker / Podman, Kubernetes, Docker Swarm, Portainers) | ready-for-review | 2026-12-21 |
-| #282 | feat(gui): GPUI pages - Tools (keys, Host Management, Log info, Update Strategy, Config) | ready-for-review | 2026-12-21 |
-| #283 | feat(gui): GPUI text editor | ready-for-review | 2026-12-21 |
-| #284 | feat(gui): GPUI Files window | ready-for-review | 2026-12-21 |
-| #285 | feat(gui): GPUI database windows | ready-for-review | 2026-12-21 |
+| #280 | feat(gui): GPUI pages - Monitor (My Computer, host page, groups, clusters, security, certificates) | closed | 2026-12-22 |
+| #281 | feat(gui): GPUI pages - Containers (Docker / Podman, Kubernetes, Docker Swarm, Portainers) | closed | 2026-12-22 |
+| #282 | feat(gui): GPUI pages - Tools (keys, Host Management, Log info, Update Strategy, Config) | closed | 2026-12-22 |
+| #283 | feat(gui): GPUI text editor | closed | 2026-12-22 |
+| #284 | feat(gui): GPUI Files window | closed | 2026-12-22 |
+| #285 | feat(gui): GPUI database windows | closed | 2026-12-22 |
 | #286 | feat(gui): the GPUI window becomes telepad, egui goes, release 0.11.0 | in-progress | 2026-12-21 |
