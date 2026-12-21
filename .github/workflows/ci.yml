@@ -69,7 +69,8 @@ jobs:
       - name: Start test SSH servers
         run: |
           set -e
-          sudo apt-get install -y rsync >/dev/null || true
+          sudo apt-get update -qq
+          sudo apt-get install -y rsync libwayland-dev >/dev/null
           ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/key"
           docker build -q -t telepad-test-sshd tests/sshd
           K="$(cat "$RUNNER_TEMP/key.pub")"
