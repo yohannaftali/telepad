@@ -31,6 +31,7 @@ pub fn all(p: &P<'_>) -> Vec<AnyElement> {
         add_workspace(p),
         delete_workspace(p),
         leave(p),
+        export_pdf(p),
     ]
     .into_iter()
     .flatten()
@@ -60,6 +61,39 @@ fn delete_host(p: &P<'_>) -> Option<Dialog> {
                     p.button("cancel", icons::X, "Cancel")
                         .on_click(p.send(Msg::CancelDelete)),
                 ),
+        ),
+    )
+}
+
+/// A PDF of many rows asks first (#153).
+fn export_pdf(p: &P<'_>) -> Option<Dialog> {
+    use telepad_app::grid::TableMsg;
+    let (data, _) = p.m.table_ask.as_ref()?;
+    let no = Msg::Table(TableMsg::Answer(false));
+    Some(
+        Dialog::new(
+            p,
+            "export-pdf",
+            icons::FILE_PDF,
+            "Export as PDF",
+            no.clone(),
+        )
+        .child(format!(
+            "Export {} rows of {} as PDF?",
+            data.rows.len(),
+            data.title
+        ))
+        .child(p.note(
+            "A PDF this long takes a while and runs to many pages; CSV or Excel may suit \
+                 better.",
+        ))
+        .child(
+            buttons()
+                .child(
+                    p.button("export", icons::FILE_PDF, "Export")
+                        .on_click(p.send(Msg::Table(TableMsg::Answer(true)))),
+                )
+                .child(p.button("cancel", icons::X, "Cancel").on_click(p.send(no))),
         ),
     )
 }

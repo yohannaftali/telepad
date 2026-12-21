@@ -7,7 +7,6 @@ use std::time::Instant;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::table::{DataTable, TableEvent, TableState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Disableable};
 use gpui_kit::prelude::FluentBuilder;
@@ -20,17 +19,15 @@ use telepad_core::update::CURRENT_VERSION;
 
 use crate::core::Core;
 use crate::desk::Desk;
-use crate::hosts::Hosts;
 use crate::icons::{self, icon, label};
 use crate::pages::title;
 use crate::picker::{Kind, Picker};
 use crate::theme::{self, pal};
 use crate::ui::{Act, P};
-use crate::{dialogs, pages};
+use crate::{dialogs, hosts};
 
 pub struct Shell {
     core: Entity<Core>,
-    pub table: Entity<TableState<Hosts>>,
     pub desk: Entity<Desk>,
     workspaces: Entity<Picker>,
     windows: Entity<Picker>,
@@ -41,21 +38,11 @@ pub struct Shell {
 
 impl Shell {
     pub fn new(core: Entity<Core>, w: &mut Window, cx: &mut Context<Self>) -> Self {
-        let hosts = Hosts::new(core.clone(), cx);
-        let table = cx.new(|cx| TableState::new(hosts, w, cx).col_selectable(false));
         let subs = vec![
             cx.observe_in(&core, w, |s, _, w, cx| s.changed(w, cx)),
             cx.observe_window_appearance(w, |s, w, cx| s.changed(w, cx)),
             cx.observe_window_activation(w, |s, w, cx| {
                 s.core.read(cx).set_focused(w.is_window_active());
-            }),
-            // A click selects the row, a double-click opens the host.
-            cx.subscribe_in(&table, w, |s, table, e: &TableEvent, _, cx| {
-                if let TableEvent::DoubleClickedRow(row) = e
-                    && let Some(&i) = table.read(cx).delegate().rows.get(*row)
-                {
-                    s.core.update(cx, |c, cx| c.send(Msg::Select(Some(i)), cx));
-                }
             }),
         ];
         // Closing asks first when something would be lost (#99).
@@ -69,10 +56,10 @@ impl Shell {
             })
         });
         let page = {
-            let (core, table) = (core.clone(), table.clone());
+            let core = core.clone();
             Rc::new(
                 move |win: Win, _focused: bool, _: &mut Window, cx: &mut App| {
-                    content(&core, &table, win, cx)
+                    content(&core, win, cx)
                 },
             )
         };
@@ -81,7 +68,6 @@ impl Shell {
         let windows = cx.new(|cx| Picker::new(core.clone(), Kind::Windows, w, cx));
         let mut s = Self {
             core,
-            table,
             desk,
             workspaces,
             windows,
@@ -111,10 +97,6 @@ impl Shell {
             self.dark = Some(dark);
             theme::apply(dark, cx);
         }
-        self.table.update(cx, |t, cx| {
-            t.delegate_mut().fill(cx);
-            cx.notify();
-        });
         cx.notify();
     }
 
@@ -572,43 +554,21 @@ fn sections(p: &P<'_>, local_files: Option<Win>) -> [(&'static str, Vec<Page>); 
 }
 
 /// What an inner window shows.
-fn content(
-    core: &Entity<Core>,
-    table: &Entity<TableState<Hosts>>,
-    win: Win,
-    cx: &mut App,
-) -> AnyElement {
-    let rows = table.read(cx).delegate().rows.len();
+fn content(core: &Entity<Core>, win: Win, cx: &App) -> AnyElement {
     let p = P::new(core, cx);
-    let page = div().size_full().flex().flex_col().gap_2();
-    if win == Win::Overview {
-        return page
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(
-                        div().w(px(260.)).child(
-                            p.field("filter", &p.d.filter, |d, text| d.filter = text)
-                                .placeholder("Search host, IP, OS, container"),
-                        ),
-                    )
-                    .child(p.note(format!("{rows} of {} hosts", p.m.hosts.len()))),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .child(DataTable::new(table).stripe(true)),
-            )
-            .into_any_element();
+    match win {
+        Win::Overview => hosts::page(&p),
+        _ => div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .child(div().text_size(px(18.)).child(title(p.m, win).1))
+            .child(p.note("This page has not moved to the new window yet (#273)."))
+            .into_any_element(),
     }
-    page.items_center()
-        .justify_center()
-        .child(div().text_size(px(18.)).child(pages::title(p.m, win).1))
-        .child(p.note("This page has not moved to the new window yet (#273)."))
-        .into_any_element()
 }
 
 impl Render for Shell {
@@ -636,6 +596,17 @@ impl Render for Shell {
                     .child(div().flex_1().min_w_0().h_full().child(self.desk.clone())),
             ),
         };
-        root.child(self.status_bar(&p)).children(dialogs::all(&p))
+        let menu = core.read(cx).menu.as_ref().map(|o| {
+            deferred(
+                anchored()
+                    .position(o.at)
+                    .snap_to_window_with_margin(px(8.))
+                    .child(o.menu.clone()),
+            )
+            .with_priority(20)
+        });
+        root.child(self.status_bar(&p))
+            .children(dialogs::all(&p))
+            .children(menu)
     }
 }

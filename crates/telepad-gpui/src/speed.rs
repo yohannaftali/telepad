@@ -1,43 +1,23 @@
 //! `--speed`: a table of 100 000 rows, scrolled for five seconds, with the
 //! time between frames (#275).
 
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::table::{Column, DataTable, TableDelegate, TableState};
 use gpui_kit::component::{ActiveTheme, Disableable};
 use gpui_kit::*;
 
+use crate::core::Core;
+use crate::table::{Col, Controlled, Kind, Table};
+use crate::ui::P;
+
 const ROWS: usize = 100_000;
 
-struct Rows;
-
-impl TableDelegate for Rows {
-    fn columns_count(&self, _: &App) -> usize {
-        8
-    }
-
-    fn rows_count(&self, _: &App) -> usize {
-        ROWS
-    }
-
-    fn column(&self, i: usize, _: &App) -> Column {
-        Column::new(format!("c{i}"), format!("Column {i}")).width(px(150.))
-    }
-
-    fn render_td(
-        &mut self,
-        row: usize,
-        col: usize,
-        _: &mut Window,
-        _: &mut Context<TableState<Self>>,
-    ) -> impl IntoElement {
-        div().truncate().child(format!("row {row} · {col}"))
-    }
-}
-
 pub struct Speed {
-    table: Entity<TableState<Rows>>,
+    core: Entity<Core>,
+    rows: Rc<Vec<usize>>,
+    at: usize,
     started: Option<Instant>,
     last: Option<Instant>,
     gaps: Vec<Duration>,
@@ -68,7 +48,9 @@ impl Speed {
         // Starts by itself (CI); the button repeats it.
         cx.on_next_frame(w, |s, w, cx| s.step(w, cx));
         Self {
-            table: cx.new(|cx| TableState::new(Rows, w, cx)),
+            core: cx.new(|_| Core::empty()),
+            rows: Rc::new((0..ROWS).collect()),
+            at: 0,
             started: None,
             last: None,
             gaps: Vec::new(),
@@ -82,8 +64,7 @@ impl Speed {
         if let Some(l) = self.last.replace(now) {
             self.gaps.push(now - l);
         }
-        let row = self.gaps.len() * 37 % ROWS;
-        self.table.update(cx, |t, cx| t.scroll_to_row(row, cx));
+        self.at = self.gaps.len() * 37 % ROWS;
         if now - t < Duration::from_secs(5) {
             cx.on_next_frame(w, |s, w, cx| s.step(w, cx));
         } else {
@@ -99,6 +80,26 @@ impl Speed {
 
 impl Render for Speed {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let core = self.core.clone();
+        let table = Table::controlled(
+            &P::new(&core, cx),
+            "speed",
+            "Speed",
+            (0..8)
+                .map(|c| Col::new(format!("Column {c}")).width(150.))
+                .collect(),
+            Controlled {
+                sort: None,
+                on_sort: Rc::new(|_, _| {}),
+                filters: Some(vec![String::new(); 8]),
+                set_filter: Rc::new(|_, _, _| {}),
+                rows: self.rows.clone(),
+                all: None,
+                text: Rc::new(|r, c, _| format!("row {r} · {c}")),
+            },
+        )
+        .kind(Kind::Fill)
+        .scroll_to(self.started.is_some().then_some(self.at));
         div()
             .size_full()
             .flex()
@@ -121,6 +122,6 @@ impl Render for Speed {
                     )
                     .child(self.result.clone()),
             )
-            .child(div().flex_1().min_h_0().child(DataTable::new(&self.table)))
+            .child(div().flex_1().min_h_0().child(table))
     }
 }

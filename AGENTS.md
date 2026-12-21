@@ -467,7 +467,7 @@ the updater sets the execute bit on `telepad-check` (`platform::make_executable`
 | #274 | refactor(runtime): move the runtime out of the egui crate into telepad-runtime | closed | 2026-12-21 |
 | #275 | feat(gui): trial window with GPUI — shell and Hosts page on the real runtime, go / stop gate | ready-for-review | 2026-12-21 |
 | #278 | feat(gui): GPUI inner windows, workspaces and pickers | ready-for-review | 2026-12-21 |
-| #279 | feat(gui): GPUI table component with filters, value list, pager and exports | open | 2026-12-21 |
+| #279 | feat(gui): GPUI table component with filters, value list, pager and exports | ready-for-review | 2026-12-21 |
 | #280 | feat(gui): GPUI pages - Monitor (My Computer, host page, groups, clusters, security, certificates) | open | 2026-12-21 |
 | #281 | feat(gui): GPUI pages - Containers (Docker / Podman, Kubernetes, Docker Swarm, Portainers) | open | 2026-12-21 |
 | #282 | feat(gui): GPUI pages - Tools (keys, Host Management, Log info, Update Strategy, Config) | open | 2026-12-21 |

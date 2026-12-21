@@ -4,10 +4,10 @@
 
 use std::rc::Rc;
 
-use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use telepad_app::{Drafts, Model, Msg};
@@ -97,6 +97,8 @@ impl<'a> P<'a> {
             placeholder: "".into(),
             focus: false,
             masked: false,
+            small: false,
+            commit: false,
             set: Rc::new(move |text, cx| {
                 core.update(cx, |c, cx| {
                     set(&mut c.state.drafts, text);
@@ -185,11 +187,25 @@ pub struct Field {
     placeholder: SharedString,
     focus: bool,
     masked: bool,
+    small: bool,
+    /// Leaving the field counts as Enter.
+    commit: bool,
     set: Set,
     enter: Option<Enter>,
 }
 
 impl Field {
+    pub fn small(mut self) -> Self {
+        self.small = true;
+        self
+    }
+
+    /// Enter pressed, or the field left.
+    pub fn on_commit(mut self, f: impl Fn(&mut App) + 'static) -> Self {
+        self.commit = true;
+        self.on_enter(f)
+    }
+
     pub fn placeholder(mut self, text: impl Into<SharedString>) -> Self {
         self.placeholder = text.into();
         self
@@ -213,6 +229,7 @@ struct FieldState {
     /// The draft's text as last seen or written.
     last: String,
     set: Set,
+    commit: bool,
     enter: Option<Enter>,
     _sub: Subscription,
 }
@@ -220,7 +237,7 @@ struct FieldState {
 impl RenderOnce for Field {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (value, hint, focus, masked) = (self.value, self.placeholder, self.focus, self.masked);
-        let (set, enter) = (self.set, self.enter);
+        let (set, enter, commit) = (self.set, self.enter, self.commit);
         let st = window.use_keyed_state(self.id.clone(), cx, |w, cx: &mut Context<FieldState>| {
             let text = value.clone();
             let input = cx.new(|cx| {
@@ -244,8 +261,11 @@ impl RenderOnce for Field {
                             cx.defer(move |cx| set(text, cx));
                         }
                     }
-                    InputEvent::PressEnter { .. } => {
-                        if let Some(f) = s.enter.clone() {
+                    InputEvent::PressEnter { .. } | InputEvent::Blur => {
+                        let left = matches!(e, InputEvent::Blur);
+                        if (!left || s.commit)
+                            && let Some(f) = s.enter.clone()
+                        {
                             cx.defer(move |cx| f(cx));
                         }
                     }
@@ -257,6 +277,7 @@ impl RenderOnce for Field {
                 last: value.clone(),
                 set: set.clone(),
                 enter: enter.clone(),
+                commit,
                 _sub: sub,
             }
         });
@@ -273,7 +294,11 @@ impl RenderOnce for Field {
         if changed {
             input.update(cx, |i, cx| i.set_value(value, window, cx));
         }
-        Input::new(&input).id(self.id)
+        let small = self.small;
+        Input::new(&input)
+            .id(self.id)
+            // In a table's filter row the box around it draws the frame.
+            .when(small, |i| i.small().appearance(false))
     }
 }
 

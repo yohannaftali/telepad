@@ -4,6 +4,8 @@
     all(target_os = "windows", not(debug_assertions)),
     windows_subsystem = "windows"
 )]
+// Handlers shared by several elements are `Rc<dyn Fn(…)>`.
+#![allow(clippy::type_complexity)]
 
 // GPUI's macros name the crate `gpui`; gpui-kit is it under another name.
 extern crate gpui_kit as gpui;
@@ -14,10 +16,12 @@ mod desk;
 mod dialogs;
 mod hosts;
 mod icons;
+mod menu;
 mod pages;
 mod picker;
 mod shell;
 mod speed;
+mod table;
 #[cfg(test)]
 mod tests;
 mod theme;

@@ -2,6 +2,10 @@
 
 Newest first.
 
+## [2026-12-21] — feat(gui): GPUI table component (#279)
+- `table.rs`, built on GPUI's own list: sort, filter row with value list, fitted and dragged widths, pager and continuous mode, row drag, right-click menu with Filter by, exports and Copy as JSON. `menu.rs`: menus with submenus.
+- Hosts page on it, with cards, Group / Cluster columns and reordering.
+
 ## [2026-12-21] — feat(gui): GPUI inner windows, workspaces and pickers (#278)
 - `desk.rs`: inner windows with tabs: move, resize, minimize, maximize, cascade, snap layouts (edges, picker at the top, under the maximize button); same layouts in `preference.db` as the egui window.
 - Workspace and window pickers, Arrange, settings menu, software update, add / delete / leave a workspace, the question before closing.

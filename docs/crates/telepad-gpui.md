@@ -34,7 +34,9 @@ It opens the same `telepad.db` as Telepad: do not run both on one database, give
 | `src/pages.rs` | Title, icon, closing message and first size of every page |
 | `src/dialogs.rs` | Dialogs drawn while the model asks for them |
 | `src/ui.rs` | What pages build with: `P` (model, drafts, `send`, `edit`), `Field` (a text field bound to a draft), `Act` buttons by risk, `Dialog`, `tool`, `Part` |
-| `src/hosts.rs` | Hosts table (`TableDelegate`): cells, sorting through `Msg::SortBy`, right-click menu |
+| `src/table.rs` | The table every page uses: `Table::new` (cells as text, state in `Drafts::tables`) and `Table::controlled`; filter row, value list, fitted widths, pager, row drag, exports |
+| `src/menu.rs` | Right-click menus as a list of `Item`s with submenus; the window shows one (`Core::menu`) |
+| `src/hosts.rs` | Hosts page: table and cards, cells, a host's right-click menu |
 | `src/theme.rs` | Telepad's light and dark colours as gpui-kit's theme |
 | `src/icons.rs`, `src/assets.rs` | Phosphor glyphs, system logos (files of `telepad-gui/assets`) |
 | `src/speed.rs` | The 100 000 row page |
