@@ -45,9 +45,13 @@ def run(name, args, wait_for, idle):
             line += f"; idle {used:.2f} s CPU in 10 s"
         print(line)
         try:
-            ImageGrab.grab().save(out / f"{name}.png")
+            picture = ImageGrab.grab().convert("RGB")
         except Exception as e:  # no permission on some systems: the numbers still count
             print(f"no picture: {e}")
+        else:
+            picture.save(out / f"{name}.png")
+            if picture.getcolors(50) is not None:
+                sys.exit(f"{name}: the picture is blank")
         if p.poll() is not None:
             sys.exit(f"{name}: ended early with {p.returncode}")
     finally:

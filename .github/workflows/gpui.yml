@@ -51,7 +51,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y pkg-config clang cmake libfontconfig-dev libwayland-dev libxkbcommon-dev \
-            libxkbcommon-x11-dev libxcb1-dev libvulkan1 mesa-vulkan-drivers xvfb fonts-dejavu-core >/dev/null
+            libxkbcommon-x11-dev libxcb1-dev libvulkan1 mesa-vulkan-drivers xvfb openbox fonts-dejavu-core >/dev/null
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
@@ -65,8 +65,13 @@ jobs:
           bin="$RUNNER_TEMP/venv/bin"; [ -d "$bin" ] || bin="$RUNNER_TEMP/venv/Scripts"
           "$bin/python" -m pip install -q psutil pillow
           exe=target/release/telepad-gpui; [ -f "$exe" ] || exe=$exe.exe
-          run=(); [ "$RUNNER_OS" = Linux ] && run=(xvfb-run -a -s "-screen 0 1400x900x24")
-          "${run[@]}" "$bin/python" ../../scripts/try-gpui.py "$exe" window
+          # GPUI's X11 window stays black without a window manager.
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a -s "-screen 0 1400x900x24" \
+              sh -c 'openbox & sleep 1; "$0" ../../scripts/try-gpui.py "$1" window' "$bin/python" "$exe"
+          else
+            "$bin/python" ../../scripts/try-gpui.py "$exe" window
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

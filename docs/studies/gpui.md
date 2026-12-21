@@ -50,6 +50,53 @@ and `update()`), release build on the Windows 11 development PC:
 Also seen: UI Automation finds and presses its buttons, so today's way of testing the window still
 works; no copyleft licence other than one MPL-2.0 crate.
 
+## The trial window (#275, 2026-12-21)
+
+`crates/telepad-gpui`: shell and Hosts page on the real runtime. **Recommendation: go.** It meets every
+condition of the gate that could be tried; the owner decided "go" the same day (#273).
+
+Windows 11 development PC, same demo hosts, release builds, both windows visible and idle:
+
+| | GPUI trial (Hosts page only) | Telepad 0.10.0 |
+|---|---|---|
+| Program size | 49 MB | 39 MB |
+| Memory (private) | 83 MB | 101 MB |
+| CPU in 20 s | 0.06 s | 0.52 s |
+| Window appears after | 0.31 s | 0.34 s |
+| 100 000 rows | 60 frames a second, slowest 1 % 17.3 ms, 17 % of one core | not measured in the window |
+
+The trial draws much less than Telepad, so memory and CPU are not a like-for-like comparison.
+
+CI machines, none with a graphics card of its own:
+
+| | Release build | First frame | Memory | 100 000 rows |
+|---|---|---|---|---|
+| Windows x86_64 | 10 min 38 s, 49 MB | 0.2 s | 59 MB | 52 a second |
+| macOS arm64 | 14 min 31 s, 50 MB | 3.3 s | 76 MB | 27 a second |
+| macOS x86_64 | 19 min 29 s, 53 MB | 6.4 s | 41 MB | 27 a second |
+
+Linux with software drawing only (containers; `llvmpipe`):
+
+| | Ubuntu 22.04 | Ubuntu 24.04 |
+|---|---|---|
+| X11, OpenGL or Vulkan | works, 62 a second | works, 62 a second |
+| Wayland (GNOME's mutter), Vulkan driver of `mesa-vulkan-drivers` | works, 60 a second | works, 60 a second |
+| Wayland, no Vulkan driver at all | GPUI opens no window; the trial starts again through XWayland: 56 a second | the same: 57 a second |
+| Wayland (Weston) | draws, takes no mouse clicks | works |
+
+Ubuntu installs `mesa-vulkan-drivers` with `libvulkan1`, so the software driver is normally there.
+
+Found on the way:
+
+- gpui 0.3 and egui 0.37 cannot share a lock file (`unicode-properties`), so the new window has its own
+  workspace until egui is gone.
+- An X11 window without any window manager stays black. No desktop is like that; a bare X server is.
+- UI Automation presses buttons, but does not open gpui-kit's dropdown menus.
+- The table's right-click menu cannot hold submenus through gpui-kit's table; Telepad's own table (#279)
+  opens its menu itself.
+
+Not tried: Windows 10, Remote Desktop, a real Linux desktop with a screen, macOS by hand.
+
 ## Telepad's side
 
 | Part | Lines | With GPUI |
@@ -95,7 +142,7 @@ egui draws everything every frame from the model; GPUI keeps views and draws aga
 5. Pages: Monitor, Containers, Tools and settings; then Files, Databases, Editor.
 6. The new window becomes `telepad`, egui goes, documents and screenshots follow.
 
-Steps 4 to 6 get their issues after a "go".
+Steps 4 to 6 are #278 to #286.
 
 ## Sources
 
