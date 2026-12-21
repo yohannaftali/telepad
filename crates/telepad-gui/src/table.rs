@@ -163,6 +163,8 @@ pub struct Spec<'a> {
     pub drag: bool,
     /// Every source row in here is highlighted too (multi-select).
     pub selected_set: Option<&'a dyn Fn(usize) -> bool>,
+    /// Scroll this drawn row into view (#250).
+    pub scroll_to: Option<usize>,
 }
 
 impl<'a> Spec<'a> {
@@ -185,6 +187,7 @@ impl<'a> Spec<'a> {
             sense: true,
             drag: false,
             selected_set: None,
+            scroll_to: None,
         }
     }
 
@@ -195,6 +198,12 @@ impl<'a> Spec<'a> {
 
     pub fn selected_set(mut self, f: &'a dyn Fn(usize) -> bool) -> Self {
         self.selected_set = Some(f);
+        self
+    }
+
+    /// Scrolls no more than needed to show this drawn row.
+    pub fn scroll_to(mut self, drawn: Option<usize>) -> Self {
+        self.scroll_to = drawn;
         self
     }
 
@@ -850,6 +859,9 @@ pub fn controlled(
             b = b.sense(egui::Sense::click_and_drag());
         } else if spec.sense {
             b = b.sense(egui::Sense::click());
+        }
+        if let Some(i) = spec.scroll_to.filter(|&i| i < rows.len()) {
+            b = b.scroll_to_row(i, None);
         }
         b = match spec.kind {
             Kind::Simple => b.vscroll(false).auto_shrink([false, true]),

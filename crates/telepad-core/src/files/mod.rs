@@ -260,6 +260,43 @@ fn unix_mode(_: &std::fs::Metadata) -> Option<u32> {
     None
 }
 
+/// Room on the drive / file system a folder is on (#250).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Space {
+    pub free: u64,
+    pub total: u64,
+}
+
+/// Room for a local folder; `None` when no known drive holds it (network
+/// shares without a drive letter).
+pub fn local_space(dir: &str) -> Option<Space> {
+    use sysinfo::{DiskRefreshKind, Disks};
+    let disks =
+        Disks::new_with_refreshed_list_specifics(DiskRefreshKind::nothing().with_storage()).ok()?;
+    let v: Vec<(PathBuf, Space)> = disks
+        .iter()
+        .map(|d| {
+            (
+                d.mount_point().to_path_buf(),
+                Space {
+                    free: d.available_space(),
+                    total: d.total_space(),
+                },
+            )
+        })
+        .collect();
+    space_of(dir, &v)
+}
+
+/// The disk mounted nearest above `dir`.
+fn space_of(dir: &str, disks: &[(PathBuf, Space)]) -> Option<Space> {
+    disks
+        .iter()
+        .filter(|(m, s)| s.total > 0 && Path::new(dir).starts_with(m))
+        .max_by_key(|(m, _)| m.components().count())
+        .map(|(_, s)| *s)
+}
+
 /// Where the local copy of a download goes.
 pub fn local_path(dir: &str, name: &str) -> PathBuf {
     Path::new(dir).join(name)
@@ -268,6 +305,26 @@ pub fn local_path(dir: &str, name: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn space_is_of_the_nearest_mount() {
+        let sp = |free| Space { free, total: 100 };
+        let disks: Vec<(PathBuf, Space)> = if cfg!(windows) {
+            vec![("C:\\".into(), sp(1)), ("D:\\".into(), sp(2))]
+        } else {
+            vec![("/".into(), sp(1)), ("/srv".into(), sp(2))]
+        };
+        let (first, second, none) = if cfg!(windows) {
+            ("c:\\Users\\me", "D:\\data", "\\\\nas\\share")
+        } else {
+            ("/srv2/x", "/srv/www", "relative")
+        };
+        assert_eq!(space_of(first, &disks), Some(sp(1)));
+        assert_eq!(space_of(second, &disks), Some(sp(2)));
+        assert_eq!(space_of(none, &disks), None);
+        let here = local_space(&local_home()).expect("the home folder is on a disk");
+        assert!(here.free <= here.total && here.total > 0);
+    }
 
     #[test]
     fn special_bits_show_like_ls() {

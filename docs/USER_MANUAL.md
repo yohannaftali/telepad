@@ -1670,8 +1670,7 @@ windows can be open at once, one per host.
   by name. The columns are Name, Size, Modified (UTC) and Permissions, plus Owner on the
   host side; click a header (anywhere in it) to sort, click it again to reverse. Folders are listed first.
   - Click anywhere on a row (icon, name, size, date, permissions) to select it; Ctrl+click
-    adds or removes rows, Shift+click selects every row from the one clicked last. The pane
-    title shows how many are selected. The **..** row can be highlighted too, but it is
+    adds or removes rows, Shift+click selects every row from the one clicked last. The **..** row can be highlighted too, but it is
     never copied, deleted or changed.
   - Double-click a folder (or **..**) to open it; drag any part of a row to copy it. A link
     or junction opens at the folder it points to (the path bar shows that folder): Windows' old
@@ -1679,9 +1678,15 @@ windows can be open at once, one per host.
   - On this computer, files and folders Windows marks hidden or system are shown only with
     **Hidden files**, as in Explorer.
   - Both folders are remembered per host for the next time the window opens.
+  - The **status row** under each list shows the number of items (*12 of 40 items* when hidden
+    files or a filter leave some out), how many are selected and their size (folders are not
+    counted), and on the right the free space of the drive or file system. A host shows it when
+    its SFTP server can tell (OpenSSH can); without SFTP, and on network shares without a drive
+    letter, it stays empty.
+  - The list can be used [from the keyboard](#keys-in-a-file-window).
 - **Copy** the selected files and folders (folders with everything in them):
   - **Upload** (local → host folder) or **Download** (host → local folder), or
-  - **F5** copies the selection of the pane you clicked last to the other pane, or
+  - **F5** copies the selection of the active pane to the other pane, or
   - drag the files onto the other pane.
 - **The file exists**: when a file is already there, Telepad shows both sizes and times and
   asks **Overwrite**, **Skip**, **Newer only** (overwrite only when the copied file is
@@ -1705,19 +1710,19 @@ copies only what differs and never deletes anything on the other side.
 ### Managing files
 
 Each pane has a toolbar under its path, and the same actions on the right-click menu of a
-row (right-clicking a row that is not selected selects it first). The keys act on the pane
-you clicked last, never while you are typing in a field.
+row (right-clicking a row that is not selected selects it first), which also has **Select
+all** and **Invert selection**.
 
 | Action | Toolbar / menu | Key | What it does |
 |---|---|---|---|
 | Edit | **Edit** | F4 | One selected file opens in the editor (see [Editor](#editor)); double-clicking a file does the same. |
-| New folder | **Folder** | F7 | Asks for a name and creates the folder in the pane's folder; it is selected afterwards. |
+| New folder | **Folder** | F7, Ctrl+Shift+N | Asks for a name and creates the folder in the pane's folder; it is selected afterwards. |
 | New file | **File** | | Creates an empty file. |
 | Rename | **Rename** | F2 | One selected item, in the same folder. An existing name is never replaced. |
 | Delete | **Delete** | Del | The selected items, folders with everything in them. |
-| Properties | **Properties** | | One selected item: full path, type, size (for a folder: what is inside), modified time, permissions and owner. |
+| Properties | **Properties** | Alt+Enter | One selected item: full path, type, size (for a folder: what is inside), modified time, permissions and owner. |
 | Permissions | **Permissions** (host side only) | | See below. |
-| Copy path | **Path** / **Copy path** | | The full paths of the selection (one per line), or the folder's path when nothing is selected. |
+| Copy path | **Path** / **Copy path** | Ctrl+Shift+C | The full paths of the selection (one per line), or the folder's path when nothing is selected. |
 
 - **Names**: a name is one part of a path. Empty names, `.`, `..`, `/`, control characters
   and leading or trailing spaces are refused (on Windows also `\ < > : " | ? *` and a final
@@ -1741,6 +1746,32 @@ you clicked last, never while you are typing in a field.
 - Telepad never uses `sudo` here: only what the login user may change is changed.
 - On a host **without SFTP** the host side's actions are disabled (*Needs SFTP on the
   host*); copying and this computer's side still work.
+
+### Keys in a file window
+
+The keys act on the active pane: the one whose title is coloured, at first the left one. A
+thin frame marks the row the keys are on. While you type in a field, or a dialog or menu is
+open, they do nothing to the files. On macOS use Cmd for Ctrl.
+
+| Key | What it does |
+|---|---|
+| Tab | The other pane |
+| Up / Down, Page Up / Page Down, Home / End | Move and select that row |
+| the same with Shift | Extend the selection |
+| the same with Ctrl | Move without changing the selection |
+| Ctrl+Space | Add or remove the row |
+| Ctrl+A | Select everything shown |
+| letters | Jump to the next name that starts with them; the same letter again goes to the next one |
+| Enter | Open the folder, or the file in the editor |
+| Backspace, Alt+Up | Up one folder; the folder you left is selected |
+| Ctrl+F | Type in the filter; Down or Enter goes back to the list |
+| Esc | Clear the filter, then the selection |
+| F5 | Copy the selection to the other pane |
+| F6, Ctrl+R | Refresh |
+| F2 / F4 / Del | Rename / edit / delete |
+| F7, Ctrl+Shift+N | New folder |
+| Alt+Enter | Properties |
+| Ctrl+Shift+C | Copy the path |
 
 ### Compare, Synchronize, Diff and Transfer settings
 

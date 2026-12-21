@@ -2,6 +2,13 @@
 
 Newest first.
 
+## [2026-12-21] — feat(files): keyboard control of the file panes and a status row (#250)
+- File panes: cursor with arrows / Page / Home / End (Shift extends, Ctrl only moves), Ctrl+Space, Ctrl+A, Invert selection, Enter, Backspace / Alt+Up (the folder left is selected), Tab between the panes, type-to-jump, Ctrl+F, Esc, Ctrl+Shift+N, Ctrl+Shift+C, Alt+Enter, F6 / Ctrl+R; the F-keys as before. Active pane coloured, cursor row framed and scrolled into view.
+- Status row per pane: items, selection with size, free space (SFTP `statvfs@openssh.com`, `sysinfo` on this computer; empty without SFTP).
+- Files: `files/{mod,sftp}.rs`, app `files.rs`, GUI `views/files.rs`, `table.rs` (`Spec::scroll_to`), `runtime.rs`; manual, developer guide.
+- Verified: fmt, clippy, all workspace tests incl. new ones fed with real key events; live tests against the sshd lab image (free space equals `df`); on Windows 11 the real window driven with real keys, this computer and the lab host over SFTP.
+- Not verified: macOS / Linux GUI; free space on a host without SFTP is not shown (by design).
+
 ## [2026-12-21] — feat(files): bring file explorer features inspired by Arke to the Files window (overview)
 - Issue #248 (overview) and #249-#260 created on GitHub, from a study of Arke 0.14.1's documentation
 - Arke is AGPL-3.0: ideas only, no code or assets
