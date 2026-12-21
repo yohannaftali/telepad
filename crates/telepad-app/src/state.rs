@@ -60,6 +60,9 @@ pub struct Model {
     /// File windows (#62), one per host.
     pub files: Vec<crate::files::FileSession>,
     pub files_next: crate::files::FmId,
+    /// Favorites and visited folders per computer whose files were opened
+    /// (#249); the key is its alias.
+    pub file_places: std::collections::BTreeMap<String, telepad_core::files::places::Places>,
     /// Inner windows of the main window (#77).
     pub ws: crate::workspace::Workspace,
     /// Authorized keys page (#78): what each host's `authorized_keys` holds,

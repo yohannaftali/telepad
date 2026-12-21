@@ -11,12 +11,13 @@ use egui_extras::Column;
 use telepad_app::editor::EdMsg;
 use telepad_app::files::{
     DialogKind, FileDraft, FileSession, FmMsg, Mode, Move, OpKind, PARENT, Pane, Side, SortCol,
-    Status, TState, history_shown, op_blocked, other, parse_mode,
+    Status, TState, crumbs, history_shown, op_blocked, other, parse_mode, place_key,
 };
 use telepad_app::{Drafts, Model, Msg};
 use telepad_core::db::human_size;
 use telepad_core::files::compare::{self, Diff, SyncDir};
 use telepad_core::files::ops::Measure;
+use telepad_core::files::places::Places;
 use telepad_core::files::transfer::{Decision, Direction};
 use telepad_core::files::transfer::{Options as TransferOptions, TransferMode};
 use telepad_core::files::{Entry, Kind, perm_text, time_text};
@@ -82,17 +83,20 @@ pub fn files_page(
     let Some(dr) = d.files.get_mut(&s.id) else {
         return;
     };
-    window(ui, s, dr, &mut d.tables, focused, out, now);
+    window(ui, s, dr, &m.file_places, &mut d.tables, focused, out, now);
+    favorites_dialog(ui, s, dr, out);
     ask(ui, s, dr, out);
     dialog(ui, s, dr, out);
     sync_dialog(ui, s, dr, out);
     options_dialog(ui, s, dr, out);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn window(
     ui: &mut egui::Ui,
     s: &FileSession,
     d: &mut FileDraft,
+    places: &std::collections::BTreeMap<String, Places>,
     tables: &mut std::collections::BTreeMap<String, telepad_app::grid::TableState>,
     focused: bool,
     out: &mut Vec<Msg>,
@@ -238,7 +242,9 @@ fn window(
         ui.columns(2, |cols| {
             for (col, side) in cols.iter_mut().zip([Side::Local, Side::Remote]) {
                 let keys = keys.filter(|(k, _)| *k == side).map(|(_, now)| now);
-                pane(col, s, d, tables, side, marks.as_ref(), keys, out);
+                let none = Places::default();
+                let places = places.get(place_key(s, side)).unwrap_or(&none);
+                pane(col, s, d, places, tables, side, marks.as_ref(), keys, out);
             }
         });
     });
@@ -256,7 +262,11 @@ fn list_id(id: u64, side: Side) -> egui::Id {
 /// field or while a dialog or menu is open.
 fn keys_for(ctx: &egui::Context, s: &FileSession, d: &FileDraft, focused: bool) -> Option<Side> {
     let side = d.active?;
-    let dialog = s.dialog.is_some() || s.ask.is_some() || s.sync.is_some() || d.show_opts;
+    let dialog = d.fav_form.is_some()
+        || s.dialog.is_some()
+        || s.ask.is_some()
+        || s.sync.is_some()
+        || d.show_opts;
     let lists = [Side::Local, Side::Remote].map(|x| list_id(s.id, x));
     let (focus, modal) = ctx.memory(|m| (m.focused(), m.top_modal_layer().is_some()));
     let other = focus.is_some_and(|f| !lists.contains(&f));
@@ -372,6 +382,17 @@ fn list_keys(
             (Key::F, true, false, false) => {
                 ui.memory_mut(|m| m.request_focus(list_id(id, side).with("filter")));
             }
+            (Key::L, true, false, false) => {
+                edit_path(ui.ctx(), s, d, side);
+            }
+            (Key::ArrowLeft, false, true, false) => {
+                let back = true;
+                send(out, FmMsg::Go { id, side, back });
+            }
+            (Key::ArrowRight, false, true, false) => {
+                let back = false;
+                send(out, FmMsg::Go { id, side, back });
+            }
             (Key::C, true, false, true) => send(out, FmMsg::CopyPath { id, side }),
             (Key::R, true, false, false) | (Key::F6, false, false, false) => {
                 send(out, FmMsg::Refresh { id, side });
@@ -410,11 +431,303 @@ fn open_entry(s: &FileSession, side: Side, e: &Entry, out: &mut Vec<Msg>) {
     }
 }
 
+/// Back, Forward, Up, Home, Refresh, the path, folders visited last and
+/// favorites (#249).
+fn navigation(
+    ui: &mut egui::Ui,
+    s: &FileSession,
+    d: &mut FileDraft,
+    places: &Places,
+    side: Side,
+    out: &mut Vec<Msg>,
+) {
+    let id = s.id;
+    let p = s.pane(side);
+    for (icon, back, to) in [
+        (icons::CARET_LEFT, true, p.back.last()),
+        (icons::CARET_RIGHT, false, p.forward.last()),
+    ] {
+        let name = if back { "Back" } else { "Forward" };
+        let r = ui.add_enabled(to.is_some(), egui::Button::new(icon).small());
+        let r = match to {
+            Some(to) => r.on_hover_text(format!("{name} to {to}")),
+            None => r.on_disabled_hover_text(name),
+        };
+        if r.clicked() {
+            send(out, FmMsg::Go { id, side, back });
+        }
+    }
+    for (icon, tip, msg) in [
+        (icons::CARET_UP, "Up", FmMsg::Up { id, side }),
+        (icons::OVERVIEW, "Home", FmMsg::Home { id, side }),
+        (icons::REFRESH, "Refresh", FmMsg::Refresh { id, side }),
+    ] {
+        if ui.small_button(icon).on_hover_text(tip).clicked() {
+            send(out, msg);
+        }
+    }
+    // Room for the two menus after the path.
+    let w = (ui.available_width() - 72.0).max(100.0);
+    path_bar(ui, s, d, side, w, out);
+    let go =
+        |ui: &mut egui::Ui, text: String, path: &str| ui.button(text).on_hover_text(path).clicked();
+    ui.menu_button(icons::CLOCK, |ui| {
+        ui.set_max_width(420.0);
+        let mut any = false;
+        for path in places.recent.iter().filter(|x| **x != p.path) {
+            any = true;
+            if go(ui, path.clone(), path) {
+                let path = path.clone();
+                send(out, FmMsg::Navigate { id, side, path });
+                ui.close();
+            }
+        }
+        if !any {
+            ui.label(RichText::new("No other folders visited yet").weak());
+        }
+    })
+    .response
+    .on_hover_text("Folders visited last");
+    ui.menu_button(icons::STAR, |ui| {
+        ui.set_max_width(420.0);
+        for f in &places.favorites {
+            if go(ui, il(icons::FOLDER, &f.name), &f.path) {
+                let path = f.path.clone();
+                send(out, FmMsg::OpenFavorite { id, side, path });
+                ui.close();
+            }
+        }
+        if !places.favorites.is_empty() {
+            ui.separator();
+        }
+        let add = !p.path.is_empty() && !places.is_favorite(&p.path);
+        let r = ui.add_enabled(add, egui::Button::new(il(icons::PLUS, "Add this folder")));
+        if r.clicked() {
+            let path = p.path.clone();
+            send(out, FmMsg::AddFavorite { id, side, path });
+            ui.close();
+        }
+        let r = ui.add_enabled(
+            !places.favorites.is_empty(),
+            egui::Button::new(il(icons::EDIT, "Edit favorites…")),
+        );
+        if r.clicked() {
+            send(out, FmMsg::EditFavorites { id, side });
+            ui.close();
+        }
+    })
+    .response
+    .on_hover_text("Favorites");
+}
+
+/// The path as its clickable parts, or as a text box after a click beside
+/// them or Ctrl+L (#249).
+fn path_bar(
+    ui: &mut egui::Ui,
+    s: &FileSession,
+    d: &mut FileDraft,
+    side: Side,
+    w: f32,
+    out: &mut Vec<Msg>,
+) {
+    let id = s.id;
+    let p = s.pane(side);
+    let text_id = list_id(id, side).with("path");
+    let path = match side {
+        Side::Local => &mut d.local_path,
+        Side::Remote => &mut d.remote_path,
+    };
+    if d.edit_path.contains(&side) || p.path.is_empty() {
+        let r = ui.add(
+            egui::TextEdit::singleline(path)
+                .id(text_id)
+                .desired_width(w)
+                .font(egui::TextStyle::Monospace),
+        );
+        if r.gained_focus() {
+            d.active = Some(side);
+        }
+        if r.lost_focus() {
+            d.edit_path.remove(&side);
+            if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                let path = path.clone();
+                send(out, FmMsg::Navigate { id, side, path });
+            } else {
+                path.clone_from(&p.path);
+            }
+        }
+        return;
+    }
+    let size = egui::vec2(w, ui.spacing().interact_size.y);
+    let (rect, bar) = ui.allocate_exact_size(size, egui::Sense::click());
+    bar.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Edit path {}", p.path))
+    });
+    ui.painter()
+        .rect_filled(rect, 2.0, ui.visuals().text_edit_bg_color());
+    let parts = crumbs(s.local_side(side), &p.path);
+    let font = egui::TextStyle::Monospace.resolve(ui.style());
+    let width = |t: &str| {
+        ui.painter()
+            .layout_no_wrap(t.to_string(), font.clone(), Color32::WHITE)
+            .size()
+            .x
+            + 8.0
+    };
+    let sep_w = width(icons::CARET_RIGHT);
+    // As many of the last parts as fit, with room left to click beside them.
+    let mut room = w - 2.0 * sep_w - 16.0;
+    let mut first = parts.len();
+    for (name, _) in parts.iter().rev() {
+        room -= width(name) + sep_w;
+        if room < 0.0 && first < parts.len() {
+            break;
+        }
+        first -= 1;
+    }
+    let mut go: Option<String> = None;
+    let inner = rect.shrink2(egui::vec2(2.0, 0.0));
+    // A child of its own: the row goes on after the whole bar.
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(inner)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    {
+        let ui = &mut child;
+        ui.set_clip_rect(inner.intersect(ui.clip_rect()));
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.spacing_mut().button_padding.x = 4.0;
+        if first > 0 {
+            ui.menu_button("…", |ui| {
+                for (name, full) in &parts[..first] {
+                    if ui.button(name).on_hover_text(full).clicked() {
+                        go = Some(full.clone());
+                        ui.close();
+                    }
+                }
+            });
+        }
+        for (i, (name, full)) in parts.iter().enumerate().skip(first) {
+            if i > 0 {
+                ui.add(
+                    egui::Label::new(RichText::new(icons::CARET_RIGHT).weak().small())
+                        .selectable(false),
+                );
+            }
+            let b = egui::Button::new(RichText::new(name).monospace())
+                .frame_when_inactive(false)
+                // The whole height of the bar: no strip beside them to hit.
+                .min_size(egui::vec2(0.0, inner.height()))
+                .truncate();
+            if ui.add(b).on_hover_text(full).clicked() {
+                go = Some(full.clone());
+            }
+        }
+    }
+    if let Some(path) = go {
+        d.active = Some(side);
+        send(out, FmMsg::Navigate { id, side, path });
+    } else if bar
+        .on_hover_cursor(egui::CursorIcon::Text)
+        .on_hover_text("Click to type a path (Ctrl+L)")
+        .clicked()
+    {
+        edit_path(ui.ctx(), s, d, side);
+    }
+}
+
+/// Turn the path into a text box with all of it selected, as an address bar.
+fn edit_path(ctx: &egui::Context, s: &FileSession, d: &mut FileDraft, side: Side) {
+    use egui::text::{CCursor, CCursorRange};
+    let text_id = list_id(s.id, side).with("path");
+    let path = &s.pane(side).path;
+    let all = CCursorRange::two(CCursor::new(0), CCursor::new(path.chars().count()));
+    let mut state = egui::TextEdit::load_state(ctx, text_id).unwrap_or_default();
+    state.cursor.set_char_range(Some(all));
+    state.store(ctx, text_id);
+    match side {
+        Side::Local => d.local_path.clone_from(path),
+        Side::Remote => d.remote_path.clone_from(path),
+    }
+    d.active = Some(side);
+    d.edit_path.insert(side);
+    ctx.memory_mut(|m| m.request_focus(text_id));
+}
+
+/// Edit favorites (#249): names, order, remove; nothing changes before Save.
+fn favorites_dialog(ui: &mut egui::Ui, s: &FileSession, d: &mut FileDraft, out: &mut Vec<Msg>) {
+    let id = s.id;
+    let Some((side, rows)) = &mut d.fav_form else {
+        return;
+    };
+    let place = where_text(s, *side);
+    let mut close = false;
+    let modal = egui::Modal::new(egui::Id::unique(("files-favorites", id))).show(ui.ctx(), |ui| {
+        ui.set_width(560.0);
+        ui.heading(format!("Favorites on {place}"));
+        ui.add_space(6.0);
+        let (mut swap, mut remove) = (None, None);
+        egui::ScrollArea::vertical()
+            .max_height(360.0)
+            .show(ui, |ui| {
+                let last = rows.len().saturating_sub(1);
+                for (i, f) in rows.iter_mut().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.add(egui::TextEdit::singleline(&mut f.name).desired_width(170.0));
+                        let up = egui::Button::new(icons::CARET_UP).small();
+                        if ui.add_enabled(i > 0, up).on_hover_text("Move up").clicked() {
+                            swap = Some((i, i - 1));
+                        }
+                        let down = egui::Button::new(icons::CARET_DOWN).small();
+                        if ui
+                            .add_enabled(i < last, down)
+                            .on_hover_text("Move down")
+                            .clicked()
+                        {
+                            swap = Some((i, i + 1));
+                        }
+                        if act_small(ui, true, Act::Danger, icons::TRASH)
+                            .on_hover_text("Remove from favorites")
+                            .clicked()
+                        {
+                            remove = Some(i);
+                        }
+                        ui.add(
+                            egui::Label::new(RichText::new(&f.path).monospace().weak()).truncate(),
+                        )
+                        .on_hover_text(&f.path);
+                    });
+                }
+                if rows.is_empty() {
+                    ui.label(RichText::new("No favorites left").weak());
+                }
+            });
+        if let Some((a, b)) = swap {
+            rows.swap(a, b);
+        }
+        if let Some(i) = remove {
+            rows.remove(i);
+        }
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if ui.button(il(icons::SAVE, "Save")).clicked() {
+                send(out, FmMsg::SaveFavorites(id));
+            }
+            close = ui.button("Cancel").clicked();
+        });
+    });
+    if close || modal.should_close() {
+        d.fav_form = None;
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn pane(
     ui: &mut egui::Ui,
     s: &FileSession,
     d: &mut FileDraft,
+    places: &Places,
     tables: &mut std::collections::BTreeMap<String, telepad_app::grid::TableState>,
     side: Side,
     marks: Option<&Marks>,
@@ -441,76 +754,57 @@ fn pane(
         if p.loading {
             ui.spinner();
         }
-    });
-    ui.horizontal(|ui| {
-        if ui
-            .small_button(icons::CARET_UP)
-            .on_hover_text("Up")
-            .clicked()
-        {
-            send(out, FmMsg::Up { id, side });
-        }
-        if ui
-            .small_button(icons::OVERVIEW)
-            .on_hover_text("Home")
-            .clicked()
-        {
-            send(out, FmMsg::Home { id, side });
-        }
-        if ui
-            .small_button(icons::REFRESH)
-            .on_hover_text("Refresh")
-            .clicked()
-        {
-            send(out, FmMsg::Refresh { id, side });
-        }
-        let path = match side {
-            Side::Local => &mut d.local_path,
-            Side::Remote => &mut d.remote_path,
-        };
-        let w = (ui.available_width() - 150.0).max(120.0);
-        let r = ui.add(
-            egui::TextEdit::singleline(path)
-                .desired_width(w)
-                .font(egui::TextStyle::Monospace),
-        );
-        if r.gained_focus() {
-            d.active = Some(side);
-        }
-        if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-            send(
-                out,
-                FmMsg::Navigate {
-                    id,
-                    side,
-                    path: path.clone(),
-                },
-            );
-        }
         let filter = match side {
             Side::Local => &mut d.local_filter,
             Side::Remote => &mut d.remote_filter,
         };
-        let r = ui.add(
-            egui::TextEdit::singleline(filter)
-                .id(list_id(id, side).with("filter"))
-                .hint_text(format!("{} filter", icons::SEARCH))
-                .desired_width(130.0),
-        );
-        if r.gained_focus() {
-            d.active = Some(side);
-        }
-        // On to the rows found.
-        if r.has_focus() && ui.input(|i| i.key_pressed(egui::Key::ArrowDown)) {
-            r.surrender_focus();
-        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let r = ui.add(
+                egui::TextEdit::singleline(filter)
+                    .id(list_id(id, side).with("filter"))
+                    .hint_text(format!("{} filter", icons::SEARCH))
+                    .desired_width(130.0),
+            );
+            if r.gained_focus() {
+                d.active = Some(side);
+            }
+            // On to the rows found.
+            if r.has_focus() && ui.input(|i| i.key_pressed(egui::Key::ArrowDown)) {
+                r.surrender_focus();
+            }
+        });
     });
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        navigation(ui, s, d, places, side, out);
+    });
+    // The mouse's side buttons, over this pane.
+    if ui.rect_contains_pointer(half) {
+        for (button, back) in [
+            (egui::PointerButton::Extra1, true),
+            (egui::PointerButton::Extra2, false),
+        ] {
+            if ui.input(|i| i.pointer.button_pressed(button)) {
+                d.active = Some(side);
+                send(out, FmMsg::Go { id, side, back });
+            }
+        }
+    }
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         toolbar(ui, s, d, side, out);
     });
     if let Some(e) = &p.error {
-        ui.colored_label(red(), format!("{} {e}", icons::X_CIRCLE));
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(red(), format!("{} {e}", icons::X_CIRCLE));
+            // A favorite that cannot be opened (#249).
+            if let Some(path) = &p.gone
+                && ui.small_button("Remove from favorites").clicked()
+            {
+                let path = path.clone();
+                send(out, FmMsg::RemoveFavorite { id, side, path });
+            }
+        });
     }
     let filter = match side {
         Side::Local => d.local_filter.clone(),
@@ -803,6 +1097,12 @@ fn table(
                 }
                 ui.separator();
                 toolbar_menu(ui, s, d, side, out);
+                if rows[row].is_dir() && ui.button(il(icons::STAR, "Add to favorites")).clicked() {
+                    let name = &rows[row].name;
+                    let path = telepad_app::files::join(s.local_side(side), &p.path, name);
+                    send(out, FmMsg::AddFavorite { id, side, path });
+                    ui.close();
+                }
                 ui.separator();
                 if ui.button("Select all").clicked() {
                     d.select_all(side, &order);
@@ -1921,8 +2221,10 @@ mod tests {
                 p.entries
                     .extend((0..200).map(|i| entry(&format!("f{i:03}"), Kind::File)));
             }
-            let mut d = FileDraft::default();
-            d.active = Some(Side::Local);
+            let d = FileDraft {
+                active: Some(Side::Local),
+                ..Default::default()
+            };
             let mut w = Win {
                 ctx: egui::Context::default(),
                 s,
@@ -1946,7 +2248,16 @@ mod tests {
             let mut out = Vec::new();
             let Win { ctx, s, d, tables } = self;
             let mut o = ctx.run_ui(input, |ui| {
-                window(ui, s, d, tables, true, &mut out, Instant::now());
+                window(
+                    ui,
+                    s,
+                    d,
+                    &Default::default(),
+                    tables,
+                    true,
+                    &mut out,
+                    Instant::now(),
+                );
             });
             // No renderer in a test: drop the font-atlas upload on purpose.
             o.textures_delta.clear();
@@ -2066,7 +2377,16 @@ mod tests {
                 if !top {
                     b.request_focus();
                 }
-                window(ui, s, d, tables, top, &mut vec![], Instant::now());
+                window(
+                    ui,
+                    s,
+                    d,
+                    &Default::default(),
+                    tables,
+                    top,
+                    &mut vec![],
+                    Instant::now(),
+                );
             });
             o.textures_delta.clear();
             Some(id)
@@ -2123,5 +2443,99 @@ mod tests {
         w.d.show_opts = true;
         assert!(w.press(Key::Enter, none).is_empty());
         assert!(w.press(Key::F7, none).is_empty());
+    }
+
+    #[test]
+    fn the_path_bar_opens_its_parts_and_becomes_a_text_box() {
+        let (none, ctrl) = (Modifiers::NONE, Modifiers::COMMAND);
+        let mut w = Win::new();
+        w.s.local.back = vec!["/srv".into()];
+        let click = |w: &mut Win, pos: egui::Pos2, button| {
+            let e = |pressed| Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers: none,
+            };
+            let mut m = w.frame(vec![Event::PointerMoved(pos)]);
+            m.extend(w.frame(vec![e(true)]));
+            m.extend(w.frame(vec![e(false)]));
+            m
+        };
+        // The bar follows the five buttons; its first part is the root.
+        let first = egui::PointerButton::Primary;
+        let y = (20..160)
+            .step_by(6)
+            .map(|y| y as f32)
+            .find(|y| {
+                let m = click(&mut w, egui::pos2(18.0, *y), first);
+                matches!(&m[..], [FmMsg::Go { back: true, .. }])
+            })
+            .expect("the Back button");
+        let hits: Vec<String> = (60..560)
+            .step_by(12)
+            .flat_map(|x| {
+                let m = click(&mut w, egui::pos2(x as f32, y), first);
+                // Between two parts it became a text box: not what is asked here.
+                w.d.edit_path.clear();
+                w.frame(vec![]);
+                m
+            })
+            .filter_map(|m| match m {
+                FmMsg::Navigate { path, .. } => Some(path),
+                _ => None,
+            })
+            .collect();
+        let has = |p: &str| hits.iter().any(|h| h == p);
+        let home = if cfg!(windows) {
+            r"/home\me"
+        } else {
+            "/home/me"
+        };
+        assert!(
+            has("/home") && (has("/home/me") || has(home)),
+            "y {y}: {hits:?}"
+        );
+        // Beside them, or Ctrl+L: a text box, all of it selected.
+        w.press(Key::Escape, none);
+        w.d.edit_path.clear();
+        w.frame(vec![]);
+        w.press(Key::L, ctrl);
+        assert!(w.d.edit_path.contains(&Side::Local));
+        w.frame(vec![]);
+        w.frame(vec![Event::Text("/etc".into())]);
+        assert_eq!(w.d.local_path, "/etc");
+        let m = w.press(Key::Enter, none);
+        assert!(matches!(&m[..], [FmMsg::Navigate { path, .. }] if path == "/etc"));
+        assert!(w.d.edit_path.is_empty());
+        // Escape gives the folder shown back and goes nowhere.
+        w.press(Key::L, ctrl);
+        w.frame(vec![Event::Text("/oops".into())]);
+        assert!(w.press(Key::Escape, none).is_empty());
+        assert_eq!(w.d.local_path, "/home/me");
+        assert!(w.d.edit_path.is_empty());
+        // Keys, and the mouse's side buttons over the other pane.
+        let m = w.press(Key::ArrowLeft, Modifiers::ALT);
+        assert!(matches!(
+            &m[..],
+            [FmMsg::Go {
+                back: true,
+                side: Side::Local,
+                ..
+            }]
+        ));
+        let m = click(
+            &mut w,
+            egui::pos2(900.0, 400.0),
+            egui::PointerButton::Extra2,
+        );
+        assert!(matches!(
+            &m[..],
+            [FmMsg::Go {
+                back: false,
+                side: Side::Remote,
+                ..
+            }]
+        ));
     }
 }

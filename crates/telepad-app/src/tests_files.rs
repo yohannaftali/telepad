@@ -1448,3 +1448,191 @@ fn status_row_counts_and_keeps_the_space_of_its_folder() {
     send(&mut s, FmMsg::Listed { id, side, result });
     assert_eq!(fs(&s).local.space, None, "another folder: not known yet");
 }
+
+/// Answer the last listing of a pane (#249).
+fn listed(s: &mut State, id: FmId, side: Side, path: &str, names: &[&str]) -> Vec<FmEffect> {
+    let v = names.iter().map(|n| entry(n, true, 0, 1)).collect();
+    let result = Ok((path.to_string(), v));
+    send(s, FmMsg::Listed { id, side, result })
+}
+
+fn lists(fx: &[FmEffect]) -> Vec<&str> {
+    fx.iter()
+        .filter_map(|e| match e {
+            FmEffect::List { path, .. } => Some(path.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn back_and_forward_follow_the_folders_shown() {
+    let (mut s, id) = opened(Mode::Sftp);
+    let side = Side::Remote;
+    let go = |back| FmMsg::Go { id, side, back };
+    let nav = |path: &str| FmMsg::Navigate {
+        id,
+        side,
+        path: path.into(),
+    };
+    assert!(send(&mut s, go(true)).is_empty(), "nothing before");
+    send(&mut s, nav("/srv"));
+    listed(&mut s, id, side, "/srv", &["www"]);
+    send(&mut s, nav("/srv/www"));
+    // Not while the folder is still being listed.
+    assert!(send(&mut s, go(true)).is_empty());
+    listed(&mut s, id, side, "/srv/www", &[]);
+    assert_eq!(fs(&s).remote.back, ["/home/ops", "/srv"]);
+    // Refresh is no step.
+    send(&mut s, FmMsg::Refresh { id, side });
+    listed(&mut s, id, side, "/srv/www", &[]);
+    assert_eq!(fs(&s).remote.back.len(), 2);
+
+    assert_eq!(lists(&send(&mut s, go(true))), ["/srv"]);
+    listed(&mut s, id, side, "/srv", &["www"]);
+    assert_eq!(fs(&s).remote.forward, ["/srv/www"]);
+    // Back to the parent: the cursor is on the folder come from.
+    assert_eq!(draft(&mut s).open_target(side).as_deref(), Some("www"));
+    send(&mut s, go(true));
+    listed(&mut s, id, side, "/home/ops", &[]);
+    assert_eq!(lists(&send(&mut s, go(false))), ["/srv"]);
+    listed(&mut s, id, side, "/srv", &["www"]);
+    assert_eq!(fs(&s).remote.back, ["/home/ops"]);
+    assert_eq!(fs(&s).remote.forward, ["/srv/www"]);
+    // The other pane has its own; a new folder ends Forward.
+    assert!(fs(&s).local.back.is_empty());
+    send(&mut s, nav("/etc"));
+    listed(&mut s, id, side, "/etc", &[]);
+    assert!(fs(&s).remote.forward.is_empty());
+
+    // A folder that is gone stays an error and is not tried again.
+    send(&mut s, go(true));
+    let result = Err("No such file or folder".to_string());
+    send(&mut s, FmMsg::Listed { id, side, result });
+    let p = &fs(&s).remote;
+    assert_eq!((p.path.as_str(), p.error.is_some()), ("/etc", true));
+    assert_eq!(p.back, ["/home/ops"]);
+}
+
+#[test]
+fn a_path_is_split_into_its_folders() {
+    let parts = |local, p: &str| -> Vec<String> {
+        crumbs(local, p)
+            .into_iter()
+            .map(|(n, full)| format!("{n}={full}"))
+            .collect()
+    };
+    assert_eq!(parts(false, "/"), ["/=/"]);
+    assert_eq!(
+        parts(false, "/srv/my app"),
+        ["/=/", "srv=/srv", "my app=/srv/my app"]
+    );
+    // A backslash is part of a name on a host.
+    assert_eq!(parts(false, r"/a\b"), ["/=/", r"a\b=/a\b"]);
+    if cfg!(windows) {
+        assert_eq!(
+            parts(true, r"C:\Users\me"),
+            [r"C:\=C:\", r"Users=C:\Users", r"me=C:\Users\me"]
+        );
+        let unc = parts(true, r"\\nas\share\x");
+        assert_eq!(unc.last().unwrap(), r"x=\\nas\share\x");
+        assert_eq!(unc.len(), 2, "{unc:?}");
+    } else {
+        assert_eq!(parts(true, "/srv/www"), ["/=/", "srv=/srv", "www=/srv/www"]);
+    }
+}
+
+#[test]
+fn favorites_and_visited_folders_are_kept_per_computer() {
+    let (mut s, id) = opened(Mode::Sftp);
+    let side = Side::Remote;
+    let saved = |fx: &[FmEffect]| -> Vec<(String, telepad_core::files::places::Places)> {
+        fx.iter()
+            .filter_map(|e| match e {
+                FmEffect::SavePlaces { alias, places } => Some((alias.clone(), places.clone())),
+                _ => None,
+            })
+            .collect()
+    };
+    // Opened folders are remembered under the computer they are on.
+    let local = telepad_core::config::LOCAL_ALIAS;
+    assert_eq!(s.model.file_places[local].recent, ["/home/me"]);
+    assert_eq!(s.model.file_places["web1"].recent, ["/home/ops"]);
+    let v = saved(&listed(&mut s, id, side, "/srv", &["www"]));
+    assert_eq!(v[0].0, "web1");
+    assert_eq!(v[0].1.recent, ["/srv", "/home/ops"]);
+    assert!(saved(&listed(&mut s, id, side, "/srv", &["www"])).is_empty());
+
+    let add = |path: &str| FmMsg::AddFavorite {
+        id,
+        side,
+        path: path.into(),
+    };
+    let v = saved(&send(&mut s, add("/srv/www")));
+    assert_eq!((v[0].0.as_str(), v[0].1.favorites.len()), ("web1", 1));
+    assert_eq!(v[0].1.favorites[0].name, "www");
+    assert!(send(&mut s, add("/srv/www")).is_empty(), "once");
+    send(&mut s, add("/var/log"));
+    assert!(s.model.file_places[local].favorites.is_empty());
+
+    // Rename and reorder in the dialog; an empty name becomes the folder's.
+    send(&mut s, FmMsg::EditFavorites { id, side });
+    let rows = &mut draft(&mut s).fav_form.as_mut().unwrap().1;
+    rows.swap(0, 1);
+    rows[0].name = "  ".into();
+    rows[1].name = " Site ".into();
+    let v = saved(&send(&mut s, FmMsg::SaveFavorites(id)));
+    let names: Vec<&str> = v[0].1.favorites.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["log", "Site"]);
+    assert!(draft(&mut s).fav_form.is_none());
+
+    // A favorite that is gone says so and can be removed.
+    let path = "/srv/www".to_string();
+    let open = FmMsg::OpenFavorite {
+        id,
+        side,
+        path: path.clone(),
+    };
+    assert_eq!(lists(&send(&mut s, open)), ["/srv/www"]);
+    let result = Err("No such file or folder".to_string());
+    send(&mut s, FmMsg::Listed { id, side, result });
+    assert_eq!(fs(&s).remote.gone.as_deref(), Some("/srv/www"));
+    assert_eq!(fs(&s).remote.path, "/srv");
+    let v = saved(&send(&mut s, FmMsg::RemoveFavorite { id, side, path }));
+    assert_eq!(v[0].1.favorites.len(), 1);
+    let p = &fs(&s).remote;
+    assert_eq!((&p.gone, &p.error), (&None, &None));
+    // The same error for a typed path offers nothing to remove.
+    let path = "/nope".to_string();
+    send(&mut s, FmMsg::Navigate { id, side, path });
+    let result = Err("No such file or folder".to_string());
+    send(&mut s, FmMsg::Listed { id, side, result });
+    assert_eq!(fs(&s).remote.gone, None);
+}
+
+#[test]
+fn favorites_follow_a_renamed_host_and_not_a_deleted_one() {
+    let (mut s, id) = opened(Mode::Sftp);
+    let side = Side::Remote;
+    let path = "/srv".to_string();
+    send(&mut s, FmMsg::AddFavorite { id, side, path });
+    let mut host = s.model.hosts[0].entry.clone();
+    host.alias = "web-renamed".into();
+    let load = |s: &mut State, hosts| {
+        let msg = Msg::HostsLoaded {
+            hosts: Ok(hosts),
+            ssh_config_error: None,
+        };
+        update(s, msg, Instant::now());
+    };
+    load(&mut s, vec![host]);
+    assert!(s.model.file_places["web-renamed"].is_favorite("/srv"));
+    assert!(!s.model.file_places.contains_key("web1"));
+    let path = "/etc".to_string();
+    let fx = send(&mut s, FmMsg::AddFavorite { id, side, path });
+    assert!(matches!(&fx[..], [FmEffect::SavePlaces { alias, .. }] if alias == "web-renamed"));
+    // Deleted while its window is open: nothing is written for it any more.
+    load(&mut s, vec![]);
+    let path = "/var".to_string();
+    assert!(send(&mut s, FmMsg::AddFavorite { id, side, path }).is_empty());
+}

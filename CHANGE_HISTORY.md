@@ -2,6 +2,16 @@
 
 Newest first.
 
+## [2026-12-21] — feat(files): back / forward, clickable path bar, visited folders and favorites (#249)
+- Per pane: Back / Forward (buttons, Alt+Left / Right, mouse side buttons), a path bar of clickable parts that turns into a text box (click beside them, Ctrl+L), the last 15 folders, favorites (add, rename, reorder, remove; one that cannot be opened offers its removal). The filter box moved to the pane's title row.
+- Kept in `settings` `files_places:<alias>` (no schema change, so in the Config export as it is). They follow a renamed host, as `files_paths` / `files_opts` now do too, and go with a deleted one. An open file window follows the rename of its host.
+- Files: core `files/places.rs`, `store.rs`; app `files.rs`, `state.rs`, `update.rs`; GUI `views/files.rs`, `runtime.rs`, `icons.rs`; manual.
+- Verified: fmt, clippy, all workspace tests (new ones for history, path parts, favorites, rename / delete, and real mouse / key events on the path bar); Windows 11 window against a lab host over SFTP: path parts, Back / Forward, visited list, add / reorder / missing favorite, after a restart, config export.
+- Not verified: macOS / Linux GUI; mouse side buttons only through injected events; the manual's screenshots still show the old row.
+
+## [2026-12-21] — Tested and merged: #250 keyboard control and status row
+- Merged in #261 (7a0cdfb). `sysinfo` became a dependency on every platform (`disk` feature) after CI failed on Linux / macOS.
+
 ## [2026-12-21] — feat(files): keyboard control of the file panes and a status row (#250)
 - File panes: cursor with arrows / Page / Home / End (Shift extends, Ctrl only moves), Ctrl+Space, Ctrl+A, Invert selection, Enter, Backspace / Alt+Up (the folder left is selected), Tab between the panes, type-to-jump, Ctrl+F, Esc, Ctrl+Shift+N, Ctrl+Shift+C, Alt+Enter, F6 / Ctrl+R; the F-keys as before. Active pane coloured, cursor row framed and scrolled into view.
 - Status row per pane: items, selection with size, free space (SFTP `statvfs@openssh.com`, `sysinfo` on this computer; empty without SFTP).

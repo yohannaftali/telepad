@@ -7,6 +7,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 use crate::config::{self, Access, HostEntry, HostSet, Inventory, SetKind};
+use crate::files::places;
 use crate::update::UpdateConfig;
 
 pub const SCHEMA_VERSION: i32 = 8;
@@ -1119,6 +1120,12 @@ PRAGMA user_version = {SCHEMA_VERSION};"
         let opts = encode_options(&h.options);
         match h.id {
             Some(id) => {
+                let was: Option<String> = self
+                    .conn
+                    .query_row("SELECT alias FROM hosts WHERE id = ?1", params![id], |r| {
+                        r.get(0)
+                    })
+                    .optional()?;
                 let n = self.conn.execute(
                     "UPDATE hosts SET alias=?2, hostname=?3, user=?4, port=?5, identity_file=?6,
                      description=?7, options=?8, monitored=?9, access=?10,
@@ -1142,6 +1149,15 @@ PRAGMA user_version = {SCHEMA_VERSION};"
                 ensure_sets(&self.conn, h)?;
                 if n == 0 {
                     return Err(StoreError::Invalid(format!("host #{id} no longer exists")));
+                }
+                // Renamed: its file window settings go with it (#249).
+                if let Some(was) = was.filter(|w| *w != h.alias) {
+                    for k in ["files_paths:", "files_opts:", places::KEY] {
+                        self.conn.execute(
+                            "UPDATE OR REPLACE settings SET key = ?2 WHERE key = ?1",
+                            params![format!("{k}{was}"), format!("{k}{}", h.alias)],
+                        )?;
+                    }
                 }
                 Ok(id)
             }
@@ -1388,6 +1404,23 @@ PRAGMA user_version = {SCHEMA_VERSION};"
         Ok(())
     }
 
+    /// Favorites and visited folders of a computer (#249).
+    pub fn files_places(&self, alias: &str) -> Result<places::Places, StoreError> {
+        Ok(self
+            .setting(&format!("{}{alias}", places::KEY))?
+            .map(|t| places::Places::from_setting(&t))
+            .unwrap_or_default())
+    }
+
+    pub fn set_files_places(&self, alias: &str, p: &places::Places) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT INTO settings(key, value) VALUES(?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![format!("{}{alias}", places::KEY), p.to_setting()],
+        )?;
+        Ok(())
+    }
+
     /// The config file Host Management compares with (`None`: `~/.ssh/config`).
     pub fn host_sync_path(&self) -> Result<Option<String>, StoreError> {
         self.setting("hostsync_config_path")
@@ -1403,6 +1436,10 @@ PRAGMA user_version = {SCHEMA_VERSION};"
     }
 
     pub fn delete_host(&self, id: i64) -> Result<(), StoreError> {
+        self.conn.execute(
+            "DELETE FROM settings WHERE key = ?1 || (SELECT alias FROM hosts WHERE id = ?2)",
+            params![places::KEY, id],
+        )?;
         self.conn
             .execute("DELETE FROM hosts WHERE id = ?1", params![id])?;
         Ok(())
@@ -1458,6 +1495,10 @@ PRAGMA user_version = {SCHEMA_VERSION};"
             for alias in existing_aliases {
                 if !inv.hosts.iter().any(|h| h.alias == alias) {
                     tx.execute("DELETE FROM hosts WHERE alias = ?1", params![alias])?;
+                    tx.execute(
+                        "DELETE FROM settings WHERE key = ?1",
+                        params![format!("{}{alias}", places::KEY)],
+                    )?;
                 }
             }
         }
@@ -2026,6 +2067,25 @@ mod tests {
         assert_eq!(s.host_sync_path().unwrap(), None);
         s.set_host_sync_path("/tmp/x/config").unwrap();
         assert_eq!(s.files_paths("web1").unwrap(), None);
+        {
+            // Favorites follow a rename and go with a delete (#249).
+            let mut p = places::Places::default();
+            p.add("Web", "/srv/www");
+            let mut h = HostEntry::new("fav-01");
+            h.hostname = "192.0.2.50".into();
+            h.id = Some(s.save_host(&h).unwrap());
+            s.set_files_places("fav-01", &p).unwrap();
+            s.set_files_places(crate::config::LOCAL_ALIAS, &p).unwrap();
+            s.set_files_paths("fav-01", "/l", "/r").unwrap();
+            h.alias = "fav-02".into();
+            s.save_host(&h).unwrap();
+            assert_eq!(s.files_places("fav-02").unwrap(), p);
+            assert_eq!(s.files_places("fav-01").unwrap(), Default::default());
+            assert!(s.files_paths("fav-02").unwrap().is_some());
+            s.delete_host(h.id.unwrap()).unwrap();
+            assert_eq!(s.files_places("fav-02").unwrap(), Default::default());
+            assert_eq!(s.files_places(crate::config::LOCAL_ALIAS).unwrap(), p);
+        }
         s.set_files_paths("web1", "/home/me/my site", "/srv/my app")
             .unwrap();
         assert_eq!(
