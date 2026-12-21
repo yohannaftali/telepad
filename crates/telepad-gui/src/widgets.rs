@@ -1138,6 +1138,54 @@ fn pager_controls(
     }
 }
 
+/// A movable dialog that opens in the middle of the app window (#246), each
+/// time it is opened. Use it instead of a bare `egui::Window`, which egui
+/// places wherever it finds room and then keeps at its last position.
+///
+/// While open it stays where the user moves it. A dialog that is not
+/// `resizable` keeps its centre when its content grows.
+pub fn dialog_window<'a>(
+    ctx: &egui::Context,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    title: impl egui::IntoAtoms<'a>,
+    resizable: bool,
+) -> egui::Window<'a> {
+    /// Frames until egui knows the size of a dialog just opened.
+    const SETTLE: u64 = 3;
+    let id = egui::Id::unique(("telepad-dialog", id));
+    let win = egui::Window::new(title)
+        .id(id)
+        .collapsible(false)
+        .resizable(resizable);
+    let layer = egui::LayerId::new(egui::Order::Middle, id);
+    let frame = ctx.cumulative_frame_nr();
+    let key = id.with("opened");
+    let opened = if ctx.memory(|m| m.areas().visible_last_frame(&layer)) {
+        ctx.data(|d| d.get_temp::<u64>(key)).unwrap_or(0)
+    } else {
+        ctx.data_mut(|d| d.insert_temp(key, frame));
+        frame
+    };
+    let opening = frame.saturating_sub(opened) < SETTLE;
+    // A centre pivot keeps the centre when the content grows; resizing needs
+    // the default one (top left), or the opposite edge would move too.
+    let win = if resizable {
+        win
+    } else {
+        win.pivot(egui::Align2::CENTER_CENTER)
+    };
+    if !opening {
+        return win;
+    }
+    let mut pos = ctx.content_rect().center();
+    if resizable && let Some(r) = ctx.memory(|m| m.area_rect(id)) {
+        pos -= r.size() / 2.0;
+    }
+    // Not movable for these frames: egui drops `current_pos` of a known
+    // window that can be dragged by its title bar.
+    win.current_pos(pos).movable(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1280,6 +1328,107 @@ mod tests {
     fn contrast(a: Color32, b: Color32) -> f64 {
         let (x, y) = (luminance(a), luminance(b));
         (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    /// Where a dialog is after `frames` frames of `size` (None = closed).
+    struct DialogRun {
+        ctx: egui::Context,
+        resizable: bool,
+    }
+
+    impl DialogRun {
+        fn new(resizable: bool) -> Self {
+            let ctx = egui::Context::default();
+            Self { ctx, resizable }
+        }
+
+        fn frame(
+            &self,
+            screen: egui::Vec2,
+            content: Option<egui::Vec2>,
+            events: Vec<egui::Event>,
+        ) -> Option<egui::Rect> {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
+                events,
+                ..Default::default()
+            };
+            let mut rect = None;
+            let mut o = self.ctx.run_ui(input, |ui| {
+                let Some(size) = content else { return };
+                rect = dialog_window(ui.ctx(), "test", "Test", self.resizable)
+                    .default_width(200.0)
+                    .show(ui.ctx(), |ui| ui.allocate_space(size))
+                    .map(|r| r.response.rect);
+            });
+            // No renderer in a test: drop the font-atlas upload on purpose.
+            o.textures_delta.clear();
+            rect
+        }
+    }
+
+    #[test]
+    fn dialogs_open_centred_and_stay_where_they_are_moved() {
+        let screen = egui::vec2(1200.0, 800.0);
+        let size = Some(egui::vec2(300.0, 150.0));
+        let off = |r: egui::Rect, s: egui::Vec2| (r.center() - (s / 2.0).to_pos2()).length();
+        for resizable in [false, true] {
+            let run = DialogRun::new(resizable);
+            // Centred from the first visible frame (the first one only measures).
+            run.frame(screen, size, vec![]);
+            let mut r = egui::Rect::NOTHING;
+            for i in 1..6 {
+                r = run.frame(screen, size, vec![]).unwrap();
+                assert!(
+                    off(r, screen) < 2.0,
+                    "resizable {resizable} frame {i}: {r:?}"
+                );
+            }
+
+            // Dragged by the title bar it stays there while open.
+            let from = r.left_top() + egui::vec2(60.0, 12.0);
+            let button = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            let to = from + egui::vec2(-200.0, -120.0);
+            run.frame(screen, size, vec![egui::Event::PointerMoved(from)]);
+            run.frame(screen, size, vec![button(from, true)]);
+            run.frame(screen, size, vec![egui::Event::PointerMoved(to)]);
+            run.frame(screen, size, vec![button(to, false)]);
+            let mut moved = r;
+            for _ in 0..5 {
+                moved = run.frame(screen, size, vec![]).unwrap();
+            }
+            let by = moved.center() - r.center();
+            assert!(
+                (by - egui::vec2(-200.0, -120.0)).length() < 3.0,
+                "moved {by:?}"
+            );
+
+            // Closed and opened again, in a smaller app window: centred again.
+            let small = egui::vec2(900.0, 600.0);
+            run.frame(small, None, vec![]);
+            run.frame(small, None, vec![]);
+            for i in 0..5 {
+                let r = run.frame(small, size, vec![]).unwrap();
+                assert!(off(r, small) < 2.0, "reopened, frame {i}: {r:?}");
+            }
+        }
+        // Content that arrives later (release notes) keeps the centre.
+        let run = DialogRun::new(false);
+        for _ in 0..8 {
+            run.frame(screen, size, vec![]);
+        }
+        let mut r = egui::Rect::NOTHING;
+        for _ in 0..3 {
+            r = run
+                .frame(screen, Some(egui::vec2(300.0, 400.0)), vec![])
+                .unwrap();
+        }
+        assert!(off(r, screen) < 2.0, "grown: {r:?}");
     }
 
     /// The cursor `hand_cursor` leaves with the pointer at `at`. Several

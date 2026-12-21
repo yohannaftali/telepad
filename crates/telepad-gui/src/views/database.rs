@@ -49,7 +49,7 @@ pub fn db_page(ui: &mut egui::Ui, m: &Model, d: &mut Drafts, id: DbId, out: &mut
         egui::CentralPanel::default().show(ui, |ui| login(ui, s, dr, out));
     }
     confirm(ui, s, dr, out);
-    viewer(ui, dr);
+    viewer(ui, s.id, dr);
     export_dialog(ui, s, dr, out);
     import_dialog(ui, s, dr, out);
     super::database_dump::dialogs(ui, s, dr, out);
@@ -2114,13 +2114,13 @@ fn cell_menu(
     }
 }
 
-fn viewer(ui: &mut egui::Ui, d: &mut DbDraft) {
+fn viewer(ui: &mut egui::Ui, id: u64, d: &mut DbDraft) {
     let Some((title, text)) = &d.viewer else {
         return;
     };
     let mut open = true;
     let mut text = text.clone();
-    egui::Window::new(format!("Value: {title}"))
+    crate::widgets::dialog_window(ui.ctx(), ("db-value", id), format!("Value: {title}"), true)
         .open(&mut open)
         .default_size([620.0, 420.0])
         .show(ui.ctx(), |ui| {

@@ -601,10 +601,7 @@ fn form_window(ctx: &egui::Context, d: &mut HostSyncDraft, out: &mut Vec<Msg>) {
         (Some(a), s) => format!("Edit {a} in {}", s.title()),
     };
     let mut open = true;
-    egui::Window::new(title)
-        .id(egui::Id::unique("host-sync-form"))
-        .collapsible(false)
-        .resizable(false)
+    crate::widgets::dialog_window(ctx, "host-sync-form", title, false)
         .open(&mut open)
         .show(ctx, |ui| {
             egui::Grid::new("host-sync-form-grid")

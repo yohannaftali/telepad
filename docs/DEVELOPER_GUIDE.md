@@ -193,6 +193,10 @@ more here than in a small egui app.
   is gone after a restart, which is intended.
 - **Modals.** In-window dialogs use `egui::Modal` (delete confirmations, the leave
   question, Portainer confirmations). Telepad never opens a second OS window.
+  A dialog the user may move while reading what is behind it (Software update, the host
+  editor, import, How it runs, a cell value) uses `widgets::dialog_window` (#246): it opens
+  in the middle of the app window every time and stays where it is dragged while open.
+  Never use a bare `egui::Window`: egui places it wherever it finds room.
 - **Themes.** `crates/telepad-gui/src/widgets.rs` builds the light and dark `egui::Visuals`
   (`light_visuals`, `dark_visuals`) and a `Palette` (status colours, action button fills,
   table header band and the filter row's own blue `filter_row` under it, title bars).

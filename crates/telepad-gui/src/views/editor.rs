@@ -5,15 +5,12 @@ use telepad_app::{Drafts, Model, Msg};
 use telepad_core::config::{Access, SetKind};
 
 use crate::icons::{self, label as il};
-use crate::widgets::{Act, act_button, usage_color};
+use crate::widgets::{Act, act_button, dialog_window, usage_color};
 
 pub fn editor_window(ctx: &egui::Context, m: &Model, d: &mut Drafts, out: &mut Vec<Msg>) {
     let Some(ed) = &mut d.editor else { return };
     let mut open = true;
-    egui::Window::new(ed.title())
-        .id(egui::Id::unique("host-editor"))
-        .collapsible(false)
-        .resizable(true)
+    dialog_window(ctx, "host-editor", ed.title(), true)
         .default_width(460.0)
         .open(&mut open)
         .show(ctx, |ui| {

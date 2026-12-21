@@ -39,7 +39,7 @@ outside libraries: [DEPENDENCIES.md](../DEPENDENCIES.md)
 | `src/runtime.rs` | `Runtime`: executes `Effect`s and feeds results back as `Msg`s — see below |
 | `src/views/` | One module per screen (`panels`, `workspace`, `overview`, `detail`, `docker`, `database` (+ `database_dump`: Export database / Run SQL file / zip chooser, #244), `files`, `text_editor`, `portainer`, `keys`, `mykeys`, `logins`, `strategy`, `host_sync`, `config` (#226), `security` (#235-#240), `certs` (#233, #234), …); `views::draw` is the entry point |
 | `src/table.rs` | The shared table component: columns, sort, filter row, value dropdown, pager, right-click menu, exports |
-| `src/widgets.rs` | Drawing helpers and colours: bars, status dot, action buttons by risk (`Act`), host right-click menu, light / dark visuals, `Palette`; sidebar rows (`nav_button`, `side_toggle`, `side_section`, #224); tabs (`tab`, `tab_bar`, `Palette::tab`, #225: every tab bar uses them) |
+| `src/widgets.rs` | Drawing helpers and colours: bars, status dot, action buttons by risk (`Act`), `dialog_window` (movable dialog that opens centred, #246), host right-click menu, light / dark visuals, `Palette`; sidebar rows (`nav_button`, `side_toggle`, `side_section`, #224); tabs (`tab`, `tab_bar`, `Palette::tab`, #225: every tab bar uses them) |
 | `src/editor_theme.rs` | Editor colour schemes (`SCHEMES`) |
 | `src/keymap.rs` | Editor keyboard shortcut profiles (#205): commands, the six profiles, the matcher that takes their keys out of a frame's input before the text field sees them |
 | `src/icons.rs` | Phosphor icon font, font setup (`install`, `definitions`), OS logo detection |
