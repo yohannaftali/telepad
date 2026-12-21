@@ -180,7 +180,7 @@ fn slot(form: &mut Strategy, c: Check) -> (Option<&mut bool>, &mut u32) {
 }
 
 fn value(form: &Strategy, c: Check) -> (Option<bool>, u32) {
-    let mut f = form.clone();
+    let mut f = *form;
     let (on, secs) = slot(&mut f, c);
     (on.map(|b| *b), *secs)
 }

@@ -24,7 +24,10 @@ use crate::pages::title;
 use crate::picker::{Kind, Picker};
 use crate::theme::{self, pal};
 use crate::ui::{Act, P};
-use crate::{certs, cluster, dialogs, docker, host, hosts, keys, security, sets, strategy};
+use crate::{
+    certs, cluster, config, dialogs, docker, host, host_sync, hosts, keys, logins, security, sets,
+    strategy,
+};
 
 pub struct Shell {
     core: Entity<Core>,
@@ -58,7 +61,18 @@ impl Shell {
         let page = {
             let core = core.clone();
             Rc::new(
-                move |win: Win, _focused: bool, _: &mut Window, cx: &mut App| {
+                move |win: Win, _focused: bool, w: &mut Window, cx: &mut App| {
+                    // A Config page restored with a workspace reads its files
+                    // the first time it shows.
+                    let c = &core.read(cx).state.model.config;
+                    if win == Win::Config && c.current.is_none() && !c.loading && c.error.is_none()
+                    {
+                        let core = core.clone();
+                        w.defer(cx, move |_, cx| {
+                            let msg = Msg::Config(telepad_app::config::CfgMsg::Refresh);
+                            core.update(cx, |c, cx| c.send(msg, cx));
+                        });
+                    }
                     content(&core, win, cx)
                 },
             )
@@ -562,6 +576,9 @@ fn content(core: &Entity<Core>, win: Win, cx: &App) -> AnyElement {
         Win::SetHosts(id) => sets::hosts_page(&p, id),
         Win::Keys => keys::page(&p),
         Win::Strategy => strategy::page(&p),
+        Win::Logins(id) => logins::page(&p, id),
+        Win::HostSync => host_sync::page(&p),
+        Win::Config => config::page(&p),
         Win::Host => host::host_page(&p),
         Win::MyComputer => host::local_page(&p),
         Win::Security => security::page(&p),

@@ -135,6 +135,7 @@ impl<'a> P<'a> {
             masked: false,
             small: false,
             rows: 1,
+            mono: false,
             commit: false,
             lazy: false,
             set: Rc::new(move |text, cx| {
@@ -147,40 +148,42 @@ impl<'a> P<'a> {
         }
     }
 
+    /// One tab; the page adds what a click does.
+    pub fn tab(&self, glyph: &'static str, name: &'static str, on: bool) -> impl Part + use<> {
+        let (bg, fg) = if self.cx.theme().is_dark() {
+            (0x1a2a4c, 0xdbe6fb)
+        } else {
+            (0xd6e4fb, 0x1a3366)
+        };
+        label(glyph, name)
+            .id(name)
+            .role(Role::Tab)
+            .aria_label(name)
+            .h(px(28.))
+            .px_3()
+            .rounded_t(px(6.))
+            .cursor_pointer()
+            .map(|d| {
+                if on {
+                    d.bg(rgb(0x1e3f8a))
+                        .text_color(rgb(0xf1f5ff))
+                        .font_weight(FontWeight::SEMIBOLD)
+                } else {
+                    d.bg(rgb(bg)).text_color(rgb(fg)).hover(|s| s.opacity(0.85))
+                }
+            })
+            .test_support()
+    }
+
     /// Tabs: icon, name, shown, what a click sends.
     pub fn tabs(
         &self,
         tabs: impl IntoIterator<Item = (&'static str, &'static str, bool, Msg)>,
     ) -> Div {
-        let dark = self.cx.theme().is_dark();
-        let (bg, fg) = if dark {
-            (0x1a2a4c, 0xdbe6fb)
-        } else {
-            (0xd6e4fb, 0x1a3366)
-        };
-        wrap()
-            .gap_1()
-            .children(tabs.into_iter().map(|(glyph, name, on, msg)| {
-                label(glyph, name)
-                    .id(name)
-                    .role(Role::Tab)
-                    .test_support()
-                    .aria_label(name)
-                    .h(px(28.))
-                    .px_3()
-                    .rounded_t(px(6.))
-                    .cursor_pointer()
-                    .map(|d| {
-                        if on {
-                            d.bg(rgb(0x1e3f8a))
-                                .text_color(rgb(0xf1f5ff))
-                                .font_weight(FontWeight::SEMIBOLD)
-                        } else {
-                            d.bg(rgb(bg)).text_color(rgb(fg)).hover(|s| s.opacity(0.85))
-                        }
-                    })
-                    .on_click(self.send(msg))
-            }))
+        wrap().gap_1().children(
+            tabs.into_iter()
+                .map(|(glyph, name, on, msg)| self.tab(glyph, name, on).on_click(self.send(msg))),
+        )
     }
 
     /// A button that shows the current choice and opens the others.
@@ -272,7 +275,8 @@ pub struct Field {
     focus: bool,
     masked: bool,
     small: bool,
-    /// More than one line.
+    mono: bool,
+    /// More than one line; `MAX` = all the height there is.
     rows: usize,
     /// Leaving the field counts as Enter.
     commit: bool,
@@ -287,6 +291,18 @@ impl Field {
     /// what the draft makes of it shows then.
     pub fn lazy(mut self) -> Self {
         self.lazy = true;
+        self
+    }
+
+    /// Monospace text.
+    pub fn mono(mut self) -> Self {
+        self.mono = true;
+        self
+    }
+
+    /// Text of several lines that takes the whole height there is.
+    pub fn fill(mut self) -> Self {
+        self.rows = usize::MAX;
         self
     }
 
@@ -388,8 +404,16 @@ impl Field {
         if changed {
             input.update(cx, |i, cx| i.set_value(value, window, cx));
         }
-        Textarea::new(&input)
-            .h(px(20. * self.rows as f32 + 16.))
+        let area = Textarea::new(&input);
+        let area = match self.rows {
+            usize::MAX => area.h(relative(1.)),
+            n => area.h(px(20. * n as f32 + 16.)),
+        };
+        let mono = cx.theme().mono_font_family.clone();
+        div()
+            .when(self.rows == usize::MAX, |d| d.size_full())
+            .when(self.mono, |d| d.font_family(mono))
+            .child(area)
             .into_any_element()
     }
 }

@@ -453,6 +453,9 @@ fn every_page_draws(cx: &mut TestAppContext) {
         "Docker / Podman",
         "Kubernetes",
         "Docker Swarm",
+        "Authorized keys",
+        "Host Management",
+        "Config",
     ] {
         click(w, page, cx);
         cx.update_window(w, |_, w, cx| w.render_frame(cx))
@@ -487,7 +490,13 @@ fn every_page_draws(cx: &mut TestAppContext) {
     let disk = disk.expect("the disk's row");
     assert!(disk.size.height > px(20.), "{disk:?}");
     let n = cx.read(|cx| core.read(cx).state.model.ws.groups.len());
-    assert_eq!(n, 10);
+    assert_eq!(n, 13);
+    core.update(cx, |c, cx| c.send(Msg::StrategyOpen, cx));
+    let logins = telepad_app::logins::LgMsg::Open("web-01".into());
+    core.update(cx, |c, cx| c.send(Msg::Logins(logins), cx));
+    cx.run_until_parked();
+    cx.update_window(w, |_, w, cx| w.render_frame(cx))
+        .expect("Log info");
 }
 
 #[gpui_kit::test]
@@ -531,4 +540,69 @@ fn a_group_is_added_and_deleted_after_asking(cx: &mut TestAppContext) {
     cx.run_until_parked();
     click(w, "Cancel", cx);
     assert!(cx.read(|cx| core.read(cx).state.drafts.sets.delete.is_none()));
+}
+
+/// A key is revoked only after its word is typed (#49).
+#[gpui_kit::test]
+fn a_key_run_needs_the_typed_word(cx: &mut TestAppContext) {
+    use telepad_core::authorized_keys::KeyAction;
+    const KEY: &str = "ssh-ed25519 \
+        AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f alice@example.com";
+    let (w, core, _) = window(cx);
+    click(w, "Authorized keys", cx);
+    click(w, "Maximize", cx);
+    click(w, "Add / revoke", cx);
+    core.update(cx, |c, cx| {
+        let k = c.state.drafts.keys.as_mut().expect("open");
+        k.text = KEY.into();
+        k.selected.insert(2);
+        c.send(Msg::KeysAsk(KeyAction::Add), cx);
+    });
+    cx.run_until_parked();
+    let runs = |cx: &TestAppContext| {
+        cx.read(|cx| {
+            let fx = &core.read(cx).effects;
+            fx.iter()
+                .filter(|e| format!("{e:?}").contains("Key") && format!("{e:?}").contains("db-01"))
+                .count()
+        })
+    };
+    let before = runs(cx);
+    let enter = |cx: &mut TestAppContext| {
+        cx.update_window(w, |_, w, cx| {
+            w.render_frame(cx);
+            w.press("enter", cx);
+        })
+        .expect("open");
+        cx.run_until_parked();
+    };
+    type_text(w, "ad", cx);
+    enter(cx);
+    assert_eq!(runs(cx), before, "half a word runs nothing");
+    type_text(w, "d", cx);
+    enter(cx);
+    assert!(runs(cx) > before);
+}
+
+/// A number field counts on Enter; nonsense leaves the old number.
+#[gpui_kit::test]
+fn an_interval_is_typed_and_applied_on_enter(cx: &mut TestAppContext) {
+    let (w, core, _) = window(cx);
+    core.update(cx, |c, cx| c.send(Msg::StrategyOpen, cx));
+    cx.run_until_parked();
+    let secs =
+        |cx: &TestAppContext| cx.read(|cx| core.read(cx).state.drafts.strategy.form.ping.secs);
+    assert_eq!(secs(cx), 30);
+    for (typed, want) in [("90", 90), ("x", 90)] {
+        cx.update_window(w, |_, w, cx| {
+            w.render_frame(cx);
+            w.click(("every", 0usize), cx);
+            w.press("ctrl-a", cx);
+            w.input(typed, cx);
+            w.press("enter", cx);
+        })
+        .expect("open");
+        cx.run_until_parked();
+        assert_eq!(secs(cx), want, "{typed}");
+    }
 }

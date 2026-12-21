@@ -297,20 +297,29 @@ impl Table {
     }
 
     /// Fills the height left above a pager, over the rows of [`Table::new`].
-    pub fn paged(mut self, p: &P<'_>) -> Self {
+    pub fn paged(self, p: &P<'_>) -> Self {
         let st = p.d.tables.get(self.key.as_ref()).cloned();
         let pager = st.unwrap_or_default().pager;
+        let key = self.key.clone();
+        self.paged_by(&pager, move |d, f| f(&mut table_state(d, &key).pager))
+    }
+
+    /// The same with a pager the view keeps (`edit` finds it).
+    pub fn paged_by(
+        mut self,
+        pager: &Pager,
+        edit: impl Fn(&mut Drafts, &mut dyn FnMut(&mut Pager)) + 'static,
+    ) -> Self {
         let total = self.ctl.rows.len();
         let (a, b, _) = pager.range(total);
         let all = self.ctl.rows.clone();
         self.ctl.rows = Rc::new(all[a.min(total)..b.min(total)].to_vec());
         self.export_rows = Some(all);
-        let key = self.key.clone();
         self.kind = Kind::Fill;
         self.paging = Some(Paging {
-            pager,
+            pager: pager.clone(),
             total: Some(total),
-            edit: Rc::new(move |d, f| f(&mut table_state(d, &key).pager)),
+            edit: Rc::new(edit),
             changed: None,
         });
         self
@@ -792,6 +801,19 @@ impl RenderOnce for Table {
             let s = st.read(cx);
             (s.room, s.list.clone(), s.across.clone(), s.drag.is_some())
         };
+        // A narrow table starts in continuous mode (#152), once.
+        if let Some(g) = &self.paging
+            && !g.pager.mode_set
+            && room > 0.0
+        {
+            let (core, edit) = (self.core.clone(), g.edit.clone());
+            window.defer(cx, move |_, cx| {
+                core.update(cx, |c, cx| {
+                    edit(&mut c.state.drafts, &mut |p| p.start_mode(room));
+                    cx.notify();
+                });
+            });
+        }
         if let Some(i) = self.scroll_to {
             list.scroll_to_item(i, ScrollStrategy::Top);
         }

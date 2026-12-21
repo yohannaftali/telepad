@@ -80,6 +80,8 @@ pub const STOP: &str = "\u{e46c}";
 pub const THERMOMETER: &str = "\u{e5c6}";
 pub const UNDO: &str = "\u{e038}";
 pub const CHECK_CIRCLE: &str = "\u{e184}";
+pub const EQUALS: &str = "\u{e21c}";
+pub const NOT_EQUALS: &str = "\u{eda6}";
 /// Page icons that are other glyphs.
 pub const PORTAINER: &str = BROWSERS;
 pub const CERTIFICATE: &str = LOCK;

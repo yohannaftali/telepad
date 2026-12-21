@@ -2,6 +2,10 @@
 
 Newest first.
 
+## [2026-12-21] — feat(gui): GPUI pages Tools (#282)
+- Authorized keys (by server, by public key, Add / revoke, My keys, All accounts), Host Management, Log info with security events, Update Strategy, Config.
+- Left for #283 (editor): editor colours and keys in Config ▸ Settings, highlighting in the JSON tab.
+
 ## [2026-12-21] — feat(gui): GPUI pages Monitor (#280); Docker, Kubernetes, Swarm (#281)
 - Host page and My Computer, Groups, Clusters, Hosts - [name], Security, Certificates; host editor with Remote Desktop settings, import, paste, How it runs.
 - Docker / Podman, Kubernetes and Docker Swarm pages. Portainers follow.
