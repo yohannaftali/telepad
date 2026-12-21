@@ -646,8 +646,12 @@ pub fn extract(
         wanted.insert(f.index, f);
     }
     let mut one = |dest: &mut dyn Remote, f: &Planned, r: &mut dyn Read, rep: &mut Report| {
-        let target = target_of(dest, &f.rel);
-        let exists = existing.contains_key(f.rel.as_str());
+        let mut target = target_of(dest, &f.rel);
+        let mut exists = existing.contains_key(f.rel.as_str());
+        if exists && decision == Decision::KeepBoth {
+            target = super::transfer::free_name(&target, &mut |p| dest.exists(p).is_some());
+            exists = false;
+        }
         let base = done;
         let mut p = |n: u64| progress(base + n);
         match write_one(dest, &target, r, f.size, f.mtime, exists, cancel, &mut p) {
@@ -1118,6 +1122,12 @@ mod tests {
         assert_eq!(r.skipped.len(), 1);
         let r = run(&p, Some("s3cret"), Decision::NewerOnly).unwrap();
         assert_eq!((r.files, r.skipped.len()), (0, 1), "the one there is newer");
+        run(&p, Some("s3cret"), Decision::KeepBoth).unwrap();
+        assert_eq!(std::fs::read(out.join("secret.txt")).unwrap(), b"old");
+        assert_eq!(
+            std::fs::read(out.join("secret (2).txt")).unwrap(),
+            b"top secret"
+        );
         run(&p, Some("s3cret"), Decision::Overwrite).unwrap();
         assert_eq!(
             std::fs::read(out.join("secret.txt")).unwrap(),

@@ -299,9 +299,14 @@ pub struct Transfer {
     pub between: Option<Between>,
     /// Waits between chunks (#256).
     pub paused: bool,
-    /// The items of the attempt before a Retry: a part goes on only when
-    /// its source is unchanged since then.
-    pub previous: Option<Vec<Item>>,
+    /// Since when, so the speed leaves the pause out.
+    pub paused_at: Option<Instant>,
+    /// The attempt before a Retry: its answers hold, and a part goes on
+    /// only when its source is unchanged since then.
+    pub previous: Option<Attempt>,
+    /// Items copied / found different by Verify.
+    pub done: BTreeSet<usize>,
+    pub bad: BTreeSet<usize>,
     /// Files whose copies were compared (Verify).
     pub verified: Option<usize>,
 }
@@ -315,6 +320,19 @@ impl Transfer {
         matches!(&self.state, TState::Failed(_) | TState::Cancelled)
             || matches!(self.state, TState::Done { failed, .. } if failed > 0)
     }
+    /// Hold or go on; `false`: nothing to change.
+    fn set_paused(&mut self, on: bool, now: Instant) -> bool {
+        if self.state != TState::Running || self.paused == on {
+            return false;
+        }
+        self.paused = on;
+        if on {
+            self.paused_at = Some(now);
+        } else if let Some(at) = self.paused_at.take() {
+            self.started = self.started.map(|t| t + now.duration_since(at));
+        }
+        true
+    }
     /// Time left at the speed so far.
     pub fn left(&self, now: Instant) -> Option<std::time::Duration> {
         let speed = self.speed(now).filter(|v| *v > 0.0)?;
@@ -323,19 +341,46 @@ impl Transfer {
     }
     /// Bytes per second since the copy started.
     pub fn speed(&self, now: Instant) -> Option<f64> {
+        let now = self.paused_at.unwrap_or(now);
         let t = now.duration_since(self.started?).as_secs_f64();
         (t > 0.5).then(|| self.bytes_done as f64 / t)
     }
 }
 
-/// The overwrite question for one existing file.
+/// The overwrite question of a transfer: every file that exists (#256). The
+/// answers are the transfer's `decisions`, Skip until chosen otherwise.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ask {
     pub transfer: u64,
     /// Item indexes of existing files, in order.
     pub conflicts: Vec<usize>,
-    /// Position in `conflicts` being asked.
-    pub at: usize,
+}
+
+/// What a transfer did before a Retry (#256).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Attempt {
+    pub items: Vec<Item>,
+    pub decisions: HashMap<usize, Decision>,
+    /// Items copied.
+    pub done: BTreeSet<usize>,
+    /// Items copied, but Verify found a difference.
+    pub bad: BTreeSet<usize>,
+}
+
+impl Attempt {
+    /// Everything of source `src` was copied (and so moved away).
+    fn moved(&self, src: &str) -> bool {
+        let below = |p: &str| {
+            p.strip_prefix(src)
+                .is_some_and(|r| r.is_empty() || r.starts_with(['/', '\\']))
+        };
+        let mut of = (0..self.items.len())
+            .filter(|&i| below(&self.items[i].src))
+            .peekable();
+        // A folder that existed counts as skipped, not copied.
+        of.peek().is_some()
+            && of.all(|i| self.done.contains(&i) || (self.items[i].is_dir && !self.items[i].whole))
+    }
 }
 
 /// A file operation the user asked for (toolbar, right-click menu, keys).
@@ -840,7 +885,7 @@ impl FileSession {
     pub fn running_transfers(&self) -> usize {
         self.transfers
             .iter()
-            .filter(|t| matches!(t.state, TState::Planning | TState::Running))
+            .filter(|t| matches!(t.state, TState::Planning | TState::Queued | TState::Running))
             .count()
     }
 
@@ -896,8 +941,6 @@ pub struct FileDraft {
     pub active: Option<Side>,
     pub show_hidden: bool,
     pub use_rsync: bool,
-    /// "Apply to all" in the overwrite question.
-    pub apply_all: bool,
     /// Name field of New folder / New file / Rename.
     pub name: String,
     /// Permissions dialog: mode bits and the octal text bound to them.
@@ -1695,11 +1738,6 @@ pub enum FmMsg {
         transfer: u64,
         result: Result<Vec<Item>, String>,
     },
-    /// Answer to the overwrite question (Apply to all from the draft).
-    Decide {
-        id: FmId,
-        decision: Decision,
-    },
     /// Stop asking: cancel the whole transfer.
     AskCancel(FmId),
     /// The overwrite question as a list (#256): one file, every file, go.
@@ -1739,7 +1777,8 @@ pub enum FmMsg {
         id: FmId,
         transfer: u64,
         checked: usize,
-        problems: Vec<String>,
+        /// (item, what is wrong with its copy).
+        problems: Vec<(usize, String)>,
     },
     Progress {
         id: FmId,
@@ -2188,13 +2227,6 @@ fn next_or_run(
 ) {
     let id = s.id;
     let mode = s.mode;
-    if let Some(a) = &s.ask
-        && a.transfer == transfer
-        && a.at < a.conflicts.len()
-    {
-        return;
-    }
-    s.ask = None;
     let Some(t) = s.transfer_mut(transfer) else {
         return;
     };
@@ -2221,6 +2253,9 @@ fn next_or_run(
     t.state = TState::Running;
     t.started = Some(now);
     t.paused = false;
+    t.paused_at = None;
+    t.done.clear();
+    t.bad.clear();
     let between = t
         .between
         .clone()
@@ -2275,6 +2310,48 @@ fn next_or_run(
     }
 }
 
+/// Why a transfer cannot be tried again; `None`: it can (#256).
+pub fn retry_blocked(s: &FileSession, transfer: u64) -> Option<&'static str> {
+    let t = s.transfer(transfer)?;
+    if t.sources.is_empty() && t.between.is_none() {
+        return Some("Synchronize again: it compares anew and copies what is missing");
+    }
+    let scp = s.mode == Mode::Fallback && t.between.is_none() && !t.rsync;
+    scp.then_some("Needs SFTP on the host")
+}
+
+/// Why a transfer cannot be paused: scp and rsync run as one program.
+pub fn pause_blocked(s: &FileSession, t: &Transfer) -> Option<&'static str> {
+    if t.rsync {
+        Some("rsync cannot be paused; cancel it and Retry goes on")
+    } else if s.mode == Mode::Fallback && t.between.is_none() {
+        Some("Needs SFTP on the host")
+    } else {
+        None
+    }
+}
+
+/// Put the next transfer that waits for an answer in front of the user.
+fn next_ask(s: &mut FileSession) {
+    if s.ask.is_some() {
+        return;
+    }
+    let Some(t) = s.transfers.iter_mut().find(|t| t.state == TState::Asking) else {
+        return;
+    };
+    let conflicts: Vec<usize> = (t.items.iter().enumerate())
+        .filter(|(n, i)| !i.is_dir && i.exists.is_some() && !t.decisions.contains_key(n))
+        .map(|(n, _)| n)
+        .collect();
+    for &n in &conflicts {
+        t.decisions.insert(n, Decision::Skip);
+    }
+    s.ask = Some(Ask {
+        transfer: t.id,
+        conflicts,
+    });
+}
+
 /// The first waiting transfer starts when no large one runs (#256).
 fn start_queued(
     s: &mut FileSession,
@@ -2289,9 +2366,15 @@ fn start_queued(
     if running {
         return;
     }
-    if let Some(t) = s.transfers.iter().find(|t| t.state == TState::Queued) {
-        let id = t.id;
+    // One that cannot start (its host is gone) does not hold up the rest.
+    while let Some(id) = (s.transfers.iter())
+        .find(|t| t.state == TState::Queued)
+        .map(|t| t.id)
+    {
         next_or_run(s, id, host_entry, fx, now);
+        if s.transfer(id).is_some_and(|t| t.state == TState::Running) {
+            break;
+        }
     }
 }
 
@@ -2311,14 +2394,31 @@ fn planned(
     // Retry (#256): what arrived complete is left; a part goes on only when
     // its source is the same as in the attempt before.
     if let Some(prev) = t.previous.take() {
-        for (n, it) in items.iter_mut().enumerate() {
-            let before = prev.iter().find(|p| p.src == it.src && !p.is_dir);
-            let same = before.is_some_and(|p| p.size == it.size && p.mtime == it.mtime);
-            if !it.is_dir && it.exists == Some((it.size, it.mtime)) {
-                t.decisions.insert(n, Decision::Skip);
-            } else if it.exists.is_some() && same && it.exists.is_some_and(|e| e.0 != it.size) {
-                // A file the attempt before left short: replace it.
-                t.decisions.insert(n, Decision::Overwrite);
+        let at: HashMap<&str, usize> = (prev.items.iter().enumerate())
+            .filter(|(_, p)| !p.is_dir)
+            .map(|(k, p)| (p.src.as_str(), k))
+            .collect();
+        for (n, it) in items.iter_mut().enumerate().filter(|(_, it)| !it.is_dir) {
+            let Some(&k) = at.get(it.src.as_str()) else {
+                continue;
+            };
+            let p = &prev.items[k];
+            let same = p.size == it.size && p.mtime == it.mtime;
+            let answer = prev.decisions.get(&k).copied();
+            let again = if prev.bad.contains(&k) {
+                // Verify found the copy wrong: again, never over another file.
+                Some(match answer {
+                    Some(Decision::KeepBoth) => Decision::KeepBoth,
+                    _ => Decision::Overwrite,
+                })
+            } else if prev.done.contains(&k) && same {
+                Some(Decision::Skip)
+            } else {
+                answer
+            };
+            // No answer yet and the file is there now: it is asked.
+            if let Some(a) = again {
+                t.decisions.insert(n, a);
             }
             it.resume = same && it.part.is_some();
         }
@@ -2340,11 +2440,7 @@ fn planned(
         next_or_run(s, transfer, host_entry, fx, now);
     } else {
         t.state = TState::Asking;
-        s.ask = Some(Ask {
-            transfer,
-            conflicts,
-            at: 0,
-        });
+        next_ask(s);
     }
 }
 
@@ -2872,7 +2968,10 @@ pub fn update(
                 opts: s.opts.clone(),
                 between: None,
                 paused: false,
+                paused_at: None,
                 previous: None,
+                done: BTreeSet::new(),
+                bad: BTreeSet::new(),
                 verified: None,
             });
             if rsync {
@@ -3565,26 +3664,6 @@ pub fn update(
                 }
             }
         },
-        FmMsg::Decide { decision, .. } => {
-            let Some(a) = s.ask.clone() else {
-                return fx;
-            };
-            let all = d.apply_all;
-            if let Some(t) = s.transfer_mut(a.transfer) {
-                let targets: Vec<usize> = if all {
-                    a.conflicts[a.at..].to_vec()
-                } else {
-                    vec![a.conflicts[a.at]]
-                };
-                for i in targets {
-                    t.decisions.insert(i, decision);
-                }
-            }
-            let at = if all { a.conflicts.len() } else { a.at + 1 };
-            s.ask = Some(Ask { at, ..a.clone() });
-            d.apply_all = false;
-            next_or_run(s, a.transfer, host_entry, &mut fx, now);
-        }
         FmMsg::AskRow { item, decision, .. } => {
             if let Some(a) = &s.ask
                 && a.conflicts.contains(&item)
@@ -3604,32 +3683,28 @@ pub fn update(
         }
         FmMsg::AskStart(_) => {
             if let Some(a) = s.ask.clone() {
-                s.ask = Some(Ask {
-                    at: a.conflicts.len(),
-                    ..a.clone()
-                });
+                s.ask = None;
                 next_or_run(s, a.transfer, host_entry, &mut fx, now);
+                next_ask(s);
             }
         }
         FmMsg::Pause { transfer, on, .. } => {
-            if s.mode == Mode::Fallback {
-                s.notice = Some("Pause needs SFTP on the host".into());
+            let why = s.transfer(transfer).and_then(|t| pause_blocked(s, t));
+            if let Some(why) = why {
+                s.notice = Some(why.into());
             } else if let Some(t) = s.transfer_mut(transfer)
-                && t.state == TState::Running
-                && t.paused != on
+                && t.set_paused(on, now)
             {
-                t.paused = on;
                 fx.push(FmEffect::Pause { id, transfer, on });
             }
         }
         FmMsg::PauseAll { on, .. } => {
-            if s.mode == Mode::Fallback {
-                s.notice = Some("Pause needs SFTP on the host".into());
-                return fx;
-            }
-            for t in s.transfers.iter_mut() {
-                if t.state == TState::Running && t.paused != on {
-                    t.paused = on;
+            let can: Vec<u64> = (s.transfers.iter())
+                .filter(|t| pause_blocked(s, t).is_none())
+                .map(|t| t.id)
+                .collect();
+            for t in s.transfers.iter_mut().filter(|t| can.contains(&t.id)) {
+                if t.set_paused(on, now) {
                     fx.push(FmEffect::Pause {
                         id,
                         transfer: t.id,
@@ -3639,13 +3714,14 @@ pub fn update(
             }
         }
         FmMsg::RetryTransfer { transfer, .. } => {
-            let mode = s.mode;
+            if let Some(why) = retry_blocked(s, transfer) {
+                s.notice = Some(why.into());
+                return fx;
+            }
             let Some(t) = s.transfer_mut(transfer).filter(|t| t.can_retry()) else {
                 return fx;
             };
-            t.previous = Some(std::mem::take(&mut t.items));
             t.state = TState::Planning;
-            t.decisions.clear();
             t.errors.clear();
             t.done_items = 0;
             t.bytes_done = 0;
@@ -3653,6 +3729,34 @@ pub fn update(
             t.current.clear();
             t.started = None;
             t.verified = None;
+            if t.rsync {
+                // rsync itself copies only what is missing.
+                fx.push(FmEffect::Rsync {
+                    id,
+                    transfer,
+                    direction: t.direction,
+                    sources: t.sources.iter().map(|(p, _)| p.clone()).collect(),
+                    dest: t.dest.clone(),
+                    dry_run: true,
+                    opts: t.opts.clone(),
+                });
+                return fx;
+            }
+            let before = Attempt {
+                items: std::mem::take(&mut t.items),
+                decisions: std::mem::take(&mut t.decisions),
+                done: std::mem::take(&mut t.done),
+                bad: std::mem::take(&mut t.bad),
+            };
+            // A Retry stopped while it was still listing keeps the attempt
+            // before it.
+            if !before.items.is_empty() {
+                if let Some(b) = t.between.as_mut().filter(|b| b.job.mv) {
+                    // What moved is no longer at the source.
+                    b.job.sources.retain(|(src, _)| !before.moved(src));
+                }
+                t.previous = Some(before);
+            }
             let between = t.between.clone();
             let (direction, sources, dest, opts) = (
                 t.direction,
@@ -3676,21 +3780,6 @@ pub fn update(
                         }
                     }
                 },
-                None if mode == Mode::Fallback => {
-                    let items = sources
-                        .iter()
-                        .map(|(src, is_dir)| Item {
-                            src: src.clone(),
-                            label: src.rsplit(['/', '\\']).next().unwrap_or(src).to_string(),
-                            is_dir: *is_dir,
-                            ..Default::default()
-                        })
-                        .collect();
-                    if let Some(t) = s.transfer_mut(transfer) {
-                        t.previous = None;
-                    }
-                    planned(s, transfer, items, host_entry, &mut fx, now);
-                }
                 None => fx.push(FmEffect::Plan {
                     id,
                     transfer,
@@ -3720,7 +3809,10 @@ pub fn update(
         } => {
             if let Some(t) = s.transfer_mut(transfer) {
                 t.verified = Some(checked);
-                t.errors.extend(problems);
+                for (i, why) in problems {
+                    t.bad.insert(i);
+                    t.errors.push(why);
+                }
             }
         }
         FmMsg::AskCancel(_) => {
@@ -3729,6 +3821,7 @@ pub fn update(
             {
                 t.state = TState::Cancelled;
             }
+            next_ask(s);
         }
         FmMsg::Progress {
             transfer, event, ..
@@ -3744,6 +3837,9 @@ pub fn update(
                     Event::Wrote(..) => {}
                     Event::Done(i, r) => {
                         t.done_items += 1;
+                        if r == Ok(true) {
+                            t.done.insert(i);
+                        }
                         if let Err(e) = r
                             && !e.contains("Cancelled")
                         {
@@ -3767,11 +3863,8 @@ pub fn update(
             if let Some(t) = s.transfer_mut(transfer) {
                 t.current.clear();
                 t.paused = false;
-                let bad = t
-                    .errors
-                    .iter()
-                    .filter(|e| e.contains("verify failed"))
-                    .count();
+                let now = t.paused_at.take().unwrap_or(now);
+                let bad = t.bad.len();
                 t.state = match result {
                     Ok((copied, skipped, failed)) => TState::Done {
                         copied: copied.saturating_sub(bad),
@@ -3829,6 +3922,7 @@ pub fn update(
                         t.state = TState::Cancelled;
                         if s.ask.as_ref().is_some_and(|a| a.transfer == transfer) {
                             s.ask = None;
+                            next_ask(s);
                         }
                     }
                     TState::Planning | TState::Running => {
@@ -4490,7 +4584,10 @@ fn relocate(
             job: job.clone(),
         }),
         paused: false,
+        paused_at: None,
         previous: None,
+        done: BTreeSet::new(),
+        bad: BTreeSet::new(),
         verified: None,
     });
     fx.push(FmEffect::PlanBetween {
@@ -4614,7 +4711,10 @@ fn run_sync(
             },
             between: None,
             paused: false,
+            paused_at: None,
             previous: None,
+            done: BTreeSet::new(),
+            bad: BTreeSet::new(),
             verified: None,
         });
         planned(s, tid, items, host_entry, fx, now);
@@ -5126,7 +5226,6 @@ fn msg_id(m: &FmMsg) -> FmId {
         | DropFiles { id, .. }
         | Relocated { id, .. }
         | Planned { id, .. }
-        | Decide { id, .. }
         | AskRow { id, .. }
         | AskAll { id, .. }
         | Pause { id, .. }

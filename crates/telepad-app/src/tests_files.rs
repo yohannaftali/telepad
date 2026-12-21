@@ -296,25 +296,36 @@ fn upload_asks_about_existing_files_then_copies() {
     );
     assert_eq!(fs(&s).transfer(tid).unwrap().state, TState::Asking);
     assert_eq!(fs(&s).ask.as_ref().unwrap().conflicts, vec![1, 2, 3]);
+    let answers = |s: &State| fs(s).transfer(tid).unwrap().decisions.clone();
+    assert!(
+        answers(&s).values().all(|d| *d == Decision::Skip),
+        "safe until chosen"
+    );
+    let decision = Decision::Overwrite;
+    assert!(send(&mut s, FmMsg::AskAll { id, decision }).is_empty());
+    let decision = Decision::Skip;
     assert!(
         send(
             &mut s,
-            FmMsg::Decide {
+            FmMsg::AskRow {
                 id,
-                decision: Decision::Skip
+                item: 1,
+                decision
             }
         )
         .is_empty()
     );
-    assert_eq!(fs(&s).ask.as_ref().unwrap().at, 1);
-    draft(&mut s).apply_all = true;
-    let fx = send(
+    let decision = Decision::Overwrite;
+    send(
         &mut s,
-        FmMsg::Decide {
+        FmMsg::AskRow {
             id,
-            decision: Decision::Overwrite,
+            item: 0,
+            decision,
         },
     );
+    assert_eq!(answers(&s).len(), 3, "item 0 was not asked about");
+    let fx = send(&mut s, FmMsg::AskStart(id));
     match &fx[..] {
         [
             FmEffect::Run {
@@ -329,7 +340,6 @@ fn upload_asks_about_existing_files_then_copies() {
         other => panic!("{other:?}"),
     }
     assert!(fs(&s).ask.is_none());
-    assert!(!draft(&mut s).apply_all, "Apply to all is per question");
     let t = fs(&s).transfer(tid).unwrap();
     assert_eq!(
         (t.state.clone(), t.bytes_total),
@@ -500,13 +510,9 @@ fn hosts_without_sftp_copy_with_scp_after_a_name_check() {
     assert!(fx.is_empty(), "notes.txt exists on the host: ask first");
     let tid = fs(&s).transfers[0].id;
     assert_eq!(fs(&s).ask.as_ref().unwrap().conflicts, vec![0]);
-    let fx = send(
-        &mut s,
-        FmMsg::Decide {
-            id,
-            decision: Decision::NewerOnly,
-        },
-    );
+    let decision = Decision::NewerOnly;
+    send(&mut s, FmMsg::AskAll { id, decision });
+    let fx = send(&mut s, FmMsg::AskStart(id));
     match &fx[..] {
         [
             FmEffect::Scp {
@@ -1761,7 +1767,8 @@ fn a_move_runs_after_its_questions_and_lists_both_folders() {
     );
     assert!(fs(&s).ask.is_some());
     let decision = Decision::Overwrite;
-    let fx = send(&mut s, FmMsg::Decide { id, decision });
+    send(&mut s, FmMsg::AskAll { id, decision });
+    let fx = send(&mut s, FmMsg::AskStart(id));
     assert!(matches!(&fx[..], [FmEffect::RunBetween { decisions, .. }] if decisions.len() == 1));
     let outcome = telepad_core::files::between::Outcome {
         copied: 1,
@@ -3494,4 +3501,344 @@ fn hosts_without_sftp_have_no_archive_work() {
     assert!(send(&mut s, FmMsg::CompressAsk { id, side }).is_empty());
     assert_eq!(fs(&s).notice.as_deref(), Some("Needs SFTP on the host"));
     assert_eq!(archive_blocked(fs(&s), Side::Local), None);
+}
+
+/// An upload of `items` that is planned; its id.
+fn upload(s: &mut State, id: FmId, items: Vec<Item>) -> (u64, Vec<FmEffect>) {
+    let names = vec!["site".to_string()];
+    send(
+        s,
+        FmMsg::Copy {
+            id,
+            from: Side::Local,
+            names,
+        },
+    );
+    let transfer = fs(s).transfers.last().unwrap().id;
+    let result = Ok(items);
+    let fx = send(
+        s,
+        FmMsg::Planned {
+            id,
+            transfer,
+            result,
+        },
+    );
+    (transfer, fx)
+}
+
+fn state_of(s: &State, transfer: u64) -> TState {
+    fs(s).transfer(transfer).unwrap().state.clone()
+}
+
+fn done(s: &mut State, id: FmId, transfer: u64, i: usize, r: Result<bool, String>) {
+    let event = Event::Done(i, r);
+    send(
+        s,
+        FmMsg::Progress {
+            id,
+            transfer,
+            event,
+        },
+    );
+}
+
+#[test]
+fn large_copies_wait_in_a_queue_that_can_be_reordered() {
+    let (mut s, id) = opened(Mode::Sftp);
+    let big = |n: &str| vec![item(n, false, LARGE, false)];
+    let (a, _) = upload(&mut s, id, big("a"));
+    let (b, fx) = upload(&mut s, id, big("b"));
+    assert!(fx.is_empty(), "b waits for a");
+    let (c, _) = upload(&mut s, id, big("c"));
+    let (small, _) = upload(&mut s, id, vec![item("x", false, 5, false)]);
+    assert_eq!(state_of(&s, a), TState::Running);
+    assert_eq!(
+        (state_of(&s, b), state_of(&s, c)),
+        (TState::Queued, TState::Queued)
+    );
+    assert_eq!(state_of(&s, small), TState::Running, "small ones go ahead");
+    assert_eq!(fs(&s).running_transfers(), 4, "waiting ones count as work");
+    send(
+        &mut s,
+        FmMsg::QueueMove {
+            id,
+            transfer: c,
+            up: true,
+        },
+    );
+    send(
+        &mut s,
+        FmMsg::QueueMove {
+            id,
+            transfer: c,
+            up: true,
+        },
+    );
+    let ok = || Ok((1, 0, 0));
+    send(
+        &mut s,
+        FmMsg::Finished {
+            id,
+            transfer: small,
+            result: ok(),
+        },
+    );
+    assert_eq!(state_of(&s, c), TState::Queued, "a still runs");
+    send(
+        &mut s,
+        FmMsg::Finished {
+            id,
+            transfer: a,
+            result: ok(),
+        },
+    );
+    assert_eq!(
+        (state_of(&s, c), state_of(&s, b)),
+        (TState::Running, TState::Queued)
+    );
+    send(&mut s, FmMsg::Cancel { id, transfer: b });
+    assert_eq!(state_of(&s, b), TState::Cancelled);
+}
+
+#[test]
+fn a_second_question_waits_for_the_first() {
+    let (mut s, id) = opened(Mode::Sftp);
+    let (a, _) = upload(&mut s, id, vec![item("a", false, 1, true)]);
+    let (b, _) = upload(&mut s, id, vec![item("b", false, 1, true)]);
+    let (free, _) = upload(&mut s, id, vec![item("c", false, 1, false)]);
+    assert_eq!(state_of(&s, free), TState::Running);
+    assert_eq!(fs(&s).ask.as_ref().unwrap().transfer, a, "still the first");
+    send(&mut s, FmMsg::AskStart(id));
+    assert_eq!(fs(&s).ask.as_ref().unwrap().transfer, b);
+    send(&mut s, FmMsg::AskCancel(id));
+    assert!(fs(&s).ask.is_none());
+    assert_eq!(
+        (state_of(&s, a), state_of(&s, b)),
+        (TState::Running, TState::Cancelled)
+    );
+}
+
+#[test]
+fn pause_holds_one_or_all_and_leaves_the_speed_alone() {
+    let (mut s, id) = opened(Mode::Sftp);
+    let (a, _) = upload(&mut s, id, vec![item("a", false, 1000, false)]);
+    let (b, _) = upload(&mut s, id, vec![item("b", false, 1000, false)]);
+    let fx = send(
+        &mut s,
+        FmMsg::Pause {
+            id,
+            transfer: a,
+            on: true,
+        },
+    );
+    assert!(matches!(&fx[..], [FmEffect::Pause { on: true, .. }]));
+    let fx = send(&mut s, FmMsg::PauseAll { id, on: true });
+    assert_eq!(fx.len(), 1, "a is paused already");
+    assert_eq!(send(&mut s, FmMsg::PauseAll { id, on: false }).len(), 2);
+    assert!(!fs(&s).transfer(b).unwrap().paused);
+    // 100 bytes in 1 s, then an hour of pause: still 100 bytes / s.
+    let t0 = Instant::now();
+    let at = |secs| t0 + std::time::Duration::from_secs(secs);
+    let mut t = fs(&s).transfer(a).unwrap().clone();
+    t.started = Some(t0);
+    t.bytes_done = 100;
+    t.paused = true;
+    t.paused_at = Some(at(1));
+    assert_eq!(t.speed(at(3600)).unwrap().round(), 100.0);
+    assert_eq!(t.left(at(3600)).unwrap().as_secs(), 9);
+    // scp cannot be paused, and says why.
+    let (mut s, id) = opened(Mode::Fallback);
+    let names = vec!["site".to_string()];
+    send(
+        &mut s,
+        FmMsg::Copy {
+            id,
+            from: Side::Local,
+            names,
+        },
+    );
+    let transfer = fs(&s).transfers[0].id;
+    assert!(
+        send(
+            &mut s,
+            FmMsg::Pause {
+                id,
+                transfer,
+                on: true
+            }
+        )
+        .is_empty()
+    );
+    assert_eq!(fs(&s).notice.as_deref(), Some("Needs SFTP on the host"));
+    assert_eq!(
+        retry_blocked(fs(&s), transfer),
+        Some("Needs SFTP on the host")
+    );
+}
+
+#[test]
+fn retry_copies_what_is_missing_and_keeps_the_answers() {
+    let (mut s, id) = opened(Mode::Sftp);
+    let names = ["done", "skip", "both", "part", "changed", "wrong"];
+    let plan = |exists: [bool; 6]| -> Vec<Item> {
+        let v = names.iter().zip(exists);
+        v.map(|(n, e)| item(n, false, 100, e)).collect()
+    };
+    let first = plan([false, true, true, false, false, false]);
+    let (transfer, _) = upload(&mut s, id, first);
+    let decision = Decision::KeepBoth;
+    send(
+        &mut s,
+        FmMsg::AskRow {
+            id,
+            item: 2,
+            decision,
+        },
+    );
+    send(&mut s, FmMsg::AskStart(id));
+    for (i, r) in [(0, Ok(true)), (1, Ok(false)), (2, Ok(true)), (5, Ok(true))] {
+        done(&mut s, id, transfer, i, r);
+    }
+    done(&mut s, id, transfer, 3, Err("connection lost".into()));
+    done(&mut s, id, transfer, 4, Err("connection lost".into()));
+    let problems = vec![(5, "wrong: verify failed".to_string())];
+    send(
+        &mut s,
+        FmMsg::Verified {
+            id,
+            transfer,
+            checked: 3,
+            problems,
+        },
+    );
+    send(
+        &mut s,
+        FmMsg::Finished {
+            id,
+            transfer,
+            result: Ok((3, 1, 2)),
+        },
+    );
+    let want = TState::Done {
+        copied: 2,
+        skipped: 1,
+        failed: 3,
+    };
+    assert_eq!(state_of(&s, transfer), want, "a wrong copy is a failure");
+    let fx = send(&mut s, FmMsg::RetryTransfer { id, transfer });
+    assert!(matches!(&fx[..], [FmEffect::Plan { sources, .. }] if sources.len() == 1));
+    let mut again = plan([true, true, true, false, false, true]);
+    again[3].part = Some(40);
+    again[4].part = Some(40);
+    again[4].mtime = Some(999_999);
+    let result = Ok(again);
+    let fx = send(
+        &mut s,
+        FmMsg::Planned {
+            id,
+            transfer,
+            result,
+        },
+    );
+    let [
+        FmEffect::Run {
+            items, decisions, ..
+        },
+    ] = &fx[..]
+    else {
+        panic!("no new question: {fx:?}");
+    };
+    let what: Vec<_> = (0..6).map(|i| decisions.get(&i).copied()).collect();
+    use Decision::{Overwrite, Skip};
+    assert_eq!(
+        what,
+        [
+            Some(Skip),
+            Some(Skip),
+            Some(Skip),
+            None,
+            None,
+            Some(Overwrite)
+        ]
+    );
+    assert!(items[3].resume, "goes on");
+    assert!(!items[4].resume, "its source changed: from the start");
+    // Finished well: nothing to retry.
+    send(
+        &mut s,
+        FmMsg::Finished {
+            id,
+            transfer,
+            result: Ok((3, 3, 0)),
+        },
+    );
+    assert!(send(&mut s, FmMsg::RetryTransfer { id, transfer }).is_empty());
+}
+
+#[test]
+fn retry_of_a_move_leaves_out_what_has_moved() {
+    let (mut s, id) = opened(Mode::Sftp);
+    let l = Side::Local;
+    select(&mut s, l, &["notes.txt", "site"]);
+    send(&mut s, FmMsg::MoveOver { id, side: l });
+    if fs(&s).dialog.is_some() {
+        send(&mut s, FmMsg::Confirm(id));
+    }
+    let transfer = fs(&s).transfers[0].id;
+    let mut items = vec![
+        item("notes.txt", false, 5, false),
+        item("site/", true, 0, false),
+        item("site/a", false, 5, false),
+    ];
+    for (it, p) in items.iter_mut().zip(["notes.txt", "site", "site/a"]) {
+        it.src = local_join("/home/me", p);
+    }
+    let result = Ok(items);
+    send(
+        &mut s,
+        FmMsg::Planned {
+            id,
+            transfer,
+            result,
+        },
+    );
+    done(&mut s, id, transfer, 0, Ok(true));
+    done(&mut s, id, transfer, 1, Ok(true));
+    done(&mut s, id, transfer, 2, Err("full".into()));
+    send(
+        &mut s,
+        FmMsg::Finished {
+            id,
+            transfer,
+            result: Ok((2, 0, 1)),
+        },
+    );
+    let fx = send(&mut s, FmMsg::RetryTransfer { id, transfer });
+    let job = fx.iter().find_map(|e| match e {
+        FmEffect::PlanBetween { job, .. } => Some(job),
+        _ => None,
+    });
+    assert_eq!(
+        job.unwrap().sources,
+        [(local_join("/home/me", "site"), true)]
+    );
+}
+
+#[test]
+fn a_long_copy_tells_when_it_ends() {
+    let (mut s, id) = opened(Mode::Sftp);
+    for (secs, told) in [(3, false), (11, true)] {
+        let (transfer, _) = upload(&mut s, id, vec![item("a", false, 1, false)]);
+        let end = Instant::now() + std::time::Duration::from_secs(secs);
+        let result = Ok((1, 0, 0));
+        let m = FmMsg::Finished {
+            id,
+            transfer,
+            result,
+        };
+        let fx = update(&mut s, Msg::Files(m), end);
+        let is = |e: &Effect| matches!(e, Effect::Files(FmEffect::Notify { .. }));
+        assert_eq!(fx.iter().any(is), told, "{secs} s");
+    }
 }

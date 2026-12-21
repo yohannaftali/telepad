@@ -920,3 +920,159 @@ fn archives_to_and_from_a_host() {
     );
     std::fs::remove_dir_all(&here).unwrap();
 }
+
+/// The transfer queue on a host (#256): parts go on in both directions, Keep
+/// both, many small files over one and over several connections (timed),
+/// SHA-256 of many files in one script.
+#[test]
+fn queue_resume_parallel_and_verify_on_a_host() {
+    use super::checksum;
+    use super::transfer::{Control, Event, Options, Remote, run_many};
+    let Some((s, host, _)) = lab() else {
+        eprintln!("TELEPAD_TEST_SSH not set: skipped");
+        return;
+    };
+    let mut c = Sftp::connect(&s, &host).unwrap();
+    let root = sftp::join(&c.realpath(".").unwrap(), "q256");
+    lab_sh(&s, &host, "rm -rf ~/q256; mkdir -p ~/q256/one ~/q256/many");
+    let here = local_dir("q256");
+    let no = AtomicBool::new(false);
+    let ctl = Control {
+        cancel: &no,
+        pause: &no,
+    };
+    let bin = Options {
+        mode: transfer::TransferMode::Binary,
+        ..Default::default()
+    };
+    let none = HashMap::new();
+
+    // Upload, then download, each from a part of 700 000 bytes.
+    let data: Vec<u8> = (0..2_000_000u32).map(|i| (i * 7 % 253) as u8).collect();
+    std::fs::write(here.join("big.bin"), &data).unwrap();
+    let part = sftp::join(&root, "big.bin.telepad-part");
+    c.upload(&mut &data[..700_000], &part, None, &no, &mut |_| {})
+        .unwrap();
+    let up = |c: &mut Sftp, src: &str, is_dir, dest: &str| {
+        let src = vec![(here.join(src).display().to_string(), is_dir)];
+        transfer::plan(c, Direction::Upload, &src, dest, &bin, &no).unwrap()
+    };
+    let mut items = up(&mut c, "big.bin", false, &root);
+    assert_eq!(items[0].part, Some(700_000));
+    items[0].resume = true;
+    let mut chunks = vec![];
+    let mut note = |e| {
+        if let Event::Bytes(n) = e {
+            chunks.push(n);
+        }
+    };
+    let r = run_many(
+        &mut c,
+        None,
+        Direction::Upload,
+        &items,
+        &none,
+        &bin,
+        &ctl,
+        &mut note,
+    );
+    assert_eq!(r, (1, 0, 0));
+    assert_eq!(
+        (chunks[0], chunks.iter().sum::<u64>()),
+        (700_000, 2_000_000)
+    );
+    let far = sftp::join(&root, "big.bin");
+    let back = here.join("back");
+    std::fs::create_dir_all(&back).unwrap();
+    std::fs::write(back.join("big.bin.telepad-part"), &data[..700_000]).unwrap();
+    let to = back.display().to_string();
+    let from = [(far.clone(), false)];
+    let mut items = transfer::plan(&mut c, Direction::Download, &from, &to, &bin, &no).unwrap();
+    assert_eq!(items[0].part, Some(700_000));
+    items[0].resume = true;
+    let r = run_many(
+        &mut c,
+        None,
+        Direction::Download,
+        &items,
+        &none,
+        &bin,
+        &ctl,
+        &mut |_| {},
+    );
+    assert_eq!(r, (1, 0, 0));
+    assert!(std::fs::read(back.join("big.bin")).unwrap() == data);
+
+    // Keep both.
+    let items = up(&mut c, "big.bin", false, &root);
+    let both: HashMap<usize, Decision> = [(0, Decision::KeepBoth)].into();
+    run_many(
+        &mut c,
+        None,
+        Direction::Upload,
+        &items,
+        &both,
+        &bin,
+        &ctl,
+        &mut |_| {},
+    );
+    let second = sftp::join(&root, "big (2).bin");
+    assert_eq!(c.stat(&second).unwrap().size, Some(2_000_000));
+
+    // Many small files, one connection and four.
+    std::fs::create_dir_all(here.join("small")).unwrap();
+    for i in 0..200 {
+        std::fs::write(here.join(format!("small/f{i}")), vec![i as u8; 2000]).unwrap();
+    }
+    let open = || -> Result<Box<dyn Remote>, String> { Ok(Box::new(Sftp::connect(&s, &host)?)) };
+    for (n, dest) in [(1, "one"), (4, "many")] {
+        let opts = Options {
+            parallel: n,
+            ..bin.clone()
+        };
+        let items = up(&mut c, "small", true, &sftp::join(&root, dest));
+        let t = std::time::Instant::now();
+        let r = run_many(
+            &mut c,
+            Some(&open),
+            Direction::Upload,
+            &items,
+            &none,
+            &opts,
+            &ctl,
+            &mut |_| {},
+        );
+        eprintln!("200 small files over {n} connection(s): {:?}", t.elapsed());
+        assert_eq!(r, (201, 0, 0));
+    }
+    lab_sh(
+        &s,
+        &host,
+        "cd ~/q256 && diff -r one many && ! find . -name '*.telepad-part' | grep -q .",
+    );
+
+    // Verify: the host's digests in one script; a changed copy is named.
+    lab_sh(&s, &host, "printf x >> ~/q256/many/small/f7");
+    let pairs: Vec<checksum::Pair> = ["f6", "f7"]
+        .iter()
+        .map(|n| {
+            let a = here.join("small").join(n).display().to_string();
+            (
+                n.to_string(),
+                a,
+                sftp::join(&root, &format!("many/small/{n}")),
+            )
+        })
+        .collect();
+    let theirs: Vec<String> = pairs.iter().map(|p| p.2.clone()).collect();
+    let sums = checksum::remote_many(&s, &host, &theirs, &no).unwrap();
+    assert!(sums.is_some(), "BusyBox has sha256sum");
+    for given in [sums, None] {
+        let bad = checksum::verify(&pairs, given, &mut c, &no);
+        assert_eq!(bad.len(), 1);
+        assert_eq!(bad[0].0, 1);
+        assert!(bad[0].1.contains(checksum::DIFFERS));
+    }
+    lab_sh(&s, &host, "rm -rf ~/q256");
+    std::fs::remove_dir_all(&here).unwrap();
+}

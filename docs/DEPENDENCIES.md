@@ -49,6 +49,7 @@ library at all in `telepad-app`), and add an entry here in the same PR.
 | [tar](#tar) | core | tar / tar.gz archives in the file window (#258) |
 | [flate2](#flate2) | core | gzip of SQL / CSV exports and database dumps; reading `.gz` files (#244) |
 | [sha2](#sha2) | core | SHA-256 of downloads, key fingerprints, certificate pins, file checksums |
+| [notify-rust](#notify-rust) | core | the notification at the end of a long copy (#256) |
 | [md-5](#md-5) | core | MD5 of a file in the file window's Properties |
 | [rustls](#rustls) | core | TLS to Portainer with a pinned certificate |
 | [keyring](#keyring) | core | database passwords and Portainer tokens in the OS password store |
@@ -358,6 +359,18 @@ and `known_hosts` work exactly as in their terminal.
 - **Why:** audited, pure Rust, no OpenSSL.
 - **How:** `Sha256::digest(bytes)`; the update aborts before anything is replaced if the hash
   differs from the release's `.sha256` file.
+
+### notify-rust
+
+- **What:** desktop notifications of the system (Windows toast, macOS Notification Center, D-Bus on
+  Linux). MIT / Apache-2.0.
+- **Who:** `telepad-core`.
+- **Where:** `platform.rs` `notify` only (#256).
+- **When:** a copy of 10 seconds or more ends while Telepad is not the window in front.
+- **Why:** egui can only flash the taskbar button; the three systems have three different APIs.
+- **How:** default features (Linux: `zbus`, pure Rust, no `libdbus`), called on its own thread; an
+  error is ignored. Telepad registers no application ID on Windows, so the toast appears under
+  *Windows PowerShell*.
 
 ### md-5
 

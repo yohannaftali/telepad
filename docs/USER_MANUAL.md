@@ -1703,17 +1703,31 @@ windows can be open at once, one per host.
   - **Upload** (local → host folder) or **Download** (host → local folder), or
   - **F5** copies the selection of the active pane to the other pane, or
   - drag the files onto the other pane.
-- **The file exists**: when a file is already there, Telepad shows both sizes and times and
-  asks **Overwrite**, **Skip**, **Newer only** (overwrite only when the copied file is
-  newer) or **Cancel transfer**. Tick **Apply to all … existing file(s)** to answer once for
-  the whole transfer.
+- **Files exist already**: before a copy starts, Telepad lists every file that is there
+  already, with both sizes and times. Choose for each one in the **Do** column, or **For all of
+  them** above the table: **Overwrite**, **Skip** (chosen at first), **Newer only** (overwrite only
+  when the copied file is newer) or **Keep both** (the copy gets a free name beside the existing
+  file: `name (2).ext`). **Start** begins the copy; **Cancel transfer** copies nothing.
 - **Transfers** (bottom): every copy, newest first, with a progress bar (bytes done, speed,
-  current file) and **Cancel**. A finished row says how many files were copied, skipped
+  time left, current file) and **Cancel**. A finished row says how many files were copied, skipped
   or failed; failures are listed under **error(s)**. **Clear finished** removes the
-  finished rows.
+  finished rows. When several copies run or wait, a line above them shows the total and the time
+  left.
+  - **Pause** / **Resume** holds one copy, **Pause all** / **Resume all** every one of the window; a
+    paused file goes on where it stopped. scp and rsync cannot be paused.
+  - **Retry** on a copy that failed, was cancelled or has failed files copies only what is
+    missing. Your answers about existing files hold. After a lost connection, a file that
+    stopped half way goes on from its `.telepad-part` when its source still has the same size and
+    time, else it starts again (text files and copies between two hosts always start again).
+    After a Synchronize, synchronize again instead. Without SFTP on the host Retry is off.
+  - **Queue**: copies of 64 MiB or more in one window run one after the other (*waiting for the
+    large copy before it*); **Sooner** / **Later** change the order. Smaller copies start at once.
+  - **Notification**: when a copy that took 10 seconds or more ends while another program is in
+    front, the system shows a notification (on Windows it appears under *Windows PowerShell*).
 
 Files are written next to their target as `<name>.telepad-part` and renamed only when
-complete, so a cancelled or failed copy never leaves half a file in place of a good one.
+complete, so a cancelled or failed copy never leaves half a file in place of a good one. The part
+of a failed file stays for **Retry**; a cancelled one is deleted.
 Copied files keep their modified time (so **Newer only** works the next time). On the host,
 new files get the permissions the host's umask gives them; Telepad never runs `sudo`, so
 only folders the login user may write to can be changed.
@@ -2038,6 +2052,13 @@ The top bar of a file window has four tools that work between the two panes:
   - **Exclude folders**: names or patterns with `*` and `?`, separated by `;` (for example
     `node_modules; .git; dist`); such folders are never copied, also inside copied folders
     (rsync: `--exclude`).
+  - **Verify after the copy** (off): compares the SHA-256 of both sides of every copied file. On
+    a host `sha256sum` makes it, or the file is read back over SFTP. A difference is an error
+    that names the file, and **Retry** copies it again. A move deletes the original only after
+    its copy was found the same. scp and rsync copies are not verified.
+  - **Small files at once** (3, up to 6): files under 1 MiB go over this many SFTP connections,
+    which is much faster on a slow line. Each is an SSH login of its own; all copies of a window
+    together open at most 5 more than one each.
   They apply to Upload / Download, drag and drop, F5 and Synchronize.
 
 ### Transfer history

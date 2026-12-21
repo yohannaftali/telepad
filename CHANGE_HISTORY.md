@@ -2,6 +2,15 @@
 
 Newest first.
 
+## [2026-12-21] — feat(files): transfer queue — pause, retry, parallel, verify, keep both (#256)
+- Core: `transfer::run_many` (pause between chunks, small files over several SFTP connections, parts continued with `put_at` / `get_from`, failed files keep their part), `Decision::KeepBoth`, `checksum::verify` / `verify_text` / `remote_many`, `between` verifies before a move deletes the original. `platform::notify`. New: `notify-rust`.
+- App: large copies of a window queue (Sooner / Later), Pause / Pause all, Retry (earlier answers hold, copied files left, files Verify found wrong copied again, what moved left out), the overwrite question as one list with a choice per file and for all (Skip until chosen), one question at a time.
+- GUI: queue buttons, total progress and time left, the list question, Verify and Small files at once in Transfer settings. Runtime: at most 5 extra SFTP logins per window for all its copies.
+- Fixed on the way: a second transfer's question or start dropped the question that was open, which left the first transfer waiting for ever.
+- Measured in the lab, 200 files of 2 kB, one / four connections: 0.71 s / 0.27 s on the same PC, 62.3 s / 16.2 s with 20 ms of delay each way.
+- Verified: fmt, clippy, workspace tests (queue order, questions, pause and speed, retry rules, moves, notification, everything drawn headless, a move with a corrupted copy keeps the original); live against the lab: parts continued in both directions, Keep both, one and four connections give the same files, a changed copy named; through the runtime: pause in the middle of 120 MB, Verify of text and binary, Retry after a folder that could not be written.
+- Not verified: the real window; the notification itself on screen; macOS / Linux GUI.
+
 ## [2026-12-21] — Tested and merged: #258 archives
 - Merged in #270; CI green on Windows, macOS and Linux (incl. files-live).
 

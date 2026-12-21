@@ -99,6 +99,8 @@ struct FileWorker {
     cancels: HashMap<u64, Arc<AtomicBool>>,
     /// Paused transfers wait between chunks (#256).
     pauses: HashMap<u64, Arc<AtomicBool>>,
+    /// SFTP logins opened for small files, all transfers together.
+    extra: Arc<std::sync::atomic::AtomicUsize>,
     /// Stops a running delete / permission change when the window closes.
     stop: Arc<AtomicBool>,
     host: telepad_core::config::HostEntry,
@@ -321,7 +323,8 @@ fn run_file_op(
 
 /// Verify (#256): SHA-256 of both sides of each file copied, the host's
 /// with `sha256sum` when it has it, else read back over the connection.
-/// Text-mode copies are converted, so they are not compared.
+/// Files copied as text are read back and compared with the source as it
+/// was converted. Returns (files compared, (item, what is wrong)).
 #[allow(clippy::too_many_arguments)]
 fn verify_copies(
     ssh: &SshSettings,
@@ -329,23 +332,31 @@ fn verify_copies(
     other: &mut dyn telepad_core::files::transfer::Remote,
     direction: telepad_core::files::transfer::Direction,
     items: &[telepad_core::files::transfer::Item],
-    copied: &HashMap<usize, String>,
+    copied: &std::collections::BTreeMap<usize, String>,
     opts: &telepad_core::files::transfer::Options,
     cancel: &AtomicBool,
-) -> (usize, Vec<String>) {
+) -> (usize, Vec<(usize, String)>) {
     use telepad_core::files::{checksum, transfer::Direction};
     let mut pairs: Vec<checksum::Pair> = Vec::new();
-    let mut skipped = 0;
-    let mut keys: Vec<&usize> = copied.keys().collect();
-    keys.sort();
-    for i in keys {
-        let it = &items[*i];
-        let dst = &copied[i];
+    let mut at = Vec::new();
+    let mut problems = Vec::new();
+    let mut checked = 0;
+    for (&i, dst) in copied.iter().filter(|(i, _)| !items[**i].is_dir) {
+        if cancel.load(Ordering::Relaxed) {
+            return (checked, problems);
+        }
+        let it = &items[i];
+        checked += 1;
         let name = it.src.rsplit(['/', '\\']).next().unwrap_or(&it.src);
         if opts.text_for(name, it.size) {
-            skipped += 1;
+            match checksum::verify_text(direction, &it.src, dst, other, cancel) {
+                Ok(true) => {}
+                Ok(false) => problems.push((i, format!("{}: {}", it.label, checksum::DIFFERS))),
+                Err(e) => problems.push((i, format!("{}: not verified, {e}", it.label))),
+            }
             continue;
         }
+        at.push(i);
         pairs.push(match direction {
             Direction::Upload => (it.label.clone(), it.src.clone(), dst.clone()),
             Direction::Download => (it.label.clone(), dst.clone(), it.src.clone()),
@@ -359,13 +370,40 @@ fn verify_copies(
             .ok()
             .flatten()
     };
-    let mut problems = checksum::verify(&pairs, sums, other, cancel);
-    if skipped > 0 {
-        problems.push(format!(
-            "{skipped} text-mode file(s) not compared (their line ends changed)"
-        ));
+    let bad = checksum::verify(&pairs, sums, other, cancel);
+    problems.extend(bad.into_iter().map(|(k, why)| (at[k], why)));
+    (checked, problems)
+}
+
+/// More SFTP logins for the small files of one window's transfers (#256),
+/// all of them together: with the window's own ones this stays below
+/// sshd's default of 10 sessions.
+const EXTRA_LOGINS: usize = 5;
+
+/// Room for extra logins taken by one transfer, given back when it ends.
+struct Extra {
+    all: Arc<std::sync::atomic::AtomicUsize>,
+    mine: std::sync::atomic::AtomicUsize,
+}
+
+impl Extra {
+    fn take(&self) -> bool {
+        // Counted first, so two transfers cannot both take the last one.
+        let ok = self.all.fetch_add(1, Ordering::Relaxed) < EXTRA_LOGINS;
+        if ok {
+            self.mine.fetch_add(1, Ordering::Relaxed);
+        } else {
+            self.all.fetch_sub(1, Ordering::Relaxed);
+        }
+        ok
     }
-    (pairs.len(), problems)
+}
+
+impl Drop for Extra {
+    fn drop(&mut self) {
+        let n = self.mine.load(Ordering::Relaxed);
+        self.all.fetch_sub(n, Ordering::Relaxed);
+    }
 }
 
 /// Sends a transfer's events; bytes are summed and sent a few times a second.
@@ -1784,6 +1822,7 @@ impl Runtime {
                         jobs,
                         cancels: HashMap::new(),
                         pauses: HashMap::new(),
+                        extra: Default::default(),
                         stop: stop.clone(),
                         host: host.clone(),
                         preview: None,
@@ -2019,6 +2058,7 @@ impl Runtime {
             } => {
                 let (ssh, cancel, host) = self.transfer_setup(id, tid)?;
                 let pause = self.pause_flag(id, tid);
+                let all = self.files.get(&id)?.extra.clone();
                 let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
                 thread::spawn(move || {
                     let send = |m: Msg| {
@@ -2036,13 +2076,20 @@ impl Runtime {
                             return;
                         }
                     };
-                    let open = || open_remote(&ssh, &host);
+                    let extra = Extra {
+                        all,
+                        mine: Default::default(),
+                    };
+                    let open = || match extra.take() {
+                        true => open_remote(&ssh, &host),
+                        false => Err("enough connections are open".to_string()),
+                    };
                     let ctl = transfer::Control {
                         cancel: &cancel,
                         pause: &pause,
                     };
                     // Copied files and the name each got (Keep both).
-                    let mut copied: HashMap<usize, String> = HashMap::new();
+                    let mut copied = std::collections::BTreeMap::new();
                     let mut report = progress(id, tid, &send);
                     let counts = transfer::run_many(
                         c.as_mut(),
@@ -2066,6 +2113,7 @@ impl Runtime {
                         },
                     );
                     drop(report);
+                    drop(extra);
                     if opts.verify && !cancel.load(Ordering::Relaxed) {
                         let (checked, problems) = verify_copies(
                             &ssh,
@@ -2292,7 +2340,7 @@ impl Runtime {
             FmEffect::Notify { title, body } => {
                 // Only when Telepad is not the window in front.
                 if !self.ctx.input(|i| i.focused) {
-                    let _ = telepad_core::platform::notify(&title, &body);
+                    thread::spawn(move || telepad_core::platform::notify(&title, &body));
                 }
                 None
             }
@@ -4230,6 +4278,110 @@ mod tests {
         let dir = r.dir.clone();
         drop(r);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// #256 through the runtime: pause in the middle of a file, Verify of
+    /// text and binary copies, Retry after a failure.
+    #[test]
+    fn live_transfer_queue() {
+        let Ok(v) = std::env::var("TELEPAD_TEST_SSH") else {
+            eprintln!("TELEPAD_TEST_SSH not set: skipped");
+            return;
+        };
+        let mut it = v.split('|');
+        let (config, one) = (it.next().unwrap(), it.next().unwrap());
+        let mut r = Rig::new(config, "queue");
+        let program = r.rt.ssh.clone().unwrap().ssh_program;
+        let sh = |cmd: &str| {
+            let st = std::process::Command::new(&program)
+                .args(["-F", config, "-n", "-o", "BatchMode=yes", one, cmd])
+                .status()
+                .unwrap();
+            assert!(st.success(), "{cmd}");
+        };
+        sh("rm -rf ~/rq256; mkdir ~/rq256");
+        let src = r.dir.join("up");
+        std::fs::create_dir_all(src.join("sub")).unwrap();
+        let size = 120_000_000usize;
+        std::fs::write(src.join("big.bin"), vec![7u8; size]).unwrap();
+        std::fs::write(src.join("sub/a.conf"), b"a\r\nb\r\n").unwrap();
+        std::fs::write(src.join("sub/b.bin"), b"a\r\nb\r\n").unwrap();
+        let id = r.open(one);
+        let home = r.st.model.files[0].remote_home.clone();
+        r.go(id, Side::Local, &src.display().to_string());
+        r.go(id, Side::Remote, &format!("{home}/rq256"));
+        r.st.model.files[0].opts.verify = true;
+        let copy = |r: &mut Rig, name: &str| {
+            let names = vec![name.to_string()];
+            let from = Side::Local;
+            r.send(FmMsg::Copy { id, from, names });
+        };
+        copy(&mut r, "big.bin");
+        let bytes = |s: &State| s.model.files[0].transfers[0].bytes_done;
+        r.wait("some bytes", |s| bytes(s) > 0);
+        let transfer = r.st.model.files[0].transfers[0].id;
+        r.send(FmMsg::Pause {
+            id,
+            transfer,
+            on: true,
+        });
+        let still = |r: &mut Rig| {
+            for _ in 0..20 {
+                std::thread::sleep(Duration::from_millis(25));
+                r.rt.frame(&mut r.st);
+            }
+            bytes(&r.st)
+        };
+        let held = still(&mut r);
+        assert!(held < size as u64, "paused before the end");
+        assert_eq!(still(&mut r), held, "nothing moves while paused");
+        r.send(FmMsg::Pause {
+            id,
+            transfer,
+            on: false,
+        });
+        let ok = |copied| telepad_app::files::TState::Done {
+            copied,
+            skipped: 0,
+            failed: 0,
+        };
+        assert_eq!(r.finished(id), ok(1));
+        assert_eq!(r.st.model.files[0].transfers[0].verified, Some(1));
+        copy(&mut r, "sub");
+        assert_eq!(r.finished(id), ok(3));
+        let t = r.st.model.files[0].transfers.last().unwrap();
+        assert_eq!(
+            (t.verified, t.errors.len()),
+            (Some(2), 0),
+            "text and binary"
+        );
+        // A folder that cannot be written, then can: Retry.
+        sh("cd ~/rq256 && rm sub/a.conf sub/b.bin && chmod 555 sub");
+        copy(&mut r, "sub");
+        let s = r.finished(id);
+        assert!(
+            matches!(s, telepad_app::files::TState::Done { failed: 2, .. }),
+            "{s:?}"
+        );
+        sh("chmod 755 ~/rq256/sub");
+        let transfer = r.st.model.files[0].transfers.last().unwrap().id;
+        r.send(FmMsg::RetryTransfer { id, transfer });
+        let s = r.finished(id);
+        assert!(
+            matches!(
+                s,
+                telepad_app::files::TState::Done {
+                    copied: 2,
+                    failed: 0,
+                    ..
+                }
+            ),
+            "{s:?}"
+        );
+        sh(
+            "cd ~/rq256/sub && [ $(wc -c < b.bin) = 6 ] && [ $(wc -c < a.conf) = 4 ] && rm -rf ~/rq256",
+        );
+        let _ = std::fs::remove_dir_all(&r.dir);
     }
 
     #[test]

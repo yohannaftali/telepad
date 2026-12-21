@@ -271,30 +271,57 @@ pub fn remote_many(
     Ok(Some(out))
 }
 
+/// What is said about a copy that is not like its source.
+pub const DIFFERS: &str = "verify failed, the copy differs (SHA-256)";
+
+/// Verify a file copied as text (#256): its copy must be the source with the
+/// target's line ends. Both are read (at most `transfer::MAX_TEXT`).
+pub fn verify_text(
+    dir: super::transfer::Direction,
+    src: &str,
+    dst: &str,
+    other: &mut dyn super::transfer::Remote,
+    cancel: &AtomicBool,
+) -> Result<bool, String> {
+    use super::transfer::{Direction, convert_eol};
+    let (here, there) = match dir {
+        Direction::Upload => (src, dst),
+        Direction::Download => (dst, src),
+    };
+    let here = std::fs::read(here).map_err(|e| e.to_string())?;
+    let mut far = Vec::new();
+    other.get(there, &mut far, cancel, &mut |_| {})?;
+    let (from, to, crlf) = match dir {
+        Direction::Upload => (here, far, other.crlf()),
+        Direction::Download => (far, here, cfg!(windows)),
+    };
+    let want = convert_eol(&from, crlf).unwrap_or(from);
+    Ok(Sha256::digest(&want) == Sha256::digest(&to))
+}
+
 /// A copied file to verify: what the user sees, this computer's path, the
 /// other side's path.
 pub type Pair = (String, String, String);
 
 /// Compare SHA-256 of both sides of copied files (#256). `remote`: digests
 /// of the other side's paths from [`remote_many`]; `None`: read them back
-/// through `other`. Returns one line per file that differs or could not be
-/// read.
+/// through `other`. Returns (position in `pairs`, what is wrong) per file
+/// that differs or could not be read; stops quietly on `cancel`.
 pub fn verify(
     pairs: &[Pair],
     remote: Option<Vec<Option<String>>>,
     other: &mut dyn super::transfer::Remote,
     cancel: &AtomicBool,
-) -> Vec<String> {
+) -> Vec<(usize, String)> {
     let mut bad = Vec::new();
     for (k, (label, here, there)) in pairs.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
-            bad.push("verify cancelled".to_string());
             break;
         }
         let a = match local(here, cancel, &mut |_| {}) {
             Ok(s) => s.sha256,
             Err(e) => {
-                bad.push(format!("{label}: not verified, {e}"));
+                bad.push((k, format!("{label}: not verified, {e}")));
                 continue;
             }
         };
@@ -310,10 +337,11 @@ pub fn verify(
         };
         match b {
             Some(b) if b == a => {}
-            Some(_) => bad.push(format!(
-                "{label}: verify failed, the copy differs (SHA-256)"
-            )),
-            None => bad.push(format!("{label}: not verified, the copy could not be read")),
+            Some(_) => bad.push((k, format!("{label}: {DIFFERS}"))),
+            None => {
+                let why = "not verified, the other side could not be read";
+                bad.push((k, format!("{label}: {why}")));
+            }
         }
     }
     bad
@@ -349,13 +377,14 @@ mod many_tests {
         let no = AtomicBool::new(false);
         let mut this = super::super::transfer::ThisComputer;
         let bad = verify(&pairs, None, &mut this, &no);
-        assert_eq!(
-            bad,
-            [
-                "b: verify failed, the copy differs (SHA-256)",
-                "c: not verified, the copy could not be read"
-            ]
-        );
+        assert_eq!(bad.iter().map(|b| b.0).collect::<Vec<_>>(), [1, 2]);
+        assert!(bad[0].1.contains("b: verify failed") && bad[1].1.contains("could not be read"));
+        let crlf = &b"x\r\ny\r\n"[..];
+        std::fs::write(d.join("t"), crlf).unwrap();
+        std::fs::write(d.join("t2"), if cfg!(windows) { crlf } else { b"x\ny\n" }).unwrap();
+        let up = super::super::transfer::Direction::Upload;
+        assert_eq!(verify_text(up, &p("t"), &p("t2"), &mut this, &no), Ok(true));
+        assert_eq!(verify_text(up, &p("t"), &p("b"), &mut this, &no), Ok(false));
         let same = local(&p("a"), &no, &mut |_| {}).unwrap().sha256;
         let given = Some(vec![Some(same.clone()), Some(same), None]);
         assert_eq!(verify(&pairs, given, &mut this, &no).len(), 2);

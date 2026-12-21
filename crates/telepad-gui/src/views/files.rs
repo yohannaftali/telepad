@@ -12,7 +12,8 @@ use telepad_app::editor::EdMsg;
 use telepad_app::files::{
     Clip, DialogKind, DropMenu, ExtractTo, FileDraft, FileSession, FmMsg, FolderSize, Mode, Move,
     OpKind, PARENT, Pane, ShelfItem, Side, SortCol, Status, TState, batch_preview, crumbs,
-    history_shown, op_blocked, other, parse_mode, place_key, relocate_blocked,
+    history_shown, op_blocked, other, parse_mode, pause_blocked, place_key, relocate_blocked,
+    retry_blocked,
 };
 use telepad_app::{Drafts, Model, Msg};
 use telepad_core::db::human_size;
@@ -266,7 +267,7 @@ pub fn files_page(
     quick_look(ui, s, dr, out);
     drop_menu(ui, s, dr, out);
     favorites_dialog(ui, s, dr, out);
-    ask(ui, s, dr, out);
+    ask(ui, s, &mut d.tables, out);
     dialog(ui, s, dr, out);
     batch_dialog(ui, s, dr, &mut d.tables, out);
     sync_dialog(ui, s, dr, out);
@@ -2663,6 +2664,7 @@ fn queue(
                 };
                 ui.label(RichText::new(hint).weak());
             }
+            total(ui, s, out, now);
             for t in s.transfers.iter().rev() {
                 ui.horizontal_wrapped(|ui| {
                     let icon = match t.direction {
@@ -2704,13 +2706,37 @@ fn queue(
                         send(out, FmMsg::Cancel { id, transfer: t.id });
                     }
                     if t.state == TState::Running {
-                        let (label, on) = if t.paused { ("Resume", false) } else { ("Pause", true) };
-                        if ui.small_button(label).clicked() {
+                        let (icon, label, on) = if t.paused {
+                            (icons::PLAY, "Resume", false)
+                        } else {
+                            (icons::PAUSE, "Pause", true)
+                        };
+                        let why = pause_blocked(s, t);
+                        let r = ui.add_enabled(why.is_none(), egui::Button::new(il(icon, label)).small());
+                        if r.on_disabled_hover_text(why.unwrap_or("")).clicked() {
                             send(out, FmMsg::Pause { id, transfer: t.id, on });
                         }
                     }
-                    if t.can_retry() && ui.small_button(il(icons::REFRESH, "Retry")).clicked() {
-                        send(out, FmMsg::RetryTransfer { id, transfer: t.id });
+                    if t.state == TState::Queued {
+                        let hint = "Large copies of a window run one after the other; small ones go ahead";
+                        for (label, up) in [("Sooner", true), ("Later", false)] {
+                            if ui.small_button(label).on_hover_text(hint).clicked() {
+                                send(out, FmMsg::QueueMove { id, transfer: t.id, up });
+                            }
+                        }
+                    }
+                    if t.can_retry() {
+                        let why = retry_blocked(s, t.id);
+                        let r = ui.add_enabled(why.is_none(), egui::Button::new(il(icons::REFRESH, "Retry")).small());
+                        let r = r
+                            .on_hover_text("Copies only what is missing; a file that stopped half way goes on when its source is unchanged")
+                            .on_disabled_hover_text(why.unwrap_or(""));
+                        if r.clicked() {
+                            send(out, FmMsg::RetryTransfer { id, transfer: t.id });
+                        }
+                    }
+                    if let Some(n) = t.verified {
+                        ui.label(RichText::new(format!("{n} file(s) verified")).weak().small());
                     }
                 });
                 if t.state == TState::Running {
@@ -2723,14 +2749,21 @@ fn queue(
                         .speed(now)
                         .map(|b| format!(" · {}/s", human_size(b as u64)))
                         .unwrap_or_default();
+                    let left = (t.left(now).filter(|_| !t.paused))
+                        .map(|d| format!(" · {} left", clock(d)))
+                        .unwrap_or_default();
+                    let all = t.bytes_done >= t.bytes_total && t.done_items >= t.items.len();
+                    let current = match all && t.opts.verify && !t.items.is_empty() {
+                        true => "verifying…",
+                        false => t.current.as_str(),
+                    };
                     ui.add(
                         egui::ProgressBar::new(frac)
                             .desired_width(ui.available_width().min(700.0))
                             .text(format!(
-                                "{} of {}{speed} · {}",
+                                "{} of {}{speed}{left} · {current}",
                                 human_size(t.bytes_done),
                                 human_size(t.bytes_total),
-                                t.current
                             )),
                     );
                 }
@@ -2760,8 +2793,15 @@ fn queue(
         });
 }
 
-/// "File exists" question, one file at a time (Apply to all for the rest).
-fn ask(ui: &mut egui::Ui, s: &FileSession, d: &mut FileDraft, out: &mut Vec<Msg>) {
+/// The overwrite question (#256): every file that exists, a choice each and
+/// one for all.
+fn ask(
+    ui: &mut egui::Ui,
+    s: &FileSession,
+    tables: &mut std::collections::BTreeMap<String, telepad_app::grid::TableState>,
+    out: &mut Vec<Msg>,
+) {
+    use crate::table::{self, Col as TCol, Ev, Kind as TKind, Spec};
     let id = s.id;
     let Some(a) = &s.ask else {
         return;
@@ -2769,72 +2809,82 @@ fn ask(ui: &mut egui::Ui, s: &FileSession, d: &mut FileDraft, out: &mut Vec<Msg>
     let Some(t) = s.transfer(a.transfer) else {
         return;
     };
-    let Some(it) = a.conflicts.get(a.at).and_then(|&i| t.items.get(i)) else {
-        return;
-    };
+    let choice = |i: usize| t.decisions.get(&i).copied().unwrap_or(Decision::Skip);
     let modal = egui::Modal::new(egui::Id::unique(("files-ask", id))).show(ui.ctx(), |ui| {
-        ui.set_width(520.0);
-        ui.heading(il(icons::WARNING, "The file exists"));
-        ui.label(RichText::new(&it.label).monospace().strong());
-        let (ssize, smtime) = (it.size, it.mtime);
-        let (dsize, dmtime) = it.exists.unwrap_or_default();
-        let (from, to) = match t.direction {
-            Direction::Upload => ("this computer", s.host.alias.as_str()),
-            Direction::Download => (s.host.alias.as_str(), "this computer"),
-        };
-        egui::Grid::new(("files-ask-grid", id))
-            .num_columns(3)
-            .spacing([14.0, 4.0])
-            .show(ui, |ui| {
-                ui.label("");
-                ui.strong("Size");
-                ui.strong("Modified (UTC)");
-                ui.end_row();
-                ui.label(format!("New ({from})"));
-                ui.label(human_size(ssize));
-                ui.label(time_text(smtime));
-                ui.end_row();
-                ui.label(format!("Existing ({to})"));
-                ui.label(human_size(dsize));
-                ui.label(time_text(dmtime));
-                ui.end_row();
+        ui.set_width(860.0f32.min(ui.ctx().content_rect().width() - 40.0));
+        let n = a.conflicts.len();
+        ui.heading(il(icons::WARNING, &format!("{n} file(s) exist already")));
+        ui.label(RichText::new(&t.title).monospace().weak());
+        ui.horizontal_wrapped(|ui| {
+            ui.label("For all of them");
+            for dec in Decision::ALL {
+                let all = a.conflicts.iter().all(|&i| choice(i) == dec);
+                let r = ui.radio(all, dec.title()).on_hover_text(decision_hint(dec));
+                if r.clicked() {
+                    send(out, FmMsg::AskAll { id, decision: dec });
+                }
+            }
+        });
+        let cells: Vec<Vec<String>> = (a.conflicts.iter())
+            .map(|&i| {
+                let it = &t.items[i];
+                let (size, mtime) = it.exists.unwrap_or_default();
+                vec![
+                    it.label.clone(),
+                    human_size(it.size),
+                    time_text(it.mtime),
+                    human_size(size),
+                    time_text(mtime),
+                    choice(i).title().to_string(),
+                ]
+            })
+            .collect();
+        let cols = [
+            TCol::new("File").initial(240.0),
+            TCol::new("New size"),
+            TCol::new("New modified (UTC)"),
+            TCol::new("Existing size"),
+            TCol::new("Existing modified (UTC)"),
+            TCol::new("Do").initial(120.0),
+        ];
+        let spec = Spec::new(("files-ask-table", id), "Existing files", &cols)
+            .kind(TKind::Fill)
+            .row_h(ROW + 4.0);
+        let h = (ui.ctx().content_rect().height() * 0.4).clamp(140.0, 380.0);
+        ui.allocate_ui(egui::vec2(ui.available_width(), h), |ui| {
+            let st = table::state_in(tables, format!("files-ask:{id}"));
+            let o = table::show(ui, &spec, st, &cells, |ui, ev| {
+                let Ev::Cell { row, col } = ev else {
+                    return;
+                };
+                let i = a.conflicts[row];
+                if col != 5 {
+                    cell(ui, &cells[row][col]);
+                    return;
+                }
+                let mut decision = choice(i);
+                egui::ComboBox::from_id_salt(("files-ask-row", id, i))
+                    .selected_text(decision.title())
+                    .width(100.0)
+                    .show_ui(ui, |ui| {
+                        for x in Decision::ALL {
+                            ui.selectable_value(&mut decision, x, x.title())
+                                .on_hover_text(decision_hint(x));
+                        }
+                    });
+                if decision != choice(i) {
+                    let item = i;
+                    send(out, FmMsg::AskRow { id, item, decision });
+                }
             });
-        let left = a.conflicts.len() - a.at;
-        ui.checkbox(
-            &mut d.apply_all,
-            format!("Apply to all {left} existing file(s)"),
-        );
+            out.extend(o.msgs);
+        });
+        ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if act_button(ui, true, Act::Danger, "Overwrite").clicked() {
-                send(
-                    out,
-                    FmMsg::Decide {
-                        id,
-                        decision: Decision::Overwrite,
-                    },
-                );
-            }
-            if ui.button("Skip").clicked() {
-                send(
-                    out,
-                    FmMsg::Decide {
-                        id,
-                        decision: Decision::Skip,
-                    },
-                );
-            }
-            if ui
-                .button("Newer only")
-                .on_hover_text("Overwrite only when the new file is newer")
-                .clicked()
-            {
-                send(
-                    out,
-                    FmMsg::Decide {
-                        id,
-                        decision: Decision::NewerOnly,
-                    },
-                );
+            let over = (a.conflicts.iter()).any(|&i| choice(i) == Decision::Overwrite);
+            let act = if over { Act::Danger } else { Act::Add };
+            if act_button(ui, true, act, &il(icons::PLAY, "Start")).clicked() {
+                send(out, FmMsg::AskStart(id));
             }
             if ui.button("Cancel transfer").clicked() {
                 send(out, FmMsg::AskCancel(id));
@@ -2844,6 +2894,76 @@ fn ask(ui: &mut egui::Ui, s: &FileSession, d: &mut FileDraft, out: &mut Vec<Msg>
     if modal.should_close() {
         send(out, FmMsg::AskCancel(id));
     }
+}
+
+fn decision_hint(d: Decision) -> &'static str {
+    match d {
+        Decision::Overwrite => "Replace the existing file",
+        Decision::Skip => "Leave the existing file, do not copy this one",
+        Decision::NewerOnly => "Replace the existing file only when the new one is newer",
+        Decision::KeepBoth => "Copy it beside the existing one as name (2).ext",
+    }
+}
+
+/// `1:05`, `2:03:10`.
+fn clock(d: std::time::Duration) -> String {
+    let s = d.as_secs();
+    match s / 3600 {
+        0 => format!("{}:{:02}", s / 60, s % 60),
+        h => format!("{h}:{:02}:{:02}", s / 60 % 60, s % 60),
+    }
+}
+
+/// All transfers of the window together (#256): bytes, time left, Pause all.
+fn total(ui: &mut egui::Ui, s: &FileSession, out: &mut Vec<Msg>, now: Instant) {
+    let id = s.id;
+    let on: Vec<_> = (s.transfers.iter())
+        .filter(|t| matches!(t.state, TState::Running | TState::Queued))
+        .collect();
+    if on.is_empty() {
+        return;
+    }
+    let running = |paused: bool| {
+        (on.iter())
+            .filter(|t| t.state == TState::Running && pause_blocked(s, t).is_none())
+            .any(|t| t.paused == paused)
+    };
+    ui.horizontal_wrapped(|ui| {
+        if on.len() > 1 {
+            let done: u64 = on.iter().map(|t| t.bytes_done.min(t.bytes_total)).sum();
+            let all: u64 = on.iter().map(|t| t.bytes_total).sum();
+            let speed: f64 = (on.iter())
+                .filter(|t| t.state == TState::Running && !t.paused)
+                .filter_map(|t| t.speed(now))
+                .sum();
+            let left = (speed > 1.0)
+                .then(|| std::time::Duration::from_secs_f64((all - done) as f64 / speed))
+                .map(|d| format!(" · {} left", clock(d)))
+                .unwrap_or_default();
+            let frac = if all > 0 {
+                done as f32 / all as f32
+            } else {
+                0.0
+            };
+            ui.add(
+                egui::ProgressBar::new(frac)
+                    .desired_width((ui.available_width() - 200.0).clamp(120.0, 500.0))
+                    .text(format!(
+                        "{} transfers: {} of {}{left}",
+                        on.len(),
+                        human_size(done),
+                        human_size(all)
+                    )),
+            );
+        }
+        if running(false) && ui.small_button(il(icons::PAUSE, "Pause all")).clicked() {
+            send(out, FmMsg::PauseAll { id, on: true });
+        }
+        if running(true) && ui.small_button(il(icons::PLAY, "Resume all")).clicked() {
+            send(out, FmMsg::PauseAll { id, on: false });
+        }
+    });
+    ui.separator();
 }
 
 /// The operations of one pane: (op, icon, label, hint).
@@ -4006,6 +4126,19 @@ fn options_dialog(ui: &mut egui::Ui, s: &FileSession, d: &mut FileDraft, out: &m
         ui.add_space(6.0);
         ui.checkbox(&mut d.opts_form.newer_only, "New and updated files only")
             .on_hover_text("An existing file is replaced only when the copied one is newer; no question");
+        let sftp = s.mode != Mode::Fallback;
+        ui.add_enabled_ui(sftp, |ui| {
+            ui.checkbox(&mut d.opts_form.verify, "Verify after the copy")
+                .on_hover_text("Compares the SHA-256 of both sides; the host's with sha256sum, or read back over SFTP. A difference is an error, and Retry copies that file again.")
+                .on_disabled_hover_text("Needs SFTP on the host");
+            ui.horizontal(|ui| {
+                ui.label("Small files at once");
+                let max = telepad_core::files::transfer::MAX_PARALLEL;
+                ui.add(egui::DragValue::new(&mut d.opts_form.parallel).range(1..=max))
+                    .on_hover_text("Files under 1 MiB go over this many SFTP connections, each its own SSH login")
+                    .on_disabled_hover_text("Needs SFTP on the host");
+            });
+        });
         ui.add_space(6.0);
         ui.strong("Exclude folders");
         ui.add(
@@ -4096,6 +4229,8 @@ mod tests {
                 quick_look(ui, s, d, &mut out);
                 drop_menu(ui, s, d, &mut out);
                 dialog(ui, s, d, &mut out);
+                ask(ui, s, tables, &mut out);
+                options_dialog(ui, s, d, &mut out);
             });
             // No renderer in a test: drop the font-atlas upload on purpose.
             o.textures_delta.clear();
@@ -4414,6 +4549,65 @@ mod tests {
         open_entry(&w.s, Side::Remote, &e, &mut out);
         assert!(
             matches!(&out[..], [Msg::Files(FmMsg::ArchiveOpen { name, .. })] if name == "x.tar.gz")
+        );
+    }
+
+    #[test]
+    fn the_transfer_queue_and_its_question_are_drawn() {
+        use telepad_core::files::transfer::Item;
+        let mut w = Win::new();
+        let mk = |id: u64, state: TState| telepad_app::files::Transfer {
+            id,
+            direction: Direction::Upload,
+            title: format!("Upload t{id}"),
+            sources: vec![("/home/me/a".into(), false)],
+            dest: "/srv".into(),
+            rsync: false,
+            state,
+            items: (0..3)
+                .map(|i| Item {
+                    label: format!("f{i}"),
+                    size: 10,
+                    exists: Some((5, Some(1))),
+                    ..Default::default()
+                })
+                .collect(),
+            decisions: Default::default(),
+            current: "f0".into(),
+            done_items: 0,
+            bytes_total: 30,
+            bytes_done: 10,
+            started: Instant::now().checked_sub(std::time::Duration::from_secs(5)),
+            errors: vec![],
+            opts: Default::default(),
+            between: None,
+            paused: id == 2,
+            paused_at: None,
+            previous: None,
+            done: Default::default(),
+            bad: Default::default(),
+            verified: Some(3),
+        };
+        let failed = TState::Failed("lost".into());
+        w.s.transfers = vec![
+            mk(1, TState::Running),
+            mk(2, TState::Running),
+            mk(3, TState::Queued),
+            mk(4, failed),
+            mk(5, TState::Asking),
+        ];
+        assert!(w.frame(vec![]).is_empty());
+        w.s.ask = Some(telepad_app::files::Ask {
+            transfer: 5,
+            conflicts: vec![0, 1, 2],
+        });
+        w.d.show_opts = true;
+        w.frame(vec![]);
+        assert!(w.frame(vec![]).is_empty(), "drawing alone answers nothing");
+        let d = std::time::Duration::from_secs;
+        assert_eq!(
+            (clock(d(65)), clock(d(7390))),
+            ("1:05".into(), "2:03:10".into())
         );
     }
 
