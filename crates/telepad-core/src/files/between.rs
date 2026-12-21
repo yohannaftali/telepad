@@ -330,16 +330,23 @@ fn copy_file(
     b: &mut dyn Remote,
     it: &Item,
     text: bool,
+    verify: bool,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64),
 ) -> Result<(), String> {
+    use super::checksum::{DIFFERS, Hasher};
     let part = format!("{}.telepad-part", it.dst);
     let result = (|| {
+        // Verify (#256): what should arrive, against what did.
+        let mut want = Hasher::default();
         let sent = if text {
             let mut bytes = Vec::new();
             a.get(&it.src, &mut bytes, cancel, &mut |_| {})?;
             let bytes = convert_eol(&bytes, b.crlf()).unwrap_or(bytes);
             b.put(&mut bytes.as_slice(), &part, it.perm, cancel, progress)?;
+            if verify {
+                std::io::Write::write_all(&mut want, &bytes).map_err(|e| e.to_string())?;
+            }
             bytes.len() as u64
         } else {
             stream(a, b, it, &part, cancel, progress)?
@@ -353,6 +360,17 @@ fn copy_file(
                 "the copy has {} bytes instead of {sent}",
                 size.unwrap_or(0)
             ));
+        }
+        // Before it is put in place: a move deletes the original after this.
+        if verify {
+            if !text {
+                a.get(&it.src, &mut want, cancel, &mut |_| {})?;
+            }
+            let mut got = Hasher::default();
+            b.get(&part, &mut got, cancel, &mut |_| {})?;
+            if want.finish("").sha256 != got.finish("").sha256 {
+                return Err(DIFFERS.to_string());
+            }
         }
         if let Some(m) = it.mtime {
             b.set_mtime(&part, m);
@@ -421,7 +439,24 @@ pub fn run(
             })
         } else {
             let text = !job.same && job.opts.text_for(&a.name(&it.src), it.size);
-            let copied = copy_file(a, b, it, text, cancel, &mut |n| events(Event::Bytes(n)));
+            // Keep both (#256): a free name beside the one there.
+            let keep;
+            let it = if it.exists.is_some() && decisions.get(&i) == Some(&Decision::KeepBoth) {
+                let dst = super::transfer::free_name(&it.dst, &mut |p| {
+                    b.probe(p).ok().flatten().is_some()
+                });
+                keep = Item {
+                    dst,
+                    exists: None,
+                    ..it.clone()
+                };
+                &keep
+            } else {
+                it
+            };
+            let copied = copy_file(a, b, it, text, job.opts.verify, cancel, &mut |n| {
+                events(Event::Bytes(n))
+            });
             copied.and_then(|()| match job.mv {
                 true => a
                     .remove(&it.src)
@@ -641,5 +676,132 @@ mod tests {
         assert!(r.join("a.bin").exists());
         assert_eq!(std::fs::read_dir(r.join("b")).unwrap().count(), 0);
         std::fs::remove_dir_all(&r).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod verify_tests {
+    use super::super::transfer::{Found, ThisComputer};
+    use super::super::{Entry, Kind};
+    use super::*;
+    use std::io::{Read, Write};
+
+    /// This computer, but every file written gets one wrong byte.
+    struct Bad(ThisComputer);
+
+    impl Remote for Bad {
+        fn join(&self, dir: &str, name: &str) -> String {
+            self.0.join(dir, name)
+        }
+        fn exists(&mut self, path: &str) -> Option<(u64, Option<i64>)> {
+            self.0.exists(path)
+        }
+        fn list(&mut self, dir: &str) -> Result<Vec<Entry>, String> {
+            self.0.list(dir)
+        }
+        fn stat(&mut self, path: &str) -> Result<(u64, Option<i64>, Option<u32>), String> {
+            self.0.stat(path)
+        }
+        fn mkdir(&mut self, path: &str) -> Result<(), String> {
+            self.0.mkdir(path)
+        }
+        fn put(
+            &mut self,
+            src: &mut dyn Read,
+            path: &str,
+            _: Option<u32>,
+            _: &AtomicBool,
+            progress: &mut dyn FnMut(u64),
+        ) -> Result<(), String> {
+            let mut b = Vec::new();
+            src.read_to_end(&mut b).map_err(|e| e.to_string())?;
+            b[0] ^= 1;
+            progress(b.len() as u64);
+            std::fs::write(path, b).map_err(|e| e.to_string())
+        }
+        fn get(
+            &mut self,
+            path: &str,
+            dest: &mut dyn Write,
+            cancel: &AtomicBool,
+            progress: &mut dyn FnMut(u64),
+        ) -> Result<(), String> {
+            self.0.get(path, dest, cancel, progress)
+        }
+        fn set_mtime(&mut self, path: &str, mtime: i64) {
+            self.0.set_mtime(path, mtime)
+        }
+        fn remove(&mut self, path: &str) -> Result<(), String> {
+            self.0.remove(path)
+        }
+        fn rename(&mut self, from: &str, to: &str) -> Result<(), String> {
+            self.0.rename(from, to)
+        }
+        fn rmdir(&mut self, path: &str) -> Result<(), String> {
+            self.0.rmdir(path)
+        }
+        fn probe(&mut self, path: &str) -> Result<Option<Found>, String> {
+            self.0.probe(path)
+        }
+        fn same_fs(&mut self, _: &str, _: &str) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn a_move_keeps_the_original_when_verify_finds_a_difference() {
+        let d = std::env::temp_dir().join(format!("telepad-bv-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("to")).unwrap();
+        std::fs::write(d.join("a.bin"), b"precious").unwrap();
+        let path = |p: &str| d.join(p).display().to_string();
+        let job = Job {
+            sources: vec![(path("a.bin"), false)],
+            dest: path("to"),
+            mv: true,
+            same: false,
+            to_local: true,
+            opts: Options {
+                verify: true,
+                ..Default::default()
+            },
+        };
+        let items = vec![Item {
+            src: path("a.bin"),
+            dst: path("to/a.bin"),
+            label: "a.bin".into(),
+            size: 8,
+            ..Default::default()
+        }];
+        let no = AtomicBool::new(false);
+        let none = HashMap::new();
+        let mut why = String::new();
+        let mut a = ThisComputer;
+        let mut b = Bad(ThisComputer);
+        let o = run(&mut a, &mut b, &job, &items, &none, &no, &mut |e| {
+            if let Event::Done(_, Err(e)) = e {
+                why = e;
+            }
+        });
+        assert_eq!((o.copied, o.failed), (0, 1));
+        assert_eq!(why, super::super::checksum::DIFFERS);
+        assert_eq!(std::fs::read(d.join("a.bin")).unwrap(), b"precious");
+        assert_eq!(std::fs::read_dir(d.join("to")).unwrap().count(), 0);
+        // A good copy moves.
+        let o = run(
+            &mut a,
+            &mut ThisComputer,
+            &job,
+            &items,
+            &none,
+            &no,
+            &mut |_| {},
+        );
+        assert_eq!(o.copied, 1);
+        assert!(!d.join("a.bin").exists());
+        assert_eq!(std::fs::read(d.join("to/a.bin")).unwrap(), b"precious");
+        let list = ThisComputer.list(&path("to")).unwrap();
+        assert_eq!((list.len(), list[0].kind), (1, Kind::File));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }
