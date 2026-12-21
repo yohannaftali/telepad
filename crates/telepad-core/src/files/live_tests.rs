@@ -547,3 +547,138 @@ fn sftp_editor_load_save_conflict_and_links() {
     );
     lab_sh(&s, &host, "rm -rf ~/edit-test");
 }
+
+/// Copy and move between two hosts, on one host, and to this computer (#254).
+/// `TELEPAD_TEST_SSH2`: alias of a second SFTP host in the same config.
+#[test]
+fn copies_and_moves_between_hosts() {
+    use super::between::{Job, Outcome, plan, run};
+    use super::transfer::{Item, Remote, ThisComputer};
+    let Some((s, one, _)) = lab() else {
+        eprintln!("TELEPAD_TEST_SSH not set: skipped");
+        return;
+    };
+    // Without a second host: two connections to the first.
+    let two = std::env::var("TELEPAD_TEST_SSH2").map_or(one.clone(), |a| HostEntry {
+        identity_file: Some("set in the config".into()),
+        ..HostEntry::new(&a)
+    });
+    let no = AtomicBool::new(false);
+    let mut a = Sftp::connect(&s, &one).unwrap();
+    let mut b = Sftp::connect(&s, &two).unwrap();
+    let home = a.realpath(".").unwrap();
+    let from = sftp::join(&home, "between from");
+    let to = sftp::join(&home, "between to");
+    let setup = "rm -rf ~/'between from' ~/'between to'; mkdir ~/'between from' ~/'between to'";
+    lab_sh(&s, &one, setup);
+    lab_sh(&s, &two, "mkdir -p ~/'between to'");
+    lab_sh(
+        &s,
+        &one,
+        "cd ~/'between from' && mkdir -p 'my site/sub' && head -c 3000000 /dev/urandom > 'my site/big.bin' \
+         && printf 'a\\nb\\n' > 'my site/sub/run.sh' && chmod 750 'my site/sub/run.sh' \
+         && ln -s sub 'my site/link' && cp 'my site/big.bin' ../big.check",
+    );
+    let go = |a: &mut dyn Remote, b: &mut dyn Remote, j: &Job| -> (Vec<Item>, Outcome) {
+        let items = if j.same {
+            plan(a, None, j, &no)
+        } else {
+            plan(a, Some(b), j, &no)
+        }
+        .unwrap();
+        let o = run(a, b, j, &items, &HashMap::new(), &no, &mut |_| {});
+        (items, o)
+    };
+    // A copy between two connections: contents, modes and times.
+    let site = sftp::join(&from, "my site");
+    let job = Job {
+        sources: vec![(site.clone(), true)],
+        dest: to.clone(),
+        ..Default::default()
+    };
+    let (_, o) = go(&mut a, &mut b, &job);
+    assert_eq!((o.copied, o.failed), (4, 0), "folder, big, sub, run.sh");
+    let there = sftp::join(&to, "my site");
+    let old = a.stat(&sftp::join(&site, "sub/run.sh")).unwrap();
+    let new = b.stat(&sftp::join(&there, "sub/run.sh")).unwrap();
+    assert_eq!((new.size, new.mtime), (old.size, old.mtime));
+    assert_eq!(new.perm.map(|p| p & 0o777), Some(0o750));
+    let mut x = Vec::new();
+    let mut y = Vec::new();
+    a.download(&sftp::join(&site, "big.bin"), &mut x, &no, &mut |_| {})
+        .unwrap();
+    b.download(&sftp::join(&there, "big.bin"), &mut y, &no, &mut |_| {})
+        .unwrap();
+    assert!(x == y && x.len() == 3_000_000);
+    // A move to this computer: gone there, whole here; the link stays.
+    let dir = local_dir("between");
+    let job = Job {
+        sources: vec![(site.clone(), true)],
+        dest: dir.display().to_string(),
+        mv: true,
+        to_local: true,
+        ..Default::default()
+    };
+    let (_, o) = go(&mut a, &mut ThisComputer, &job);
+    assert_eq!((o.failed, o.kept.len()), (1, 1), "the link and its folder");
+    assert_eq!(std::fs::read(dir.join("my site/big.bin")).unwrap(), x);
+    lab_sh(
+        &s,
+        &one,
+        "test \"$(ls -A ~/'between from/my site')\" = link",
+    );
+    // On one host: a rename, and a copy beside the original.
+    let mut a2 = Sftp::connect(&s, &two).unwrap();
+    let job = Job {
+        sources: vec![(there.clone(), true)],
+        dest: to.clone(),
+        same: true,
+        ..Default::default()
+    };
+    let (_, o) = go(&mut b, &mut a2, &job);
+    assert_eq!((o.copied, o.failed), (4, 0));
+    lab_sh(&s, &two, "mkdir ~/'between to/into'");
+    let copy = sftp::join(&to, "my site - Copy");
+    let job = Job {
+        sources: vec![(copy, true)],
+        dest: sftp::join(&to, "into"),
+        mv: true,
+        same: true,
+        ..Default::default()
+    };
+    let (items, o) = go(&mut b, &mut a2, &job);
+    assert!(
+        items.len() == 1 && items[0].whole,
+        "same file system: {items:?}"
+    );
+    assert_eq!(o.renamed.len(), 1);
+    lab_sh(
+        &s,
+        &two,
+        "cd ~/'between to' && test -f 'into/my site - Copy/sub/run.sh' && test ! -e 'my site - Copy'",
+    );
+    // To another file system of the host: copied, then deleted.
+    lab_sh(&s, &two, "rm -rf /dev/shm/tp254; mkdir /dev/shm/tp254");
+    let job = Job {
+        sources: vec![(sftp::join(&to, "into/my site - Copy"), true)],
+        dest: "/dev/shm/tp254".into(),
+        mv: true,
+        same: true,
+        ..Default::default()
+    };
+    let (items, o) = go(&mut b, &mut a2, &job);
+    assert!(items.iter().all(|i| !i.whole), "{items:?}");
+    assert_eq!((o.failed, o.kept.len()), (0, 0));
+    lab_sh(
+        &s,
+        &two,
+        "test -f '/dev/shm/tp254/my site - Copy/big.bin' && test ! -e ~/'between to/into/my site - Copy'; r=$?; \
+         rm -rf /dev/shm/tp254 ~/'between to' ~/'between from' ~/big.check; exit $r",
+    );
+    lab_sh(
+        &s,
+        &one,
+        "rm -rf ~/'between to' ~/'between from' ~/big.check",
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

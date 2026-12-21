@@ -110,6 +110,7 @@ impl eframe::App for TelepadApp {
         // Ages ("12s ago"), timers and spinners move without input.
         root.ctx().request_repaint_after(Duration::from_secs(1));
 
+        views::files::outside_events(root.ctx());
         let State { model, drafts } = &mut self.state;
         let msgs = views::draw(root, model, drafts, Instant::now());
         crate::widgets::hand_cursor(root.ctx());

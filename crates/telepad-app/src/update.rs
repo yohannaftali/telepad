@@ -1171,6 +1171,7 @@ pub fn update(state: &mut State, msg: Msg, now: Instant) -> Vec<Effect> {
                     &mut d.files,
                     &mut m.files_next,
                     &mut m.file_places,
+                    &mut m.file_clip,
                     &entry,
                     fm,
                     now,
@@ -1779,6 +1780,7 @@ fn start_pending_files(m: &mut Model, d: &mut crate::Drafts, now: Instant) -> Ve
                 &mut d.files,
                 &mut m.files_next,
                 &mut m.file_places,
+                &mut m.file_clip,
                 &entry,
                 FmMsg::Restore {
                     alias,
@@ -1908,6 +1910,7 @@ fn close_finished_background(m: &mut Model, d: &mut crate::Drafts, now: Instant)
                 &mut d.files,
                 &mut m.files_next,
                 &mut m.file_places,
+                &mut m.file_clip,
                 &entry,
                 crate::files::FmMsg::Discard(id),
                 now,

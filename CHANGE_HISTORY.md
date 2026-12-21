@@ -2,6 +2,15 @@
 
 Newest first.
 
+## [2026-12-21] — feat(files): cut, copy, paste, move and duplicate, drop from the file manager (#254)
+- Core `files/between.rs`: plan and run a copy or move between any two computers (this one, hosts over SFTP): rename inside one file system (`statvfs` id, drive or device), else copy to `.telepad-part`, size check, then delete the original; replaced files are set aside until the new one is in place. `ops::move_into_new`.
+- App: shared clipboard (`Clip`), paste of files from the file manager, Duplicate, Move over, drops with a Copy / Move menu, folder moves on a host confirmed, both folders listed again in every open window, history of both hosts.
+- GUI: menu, toolbar Paste, keys, drop targets on folder rows, files dropped from outside.
+- Owner decision: moves on a host only over SFTP, no command there (AGENTS.md).
+
+## [2026-12-21] — Tested and merged: #249 navigation and favorites
+- Merged in #262 (113c7e5); CI green on Windows, macOS and Linux.
+
 ## [2026-12-21] — feat(files): back / forward, clickable path bar, visited folders and favorites (#249)
 - Per pane: Back / Forward (buttons, Alt+Left / Right, mouse side buttons), a path bar of clickable parts that turns into a text box (click beside them, Ctrl+L), the last 15 folders, favorites (add, rename, reorder, remove; one that cannot be opened offers its removal). The filter box moved to the pane's title row.
 - Kept in `settings` `files_places:<alias>` (no schema change, so in the Config export as it is). They follow a renamed host, as `files_paths` / `files_opts` now do too, and go with a deleted one. An open file window follows the rename of its host.

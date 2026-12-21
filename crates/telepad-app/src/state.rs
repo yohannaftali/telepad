@@ -60,6 +60,8 @@ pub struct Model {
     /// File windows (#62), one per host.
     pub files: Vec<crate::files::FileSession>,
     pub files_next: crate::files::FmId,
+    /// Files copied or cut in a file window (#254), for all of them.
+    pub file_clip: Option<crate::files::Clip>,
     /// Favorites and visited folders per computer whose files were opened
     /// (#249); the key is its alias.
     pub file_places: std::collections::BTreeMap<String, telepad_core::files::places::Places>,

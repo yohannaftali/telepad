@@ -164,10 +164,71 @@ fn run_file_op(
             ops::chmod(fs, &dir, &items, mode, recursive, stop),
             None,
         ))),
+        FileOp::MoveToNew { dir, name, items } => FmOpOut::Done(
+            ops::move_into_new(fs, &dir, &name, &items, local).map(|r| (r, Some(name))),
+        ),
         FileOp::Measure { dir, items } => {
             FmOpOut::Measured(Ok(ops::measure(fs, &dir, &items, stop)))
         }
     })
+}
+
+/// Sends a transfer's events; bytes are summed and sent a few times a second.
+fn progress(
+    id: FmId,
+    transfer_id: u64,
+    send: &dyn Fn(Msg),
+) -> impl FnMut(telepad_core::files::transfer::Event) {
+    use telepad_core::files::transfer;
+    let tid = transfer_id;
+    let mut pending = 0u64;
+    let mut last = Instant::now();
+    move |ev| {
+        let event = match ev {
+            transfer::Event::Bytes(n) => {
+                pending += n;
+                if last.elapsed() < Duration::from_millis(150) {
+                    return;
+                }
+                last = Instant::now();
+                transfer::Event::Bytes(std::mem::take(&mut pending))
+            }
+            other => {
+                if pending > 0 {
+                    send(Msg::Files(FmMsg::Progress {
+                        id,
+                        transfer: tid,
+                        event: transfer::Event::Bytes(std::mem::take(&mut pending)),
+                    }));
+                }
+                other
+            }
+        };
+        send(Msg::Files(FmMsg::Progress {
+            id,
+            transfer: tid,
+            event,
+        }));
+    }
+}
+
+/// Text that is nothing but paths of existing files of this computer ("Copy
+/// as path" puts them in quotes); otherwise none.
+fn clipboard_paths(text: &str) -> Vec<String> {
+    let v: Vec<String> = text
+        .lines()
+        .map(|l| l.trim().trim_matches('"').to_string())
+        .filter(|l| !l.is_empty())
+        .collect();
+    let file = |p: &String| {
+        let p = std::path::Path::new(p);
+        p.is_absolute() && p.symlink_metadata().is_ok()
+    };
+    if v.len() <= 1000 && v.iter().all(file) {
+        v
+    } else {
+        Vec::new()
+    }
 }
 
 /// The right-hand pane of a transfer: the host over SFTP, or this computer
@@ -1025,7 +1086,9 @@ impl Runtime {
     }
 
     fn run_files(&mut self, e: FmEffect) -> Option<Msg> {
-        use telepad_core::files::{self as cf, fallback, rsync as crsync, sftp::Sftp, transfer};
+        use telepad_core::files::{
+            self as cf, between, fallback, rsync as crsync, sftp::Sftp, transfer,
+        };
         let fm = |m: FmMsg| Msg::Files(m);
         match e {
             FmEffect::Log(entry) => self.history_send(HistCmd::Add(Box::new(entry))),
@@ -1316,9 +1379,6 @@ impl Runtime {
                             return;
                         }
                     };
-                    // Bytes are summed and sent a few times a second.
-                    let mut pending = 0u64;
-                    let mut last = Instant::now();
                     let counts = transfer::run(
                         c.as_mut(),
                         direction,
@@ -1326,36 +1386,7 @@ impl Runtime {
                         &decisions,
                         &opts,
                         &cancel,
-                        &mut |ev| match ev {
-                            transfer::Event::Bytes(n) => {
-                                pending += n;
-                                if last.elapsed() < Duration::from_millis(150) {
-                                    return;
-                                }
-                                last = Instant::now();
-                                let n = std::mem::take(&mut pending);
-                                send(fm(FmMsg::Progress {
-                                    id,
-                                    transfer: tid,
-                                    event: transfer::Event::Bytes(n),
-                                }));
-                            }
-                            other => {
-                                if pending > 0 {
-                                    let n = std::mem::take(&mut pending);
-                                    send(fm(FmMsg::Progress {
-                                        id,
-                                        transfer: tid,
-                                        event: transfer::Event::Bytes(n),
-                                    }));
-                                }
-                                send(fm(FmMsg::Progress {
-                                    id,
-                                    transfer: tid,
-                                    event: other,
-                                }));
-                            }
-                        },
+                        &mut progress(id, tid, &send),
                     );
                     let result = if cancel.load(Ordering::Relaxed) {
                         Err("Cancelled".to_string())
@@ -1369,6 +1400,98 @@ impl Runtime {
                     }));
                 });
                 None
+            }
+            FmEffect::PlanBetween {
+                id,
+                transfer: tid,
+                from,
+                to,
+                job,
+            } => {
+                let (ssh, cancel, _) = self.transfer_setup(id, tid)?;
+                self.background(move || {
+                    let result = open_remote(&ssh, &from).and_then(|mut a| {
+                        if job.same {
+                            return between::plan(a.as_mut(), None, &job, &cancel);
+                        }
+                        let mut b = open_remote(&ssh, &to)?;
+                        between::plan(a.as_mut(), Some(b.as_mut()), &job, &cancel)
+                    });
+                    fm(FmMsg::Planned {
+                        id,
+                        transfer: tid,
+                        result,
+                    })
+                });
+                None
+            }
+            FmEffect::RunBetween {
+                id,
+                transfer: tid,
+                from,
+                to,
+                job,
+                items,
+                decisions,
+            } => {
+                let (ssh, cancel, _) = self.transfer_setup(id, tid)?;
+                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                thread::spawn(move || {
+                    let send = |m: Msg| {
+                        let _ = tx.send(m);
+                        ctx.request_repaint();
+                    };
+                    let result = open_remote(&ssh, &from)
+                        .and_then(|a| open_remote(&ssh, &to).map(|b| (a, b)))
+                        .map(|(mut a, mut b)| {
+                            between::run(
+                                a.as_mut(),
+                                b.as_mut(),
+                                &job,
+                                &items,
+                                &decisions,
+                                &cancel,
+                                &mut progress(id, tid, &send),
+                            )
+                        });
+                    let result = result.and_then(|o| {
+                        let counts = (o.copied, o.skipped, o.failed);
+                        send(fm(FmMsg::Relocated {
+                            id,
+                            transfer: tid,
+                            outcome: o,
+                        }));
+                        if cancel.load(Ordering::Relaxed) {
+                            Err("Cancelled".to_string())
+                        } else {
+                            Ok(counts)
+                        }
+                    });
+                    send(fm(FmMsg::Finished {
+                        id,
+                        transfer: tid,
+                        result,
+                    }));
+                });
+                None
+            }
+            FmEffect::ReadClipboard { id, side } => {
+                let (mut files, mut text) = (Vec::new(), String::new());
+                if let Ok(mut c) = arboard::Clipboard::new() {
+                    files = c.get().file_list().unwrap_or_default();
+                    text = c.get_text().unwrap_or_default();
+                }
+                let files: Vec<String> = if files.is_empty() {
+                    clipboard_paths(&text)
+                } else {
+                    files.iter().map(|p| p.display().to_string()).collect()
+                };
+                Some(fm(FmMsg::Pasted {
+                    id,
+                    side,
+                    files,
+                    text,
+                }))
             }
             FmEffect::Scp {
                 id,

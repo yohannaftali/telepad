@@ -129,6 +129,7 @@ fn item(label: &str, dir: bool, size: u64, exists: bool) -> Item {
         mtime: Some(10),
         perm: None,
         exists: exists.then_some((1, Some(5))),
+        ..Default::default()
     }
 }
 
@@ -1635,4 +1636,312 @@ fn favorites_follow_a_renamed_host_and_not_a_deleted_one() {
     load(&mut s, vec![]);
     let path = "/var".to_string();
     assert!(send(&mut s, FmMsg::AddFavorite { id, side, path }).is_empty());
+}
+
+/// The one PlanBetween of these effects: (from, to, job).
+fn planned_job(fx: &[FmEffect]) -> (String, String, telepad_core::files::between::Job) {
+    let v: Vec<_> = fx
+        .iter()
+        .filter_map(|e| match e {
+            FmEffect::PlanBetween { from, to, job, .. } => {
+                Some((from.alias.clone(), to.alias.clone(), job.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(v.len(), 1, "{fx:?}");
+    v[0].clone()
+}
+
+#[test]
+fn copied_and_cut_items_are_pasted_into_the_folder_shown() {
+    let (mut s, id) = opened(Mode::Sftp);
+    let (l, r) = (Side::Local, Side::Remote);
+    let local = telepad_core::config::LOCAL_ALIAS;
+    assert!(
+        send(
+            &mut s,
+            FmMsg::Clip {
+                id,
+                side: l,
+                cut: false
+            }
+        )
+        .is_empty(),
+        "nothing selected"
+    );
+    select(&mut s, l, &["notes.txt", "site"]);
+    let fx = send(
+        &mut s,
+        FmMsg::Clip {
+            id,
+            side: l,
+            cut: false,
+        },
+    );
+    let [FmEffect::CopyText(text)] = &fx[..] else {
+        panic!("{fx:?}")
+    };
+    let text = text.clone();
+    assert_eq!(text.lines().count(), 2, "the paths, for other programs");
+    let fx = send(&mut s, FmMsg::Paste { id, side: r });
+    assert!(matches!(&fx[..], [FmEffect::ReadClipboard { .. }]));
+    let pasted = |side, files: &[&str], text: &str| FmMsg::Pasted {
+        id,
+        side,
+        files: files.iter().map(|f| f.to_string()).collect(),
+        text: text.into(),
+    };
+    // Windows gives the lines back with CRLF.
+    let crlf = text.replace('\n', "\r\n");
+    let (from, to, job) = planned_job(&send(&mut s, pasted(r, &[], &crlf)));
+    assert_eq!((from.as_str(), to.as_str()), (local, "web1"));
+    assert!(!job.mv && !job.same && !job.to_local && job.sources.len() == 2);
+    assert_eq!(job.dest, "/home/ops");
+    assert!(
+        s.model.file_clip.is_some(),
+        "copied items can be pasted again"
+    );
+    // Something else was copied since: that counts, not the old items.
+    let fx = send(&mut s, pasted(r, &[], "select 1"));
+    assert!(fx.is_empty());
+    assert!(
+        fs(&s)
+            .notice
+            .as_deref()
+            .unwrap()
+            .starts_with("Nothing to paste")
+    );
+    let (from, _, job) = planned_job(&send(&mut s, pasted(r, &["/tmp/a.txt"], "")));
+    assert_eq!((from.as_str(), job.mv), (local, false));
+
+    // Cut on the host, paste on this computer: a move, once.
+    select(&mut s, r, &["notes.txt"]);
+    send(
+        &mut s,
+        FmMsg::Clip {
+            id,
+            side: r,
+            cut: true,
+        },
+    );
+    let (from, to, job) = planned_job(&send(&mut s, pasted(l, &[], "/home/ops/notes.txt")));
+    assert_eq!((from.as_str(), to.as_str()), ("web1", local));
+    assert!(job.mv && job.to_local);
+    assert!(s.model.file_clip.is_none());
+}
+
+#[test]
+fn a_move_runs_after_its_questions_and_lists_both_folders() {
+    let (mut s, id) = opened(Mode::Sftp);
+    let (l, r) = (Side::Local, Side::Remote);
+    select(&mut s, l, &["notes.txt"]);
+    planned_job(&send(&mut s, FmMsg::MoveOver { id, side: l }));
+    let transfer = fs(&s).transfers[0].id;
+    assert!(fs(&s).transfers[0].title.starts_with("Move notes.txt"));
+    // The file is there: nothing moves before the answer.
+    let result = Ok(vec![item("notes.txt", false, 5, true)]);
+    assert!(
+        send(
+            &mut s,
+            FmMsg::Planned {
+                id,
+                transfer,
+                result
+            }
+        )
+        .is_empty()
+    );
+    assert!(fs(&s).ask.is_some());
+    let decision = Decision::Overwrite;
+    let fx = send(&mut s, FmMsg::Decide { id, decision });
+    assert!(matches!(&fx[..], [FmEffect::RunBetween { decisions, .. }] if decisions.len() == 1));
+    let outcome = telepad_core::files::between::Outcome {
+        copied: 1,
+        kept: vec!["/home/me/site".into()],
+        ..Default::default()
+    };
+    send(
+        &mut s,
+        FmMsg::Relocated {
+            id,
+            transfer,
+            outcome,
+        },
+    );
+    assert!(fs(&s).transfers[0].errors[0].contains("the folder stays"));
+    let result = Ok((1, 0, 0));
+    let fx = send(
+        &mut s,
+        FmMsg::Finished {
+            id,
+            transfer,
+            result,
+        },
+    );
+    assert_eq!(
+        lists(&fx),
+        ["/home/me", "/home/ops"],
+        "where it was, where it is"
+    );
+    let h = fs(&s).history.last().unwrap();
+    assert!(h.title.starts_with("Move notes.txt"), "{}", h.title);
+
+    // Folders to a host are asked about first; Cancel moves nothing.
+    select(&mut s, l, &["site"]);
+    let fx = send(&mut s, FmMsg::MoveOver { id, side: l });
+    assert!(fx.is_empty());
+    let kind = &fs(&s).dialog.as_ref().unwrap().kind;
+    assert!(matches!(kind, DialogKind::MoveFolders(m) if m.to == r));
+    send(&mut s, FmMsg::CloseDialog(id));
+    assert_eq!(fs(&s).transfers.len(), 1);
+    send(&mut s, FmMsg::MoveOver { id, side: l });
+    let (_, _, job) = planned_job(&send(&mut s, FmMsg::Confirm(id)));
+    assert!(job.mv && fs(&s).dialog.is_none());
+}
+
+#[test]
+fn moves_inside_one_computer_keep_every_byte_and_folder() {
+    let (mut s, id) = opened(Mode::Sftp);
+    let r = Side::Remote;
+    send(
+        &mut s,
+        FmMsg::OptionsLoaded {
+            id,
+            opts: telepad_core::files::transfer::Options {
+                newer_only: true,
+                exclude: vec!["logs".into()],
+                ..Default::default()
+            },
+        },
+    );
+    let drop = |names: &[&str], into: Option<&str>, mv| FmMsg::Drop {
+        id,
+        from: r,
+        names: names.iter().map(|n| n.to_string()).collect(),
+        to: r,
+        into: into.map(str::to_string),
+        mv,
+    };
+    let (from, to, job) = planned_job(&send(&mut s, drop(&["notes.txt"], Some("logs"), true)));
+    assert_eq!((from.as_str(), to.as_str()), ("web1", "web1"));
+    assert_eq!(job.dest, "/home/ops/logs");
+    assert!(job.same && job.mv && job.opts.exclude.is_empty() && !job.opts.newer_only);
+    let (_, _, job) = planned_job(&send(&mut s, drop(&["notes.txt"], Some(".."), false)));
+    assert_eq!(job.dest, "/home");
+    // Where it is already.
+    assert!(send(&mut s, drop(&["notes.txt"], None, true)).is_empty());
+    assert!(fs(&s).notice.as_deref().unwrap().contains("already"));
+    // Duplicate: a copy into its own folder.
+    select(&mut s, r, &["notes.txt"]);
+    let (_, _, job) = planned_job(&send(&mut s, FmMsg::Duplicate { id, side: r }));
+    assert!(job.same && !job.mv && job.dest == "/home/ops");
+    // Into a new folder: one operation with a checked name.
+    let op = OpKind::MoveToNew;
+    send(&mut s, FmMsg::Ask { id, side: r, op });
+    draft(&mut s).name = "a/b".into();
+    assert!(send(&mut s, FmMsg::Confirm(id)).is_empty());
+    draft(&mut s).name = "old".into();
+    let fx = send(&mut s, FmMsg::Confirm(id));
+    assert!(matches!(
+        &fx[..],
+        [FmEffect::Op { op: FileOp::MoveToNew { name, items, .. }, .. }]
+            if name == "old" && items == &["notes.txt"]
+    ));
+}
+
+#[test]
+fn pasting_and_moving_need_sftp_on_the_host() {
+    let (mut s, id) = opened(Mode::Fallback);
+    let r = Side::Remote;
+    select(&mut s, r, &["notes.txt"]);
+    assert_eq!(relocate_blocked(fs(&s), r), Some("Needs SFTP on the host"));
+    assert_eq!(relocate_blocked(fs(&s), Side::Local), None);
+    for m in [
+        FmMsg::MoveOver { id, side: r },
+        FmMsg::Duplicate { id, side: r },
+    ] {
+        assert!(send(&mut s, m).is_empty());
+        assert!(fs(&s).notice.as_deref().unwrap().contains("needs SFTP"));
+        assert!(fs(&s).transfers.is_empty());
+    }
+}
+
+#[test]
+fn items_move_between_the_windows_of_two_hosts() {
+    let mut s = State::default();
+    let host = |n: i64| HostEntry {
+        id: Some(n),
+        hostname: "192.0.2.10".into(),
+        ..HostEntry::new(&format!("web{n}"))
+    };
+    let msg = Msg::HostsLoaded {
+        hosts: Ok(vec![host(1), host(2)]),
+        ssh_config_error: None,
+    };
+    update(&mut s, msg, Instant::now());
+    let r = Side::Remote;
+    for (id, alias) in [(1, "web1"), (2, "web2")] {
+        send(&mut s, FmMsg::Open(alias.into()));
+        assert_eq!(s.model.files[id as usize - 1].id, id);
+        send(
+            &mut s,
+            FmMsg::Connected {
+                id,
+                result: Ok((Mode::Sftp, format!("/{alias}"), None)),
+                local_home: "/home/me".into(),
+            },
+        );
+        let v = vec![entry("a.txt", false, 1, 1)];
+        let result = Ok((format!("/{alias}"), v));
+        send(
+            &mut s,
+            FmMsg::Listed {
+                id,
+                side: r,
+                result,
+            },
+        );
+    }
+    let d = s.drafts.files.get_mut(&1).unwrap();
+    d.selected_remote.insert("a.txt".into());
+    send(
+        &mut s,
+        FmMsg::Clip {
+            id: 1,
+            side: r,
+            cut: true,
+        },
+    );
+    let m = FmMsg::Pasted {
+        id: 2,
+        side: r,
+        files: vec![],
+        text: "/web1/a.txt".into(),
+    };
+    let (from, to, job) = planned_job(&send(&mut s, m));
+    assert_eq!((from.as_str(), to.as_str()), ("web1", "web2"));
+    assert!(job.mv && !job.same);
+    let transfer = s.model.files[1].transfers[0].id;
+    let result = Ok((1, 0, 0));
+    let fx = send(
+        &mut s,
+        FmMsg::Finished {
+            id: 2,
+            transfer,
+            result,
+        },
+    );
+    assert_eq!(lists(&fx), ["/web1", "/web2"], "both windows");
+    // Both hosts' histories tell.
+    for f in &s.model.files {
+        assert!(
+            f.history
+                .last()
+                .unwrap()
+                .title
+                .starts_with("Move a.txt from web1")
+        );
+        assert_eq!(f.history.last().unwrap().host, f.host.alias);
+    }
 }

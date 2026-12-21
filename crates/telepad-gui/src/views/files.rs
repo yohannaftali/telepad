@@ -10,8 +10,9 @@ use eframe::egui::{self, Color32, RichText};
 use egui_extras::Column;
 use telepad_app::editor::EdMsg;
 use telepad_app::files::{
-    DialogKind, FileDraft, FileSession, FmMsg, Mode, Move, OpKind, PARENT, Pane, Side, SortCol,
-    Status, TState, crumbs, history_shown, op_blocked, other, parse_mode, place_key,
+    Clip, DialogKind, DropMenu, FileDraft, FileSession, FmMsg, Mode, Move, OpKind, PARENT, Pane,
+    Side, SortCol, Status, TState, crumbs, history_shown, op_blocked, other, parse_mode, place_key,
+    relocate_blocked,
 };
 use telepad_app::{Drafts, Model, Msg};
 use telepad_core::db::human_size;
@@ -45,6 +46,175 @@ struct DragFiles {
     window: u64,
     from: Side,
     names: Vec<String>,
+    /// Dragged with the right button: Copy or Move is asked.
+    ask: bool,
+}
+
+/// Files dropped from the system's file manager. egui gets no position with
+/// them, so they wait for the pointer's first move over the window (#254).
+#[derive(Clone)]
+struct OsDrop {
+    paths: std::sync::Arc<Vec<String>>,
+    /// Frames since the pointer is known; its rows are told from the second.
+    frames: u8,
+}
+
+fn os_drop_id() -> egui::Id {
+    egui::Id::unique("files-os-drop")
+}
+
+fn silent_paste_id() -> egui::Id {
+    egui::Id::unique("files-silent-paste")
+}
+
+/// Once a frame before the windows: files dropped from outside, and Ctrl+V
+/// with files on the clipboard. egui reports the latter only by the release
+/// of a V whose press it swallowed, as there is no text to paste.
+pub fn outside_events(ctx: &egui::Context) {
+    use egui::{Event, Key};
+    let v_seen = egui::Id::unique("files-v-seen");
+    let mut seen = ctx.data(|d| d.get_temp(v_seen)).unwrap_or(false);
+    let mut silent = false;
+    ctx.input(|i| {
+        for e in &i.events {
+            match e {
+                Event::Key {
+                    key: Key::V,
+                    pressed,
+                    modifiers,
+                    ..
+                } => {
+                    silent |= !*pressed && !seen && modifiers.command;
+                    seen = *pressed;
+                }
+                Event::Paste(_) | Event::PasteImage(_) => seen = true,
+                _ => {}
+            }
+        }
+    });
+    let (dropped, pointer) = ctx.input(|i| {
+        let v: Vec<String> = i
+            .raw
+            .dropped_files
+            .iter()
+            .map(|f| f.path().display().to_string())
+            .collect();
+        (v, i.pointer.latest_pos().is_some())
+    });
+    ctx.data_mut(|d| {
+        d.insert_temp(v_seen, seen);
+        d.insert_temp(silent_paste_id(), silent);
+        if !dropped.is_empty() {
+            let paths = std::sync::Arc::new(dropped);
+            d.insert_temp(os_drop_id(), OsDrop { paths, frames: 0 });
+        } else if let Some(mut o) = d.get_temp::<OsDrop>(os_drop_id()) {
+            o.frames += u8::from(pointer);
+            if o.frames > 5 {
+                // Not over a file list.
+                d.remove::<OsDrop>(os_drop_id());
+            } else {
+                d.insert_temp(os_drop_id(), o);
+            }
+        }
+    });
+    if ctx.data(|d| d.get_temp::<OsDrop>(os_drop_id()).is_some()) {
+        ctx.request_repaint();
+    }
+}
+
+/// The files dropped from outside, for the row or list under the pointer.
+fn take_os_drop(ctx: &egui::Context) -> Option<Vec<String>> {
+    let o = ctx.data(|d| d.get_temp::<OsDrop>(os_drop_id()))?;
+    if o.frames < 2 {
+        return None;
+    }
+    ctx.data_mut(|d| d.remove::<OsDrop>(os_drop_id()));
+    Some(o.paths.to_vec())
+}
+
+/// Items of a pane dropped on a folder (`into`) or list (`None`): copied, or
+/// asked about.
+fn dropped_on(
+    ctx: &egui::Context,
+    d: &mut FileDraft,
+    drag: &DragFiles,
+    to: Side,
+    into: Option<String>,
+    out: &mut Vec<Msg>,
+) {
+    let id = drag.window;
+    let names = drag.names.clone();
+    // Inside one pane it is not clear what is meant: always asked.
+    if drag.ask || drag.from == to || ctx.input(|i| i.modifiers.alt) {
+        let pos = ctx.pointer_latest_pos().unwrap_or_default();
+        d.drop_menu = Some(DropMenu {
+            from: drag.from,
+            names,
+            to,
+            into,
+            pos: (pos.x, pos.y),
+        });
+        return;
+    }
+    let from = drag.from;
+    out.push(Msg::Files(match into {
+        // The usual Upload / Download.
+        None => FmMsg::Copy { id, from, names },
+        into => FmMsg::Drop {
+            id,
+            from,
+            names,
+            to,
+            into,
+            mv: false,
+        },
+    }));
+}
+
+/// Copy or Move, where the items were dropped.
+fn drop_menu(ui: &egui::Ui, s: &FileSession, d: &mut FileDraft, out: &mut Vec<Msg>) {
+    let Some(m) = d.drop_menu.clone() else {
+        return;
+    };
+    let mut close = false;
+    let area = egui::Area::new(egui::Id::unique(("files-drop-menu", s.id)))
+        .order(egui::Order::Foreground)
+        .fixed_pos(egui::pos2(m.pos.0, m.pos.1))
+        .show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                let n = m.names.len();
+                let what = if n == 1 {
+                    m.names[0].clone()
+                } else {
+                    format!("{n} items")
+                };
+                ui.label(RichText::new(what).weak());
+                for (icon, text, mv) in [
+                    (icons::COPY, "Copy here", false),
+                    (icons::ARROW_RIGHT, "Move here", true),
+                ] {
+                    if ui.button(il(icon, text)).clicked() {
+                        send(
+                            out,
+                            FmMsg::Drop {
+                                id: s.id,
+                                from: m.from,
+                                names: m.names.clone(),
+                                to: m.to,
+                                into: m.into.clone(),
+                                mv,
+                            },
+                        );
+                        close = true;
+                    }
+                }
+                close |= ui.button("Cancel").clicked();
+            });
+        });
+    let away = ui.input(|i| i.pointer.any_pressed()) && !area.response.contains_pointer();
+    if close || away || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        d.drop_menu = None;
+    }
 }
 
 /// Telepad itself closing: when work would be lost (unsaved editor text,
@@ -83,7 +253,12 @@ pub fn files_page(
     let Some(dr) = d.files.get_mut(&s.id) else {
         return;
     };
-    window(ui, s, dr, &m.file_places, &mut d.tables, focused, out, now);
+    let shared = Shared {
+        places: &m.file_places,
+        clip: m.file_clip.as_ref(),
+    };
+    window(ui, s, dr, &shared, &mut d.tables, focused, out, now);
+    drop_menu(ui, s, dr, out);
     favorites_dialog(ui, s, dr, out);
     ask(ui, s, dr, out);
     dialog(ui, s, dr, out);
@@ -91,12 +266,19 @@ pub fn files_page(
     options_dialog(ui, s, dr, out);
 }
 
+/// What all file windows share.
+#[derive(Clone, Copy)]
+struct Shared<'a> {
+    places: &'a std::collections::BTreeMap<String, Places>,
+    clip: Option<&'a Clip>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn window(
     ui: &mut egui::Ui,
     s: &FileSession,
     d: &mut FileDraft,
-    places: &std::collections::BTreeMap<String, Places>,
+    shared: &Shared,
     tables: &mut std::collections::BTreeMap<String, telepad_app::grid::TableState>,
     focused: bool,
     out: &mut Vec<Msg>,
@@ -242,9 +424,7 @@ fn window(
         ui.columns(2, |cols| {
             for (col, side) in cols.iter_mut().zip([Side::Local, Side::Remote]) {
                 let keys = keys.filter(|(k, _)| *k == side).map(|(_, now)| now);
-                let none = Places::default();
-                let places = places.get(place_key(s, side)).unwrap_or(&none);
-                pane(col, s, d, places, tables, side, marks.as_ref(), keys, out);
+                pane(col, s, d, shared, tables, side, marks.as_ref(), keys, out);
             }
         });
     });
@@ -262,7 +442,8 @@ fn list_id(id: u64, side: Side) -> egui::Id {
 /// field or while a dialog or menu is open.
 fn keys_for(ctx: &egui::Context, s: &FileSession, d: &FileDraft, focused: bool) -> Option<Side> {
     let side = d.active?;
-    let dialog = d.fav_form.is_some()
+    let dialog = d.drop_menu.is_some()
+        || d.fav_form.is_some()
         || s.dialog.is_some()
         || s.ask.is_some()
         || s.sync.is_some()
@@ -311,6 +492,9 @@ fn list_keys(
     use egui::{Event, Key};
     let id = s.id;
     let (events, held) = ui.input(|i| (i.events.clone(), i.modifiers));
+    if ui.data(|m| m.get_temp(silent_paste_id())).unwrap_or(false) {
+        send(out, FmMsg::Paste { id, side });
+    }
     for e in events {
         let (key, m, repeat) = match e {
             Event::Key {
@@ -323,6 +507,15 @@ fn list_keys(
             // AltGr arrives as Ctrl+Alt.
             Event::Text(t) if (held.ctrl || held.command) == held.alt => {
                 d.type_to(side, order, &t, now);
+                continue;
+            }
+            Event::Copy | Event::Cut => {
+                let cut = matches!(e, Event::Cut);
+                send(out, FmMsg::Clip { id, side, cut });
+                continue;
+            }
+            Event::Paste(_) => {
+                send(out, FmMsg::Paste { id, side });
                 continue;
             }
             _ => continue,
@@ -407,6 +600,12 @@ fn list_keys(
                         names,
                     },
                 );
+            }
+            (Key::F5, false, false, true) if !repeat => {
+                send(out, FmMsg::MoveOver { id, side });
+            }
+            (Key::D, true, false, false) if !repeat => {
+                send(out, FmMsg::Duplicate { id, side });
             }
             (Key::N, true, false, true) | (Key::F7, false, false, false) => {
                 ask(OpKind::NewFolder, out);
@@ -727,7 +926,7 @@ fn pane(
     ui: &mut egui::Ui,
     s: &FileSession,
     d: &mut FileDraft,
-    places: &Places,
+    shared: &Shared,
     tables: &mut std::collections::BTreeMap<String, telepad_app::grid::TableState>,
     side: Side,
     marks: Option<&Marks>,
@@ -776,6 +975,8 @@ fn pane(
     });
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
+        let none = Places::default();
+        let places = shared.places.get(place_key(s, side)).unwrap_or(&none);
         navigation(ui, s, d, places, side, out);
     });
     // The mouse's side buttons, over this pane.
@@ -836,7 +1037,19 @@ fn pane(
     let dropped = ui
         .allocate_ui(list, |ui| {
             ui.dnd_drop_zone::<DragFiles, ()>(frame, |ui| {
-                shown = table(ui, s, d, tables, side, &rows, has_up, marks, keys, out);
+                shown = table(
+                    ui,
+                    s,
+                    d,
+                    shared.clip,
+                    tables,
+                    side,
+                    &rows,
+                    has_up,
+                    marks,
+                    keys,
+                    out,
+                );
             })
             .1
         })
@@ -854,12 +1067,20 @@ fn pane(
         && drag.window == id
         && drag.from == other(side)
     {
+        dropped_on(&ui.ctx().clone(), d, &drag, side, None, out);
+    }
+    if ui.rect_contains_pointer(half)
+        && let Some(paths) = take_os_drop(ui.ctx())
+    {
+        let into = None;
+        let to = side;
         send(
             out,
-            FmMsg::Copy {
+            FmMsg::DropFiles {
                 id,
-                from: drag.from,
-                names: drag.names.clone(),
+                to,
+                into,
+                paths,
             },
         );
     }
@@ -873,6 +1094,7 @@ fn table(
     ui: &mut egui::Ui,
     s: &FileSession,
     d: &mut FileDraft,
+    clip: Option<&Clip>,
     tables: &mut std::collections::BTreeMap<String, telepad_app::grid::TableState>,
     side: Side,
     rows: &[Entry],
@@ -1017,6 +1239,15 @@ fn table(
         .drag()
         .scroll_to(scroll)
         .selected_set(&is_sel);
+    // Cut items look faded until they are pasted.
+    let cut: std::collections::HashSet<&str> = clip
+        .filter(|c| c.cut && c.alias == place_key(s, side))
+        .map(|c| c.sources.iter().map(|(p, _)| p.as_str()).collect())
+        .unwrap_or_default();
+    let is_cut = |e: &Entry| {
+        !cut.is_empty()
+            && cut.contains(telepad_app::files::join(s.local_side(side), &p.path, &e.name).as_str())
+    };
     let mut filters = std::mem::take(&mut st.filters);
     let o = table::controlled(
         ui,
@@ -1045,7 +1276,7 @@ fn table(
                         };
                         let mark = marks.and_then(|m| m.get(&compare::key(&e.name, ci)));
                         let mut t = RichText::new(format!("{icon} {}", e.name));
-                        if e.hidden {
+                        if e.hidden || is_cut(e) {
                             t = t.weak();
                         }
                         match mark {
@@ -1097,6 +1328,8 @@ fn table(
                 }
                 ui.separator();
                 toolbar_menu(ui, s, d, side, out);
+                ui.separator();
+                clip_menu(ui, s, side, out);
                 if rows[row].is_dir() && ui.button(il(icons::STAR, "Add to favorites")).clicked() {
                     let name = &rows[row].name;
                     let path = telepad_app::files::join(s.local_side(side), &p.path, name);
@@ -1150,6 +1383,43 @@ fn table(
     // One response per row: click (select), double-click (open), drag
     // (copy), right-click (menu).
     for (r, resp) in &o.rows {
+        // Onto a folder: into it.
+        let folder = match *r {
+            UP => Some(PARENT),
+            r if rows[r].is_dir() => Some(rows[r].name.as_str()),
+            _ => None,
+        };
+        if let Some(name) = folder {
+            let mine = |g: &DragFiles| {
+                g.window == id && !(g.from == side && g.names.iter().any(|n| n == name))
+            };
+            if resp
+                .dnd_hover_payload::<DragFiles>()
+                .is_some_and(|g| mine(&g))
+            {
+                let stroke = egui::Stroke::new(2.0, ui.visuals().selection.bg_fill);
+                ui.painter()
+                    .rect_stroke(resp.rect, 2.0, stroke, egui::StrokeKind::Inside);
+                if let Some(g) = resp.dnd_release_payload::<DragFiles>() {
+                    dropped_on(&resp.ctx, d, &g, side, Some(name.to_string()), out);
+                }
+            }
+            if resp.contains_pointer()
+                && let Some(paths) = take_os_drop(&resp.ctx)
+            {
+                let into = Some(name.to_string());
+                let to = side;
+                send(
+                    out,
+                    FmMsg::DropFiles {
+                        id,
+                        to,
+                        into,
+                        paths,
+                    },
+                );
+            }
+        }
         if *r == UP {
             if resp.double_clicked() {
                 send(out, FmMsg::Up { id, side });
@@ -1173,6 +1443,7 @@ fn table(
                     window: id,
                     from: side,
                     names,
+                    ask: resp.drag_started_by(egui::PointerButton::Secondary),
                 },
             );
         }
@@ -1324,7 +1595,9 @@ fn queue(
                         TState::Previewed(_) => "dry run done".to_string(),
                         TState::Running => String::new(),
                         TState::Done { copied, skipped, failed } => {
-                            format!("done: {copied} copied, {skipped} skipped, {failed} failed")
+                            let mv = t.between.as_ref().is_some_and(|b| b.job.mv);
+                            let did = if mv { "moved" } else { "copied" };
+                            format!("done: {copied} {did}, {skipped} skipped, {failed} failed")
                         }
                         TState::Failed(e) => format!("failed: {e}"),
                         TState::Cancelled => "cancelled".to_string(),
@@ -1540,6 +1813,18 @@ fn toolbar(ui: &mut egui::Ui, s: &FileSession, d: &FileDraft, side: Side, out: &
             send(out, FmMsg::Ask { id, side, op });
         }
     }
+    let why = relocate_blocked(s, side);
+    let r = ui.add_enabled(
+        why.is_none(),
+        egui::Button::new(il(icons::IMPORT, "Paste")).small(),
+    );
+    let r = match why {
+        Some(w) => r.on_disabled_hover_text(w),
+        None => r.on_hover_text("Paste copied or cut files into this folder (Ctrl+V)"),
+    };
+    if r.clicked() {
+        send(out, FmMsg::Paste { id, side });
+    }
     if ui
         .small_button(il(icons::COPY, "Path"))
         .on_hover_text("Copy the full path of the selection (or of this folder)")
@@ -1570,6 +1855,57 @@ fn toolbar_menu(ui: &mut egui::Ui, s: &FileSession, d: &FileDraft, side: Side, o
     }
     if ui.button(il(icons::COPY, "Copy path")).clicked() {
         send(out, FmMsg::CopyPath { id, side });
+        ui.close();
+    }
+}
+
+/// Cut, Copy, Paste, Duplicate and Move of the right-click menu (#254).
+fn clip_menu(ui: &mut egui::Ui, s: &FileSession, side: Side, out: &mut Vec<Msg>) {
+    let id = s.id;
+    let to = other(side);
+    let why = relocate_blocked(s, side);
+    let there = why.or_else(|| relocate_blocked(s, to));
+    let right = to == Side::Remote;
+    let (arrow, there_text) = if right {
+        (icons::ARROW_RIGHT, "Move to the right (Shift+F5)")
+    } else {
+        (icons::ARROW_LEFT, "Move to the left (Shift+F5)")
+    };
+    for (n, (icon, text, why)) in [
+        (icons::MINUS, "Cut (Ctrl+X)", why),
+        (icons::COPY, "Copy (Ctrl+C)", why),
+        (icons::IMPORT, "Paste into this folder (Ctrl+V)", why),
+        (icons::CLONE, "Duplicate (Ctrl+D)", why),
+        (arrow, there_text, there),
+        (icons::FOLDER, "Move to new folder…", why),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let r = ui.add_enabled(why.is_none(), egui::Button::new(il(icon, text)));
+        let r = match why {
+            Some(w) => r.on_disabled_hover_text(w),
+            None => r,
+        };
+        if !r.clicked() {
+            continue;
+        }
+        let msg = match n {
+            0 | 1 => FmMsg::Clip {
+                id,
+                side,
+                cut: n == 0,
+            },
+            2 => FmMsg::Paste { id, side },
+            3 => FmMsg::Duplicate { id, side },
+            4 => FmMsg::MoveOver { id, side },
+            _ => FmMsg::Ask {
+                id,
+                side,
+                op: OpKind::MoveToNew,
+            },
+        };
+        send(out, msg);
         ui.close();
     }
 }
@@ -1639,8 +1975,12 @@ fn dialog(ui: &mut egui::Ui, s: &FileSession, d: &mut FileDraft, out: &mut Vec<M
         ui.set_width(480.0);
         let mut ok = None;
         match &dl.kind {
-            DialogKind::NewFolder | DialogKind::NewFile | DialogKind::Rename { .. } => {
+            DialogKind::NewFolder
+            | DialogKind::NewFile
+            | DialogKind::Rename { .. }
+            | DialogKind::MoveToNew { .. } => {
                 let (title, button) = match &dl.kind {
+                    DialogKind::MoveToNew { .. } => ("Move to new folder", "Move"),
                     DialogKind::NewFolder => ("New folder", "Create"),
                     DialogKind::NewFile => ("New file", "Create"),
                     _ => ("Rename", "Rename"),
@@ -1653,6 +1993,9 @@ fn dialog(ui: &mut egui::Ui, s: &FileSession, d: &mut FileDraft, out: &mut Vec<M
                 );
                 if let DialogKind::Rename { from } = &dl.kind {
                     ui.label(format!("Old name: {from}"));
+                }
+                if let DialogKind::MoveToNew { items } = &dl.kind {
+                    ui.label(format!("{} item(s) go into it", items.len()));
                 }
                 let r = ui.add(
                     egui::TextEdit::singleline(&mut d.name)
@@ -1704,6 +2047,23 @@ fn dialog(ui: &mut egui::Ui, s: &FileSession, d: &mut FileDraft, out: &mut Vec<M
                     },
                 );
                 ok = buttons(ui, dl.busy, "Delete", true);
+            }
+            DialogKind::MoveFolders(r) => {
+                ui.heading(format!("Move {} item(s)?", r.sources.len()));
+                egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                    for (p, dir) in &r.sources {
+                        let icon = if *dir { icons::FOLDER } else { icons::INFO };
+                        ui.label(RichText::new(format!("{icon} {p}")).monospace());
+                    }
+                });
+                let from = if r.from == telepad_core::config::LOCAL_ALIAS {
+                    "this computer"
+                } else {
+                    &r.from
+                };
+                ui.label(format!("from {from}, folders with everything in them, to"));
+                ui.label(RichText::new(format!("{} on {place}", r.dest)).monospace());
+                ok = buttons(ui, dl.busy, "Move", false);
             }
             DialogKind::Properties { item, path, measure } => {
                 ui.heading(il(icons::INFO, &item.name));
@@ -2247,17 +2607,15 @@ mod tests {
             };
             let mut out = Vec::new();
             let Win { ctx, s, d, tables } = self;
+            let places = Default::default();
+            let shared = Shared {
+                places: &places,
+                clip: None,
+            };
             let mut o = ctx.run_ui(input, |ui| {
-                window(
-                    ui,
-                    s,
-                    d,
-                    &Default::default(),
-                    tables,
-                    true,
-                    &mut out,
-                    Instant::now(),
-                );
+                outside_events(ui.ctx());
+                window(ui, s, d, &shared, tables, true, &mut out, Instant::now());
+                drop_menu(ui, s, d, &mut out);
             });
             // No renderer in a test: drop the font-atlas upload on purpose.
             o.textures_delta.clear();
@@ -2370,6 +2728,11 @@ mod tests {
         // Behind another window whose button has the focus, then on top.
         let button = |w: &mut Win, top: bool| {
             let Win { ctx, s, d, tables } = w;
+            let places = Default::default();
+            let shared = Shared {
+                places: &places,
+                clip: None,
+            };
             let mut id = egui::Id::NULL;
             let mut o = ctx.run_ui(egui::RawInput::default(), |ui| {
                 let b = ui.button("Files");
@@ -2377,16 +2740,7 @@ mod tests {
                 if !top {
                     b.request_focus();
                 }
-                window(
-                    ui,
-                    s,
-                    d,
-                    &Default::default(),
-                    tables,
-                    top,
-                    &mut vec![],
-                    Instant::now(),
-                );
+                window(ui, s, d, &shared, tables, top, &mut vec![], Instant::now());
             });
             o.textures_delta.clear();
             Some(id)
@@ -2537,5 +2891,153 @@ mod tests {
                 ..
             }]
         ));
+    }
+
+    impl Win {
+        /// Where the row of a name was drawn, by clicking down the pane.
+        fn row(&mut self, x: f32, side: Side, name: &str) -> egui::Pos2 {
+            for y in (100..700).step_by(8) {
+                let pos = egui::pos2(x, y as f32);
+                self.button(pos, egui::PointerButton::Primary, true);
+                self.button(pos, egui::PointerButton::Primary, false);
+                if self.picked(side) == [name] {
+                    return pos;
+                }
+            }
+            panic!("no row {name}");
+        }
+
+        fn button(
+            &mut self,
+            pos: egui::Pos2,
+            button: egui::PointerButton,
+            pressed: bool,
+        ) -> Vec<FmMsg> {
+            let modifiers = Modifiers::NONE;
+            let e = Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers,
+            };
+            self.frame(vec![Event::PointerMoved(pos), e])
+        }
+
+        fn drag(
+            &mut self,
+            from: egui::Pos2,
+            to: egui::Pos2,
+            button: egui::PointerButton,
+        ) -> Vec<FmMsg> {
+            self.button(from, button, true);
+            for k in 1..=6 {
+                let p = from.lerp(to, k as f32 / 6.0);
+                self.frame(vec![Event::PointerMoved(p)]);
+            }
+            self.frame(vec![]);
+            let mut m = self.button(to, button, false);
+            m.extend(self.frame(vec![]));
+            m
+        }
+    }
+
+    #[test]
+    fn dragging_copies_and_asks_with_the_right_button() {
+        let (left, right) = (egui::PointerButton::Primary, egui::PointerButton::Secondary);
+        let mut w = Win::new();
+        let file = w.row(100.0, Side::Local, "a.txt");
+        let docs = w.row(700.0, Side::Remote, "docs");
+        let other = w.row(700.0, Side::Remote, "a.txt");
+        // Onto the other list: the usual copy.
+        let m = w.drag(file, other, left);
+        assert!(
+            matches!(
+                &m[..],
+                [FmMsg::Copy {
+                    from: Side::Local,
+                    ..
+                }]
+            ),
+            "{m:?}"
+        );
+        // Onto a folder of it: into that folder.
+        let m = w.drag(file, docs, left);
+        assert!(
+            matches!(&m[..], [FmMsg::Drop { into: Some(n), mv: false, .. }] if n == "docs"),
+            "{m:?}"
+        );
+        assert!(w.d.drop_menu.is_none());
+        // With the right button nothing happens before the menu's answer.
+        assert!(w.drag(file, docs, right).is_empty());
+        let m = w.d.drop_menu.clone().expect("the menu");
+        assert_eq!((m.into.as_deref(), m.to), (Some("docs"), Side::Remote));
+        w.press(Key::Escape, Modifiers::NONE);
+        assert!(w.d.drop_menu.is_none());
+        // Inside one pane it is always asked.
+        let own = w.row(100.0, Side::Local, "docs");
+        assert!(w.drag(file, own, left).is_empty());
+        assert_eq!(w.d.drop_menu.take().unwrap().to, Side::Local);
+    }
+
+    #[test]
+    fn the_clipboard_keys_and_files_from_outside() {
+        let ctrl = Modifiers::COMMAND;
+        let mut w = Win::new();
+        w.press(Key::End, Modifiers::NONE);
+        let m = w.frame(vec![Event::Copy]);
+        assert!(matches!(&m[..], [FmMsg::Clip { cut: false, .. }]));
+        let m = w.frame(vec![Event::Cut]);
+        assert!(matches!(&m[..], [FmMsg::Clip { cut: true, .. }]));
+        let v = |pressed, modifiers| Event::Key {
+            key: Key::V,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers,
+        };
+        // Text on the clipboard: a paste, then the release says nothing more.
+        let m = w.frame(vec![Event::Paste("x".into())]);
+        assert!(matches!(&m[..], [FmMsg::Paste { .. }]));
+        assert!(w.frame(vec![v(false, ctrl)]).is_empty());
+        // Files: only the release arrives.
+        let m = w.frame(vec![v(false, ctrl)]);
+        assert!(matches!(&m[..], [FmMsg::Paste { .. }]), "{m:?}");
+        // A plain v is a letter.
+        w.frame(vec![v(true, Modifiers::NONE)]);
+        assert!(w.frame(vec![v(false, Modifiers::NONE)]).is_empty());
+        let m = w.press(Key::D, ctrl);
+        assert!(matches!(&m[..], [FmMsg::Duplicate { .. }]));
+        let m = w.press(Key::F5, Modifiers::SHIFT);
+        assert!(matches!(&m[..], [FmMsg::MoveOver { .. }]));
+
+        // Dropped files wait for the pointer, then go where it is.
+        let docs = w.row(700.0, Side::Remote, "docs");
+        w.frame(vec![Event::PointerGone]);
+        let paths = std::sync::Arc::new(vec!["/tmp/x".to_string()]);
+        let give = |w: &Win| {
+            let paths = paths.clone();
+            w.ctx
+                .data_mut(|d| d.insert_temp(os_drop_id(), OsDrop { paths, frames: 0 }));
+        };
+        give(&w);
+        for _ in 0..10 {
+            assert!(w.frame(vec![]).is_empty());
+        }
+        let mut m = w.frame(vec![Event::PointerMoved(docs)]);
+        for _ in 0..4 {
+            m.extend(w.frame(vec![]));
+        }
+        assert!(
+            matches!(&m[..], [FmMsg::DropFiles { to: Side::Remote, into: Some(n), .. }] if n == "docs"),
+            "{m:?}"
+        );
+        // Not over a list: forgotten.
+        w.frame(vec![Event::PointerMoved(egui::pos2(5.0, 5.0))]);
+        give(&w);
+        for _ in 0..10 {
+            assert!(w.frame(vec![]).is_empty());
+        }
+        let m = w.frame(vec![Event::PointerMoved(docs)]);
+        assert!(m.is_empty() && w.frame(vec![]).is_empty());
     }
 }
