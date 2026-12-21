@@ -445,7 +445,7 @@ the updater sets the execute bit on `telepad-check` (`platform::make_executable`
 | #250 | feat(files): keyboard control of the file panes and a status row | closed | 2026-12-21 |
 | #251 | feat(files): tabs in each pane and a shelf to collect files from several folders | closed | 2026-12-21 |
 | #252 | feat(files): preview pane and Quick Look for text, images, Markdown and archives | closed | 2026-12-21 |
-| #253 | feat(files): search in subfolders by name, type, size, date and content | ready-for-review | 2026-12-21 |
+| #253 | feat(files): search in subfolders by name, type, size, date and content | closed | 2026-12-21 |
 | #254 | feat(files): cut, copy, paste, move and duplicate, and drop files from the file manager | closed | 2026-12-21 |
 | #255 | feat(files): undo / redo, and the Recycle Bin for deletes on this computer | closed | 2026-12-21 |
 | #256 | feat(files): transfer queue — pause, resume, retry, several files at once, verify, keep both | open | 2026-12-21 |

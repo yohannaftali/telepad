@@ -2,6 +2,9 @@
 
 Newest first.
 
+## [2026-12-21] — Tested and merged: #253 search
+- Merged in #268; CI green on Windows, macOS and Linux (incl. files-live).
+
 ## [2026-12-21] — feat(files): search in subfolders (#253)
 - Core `files/search.rs`: `Query::parse` (words, `*` / `?`, `type:`, `ext:`, `size:`, `dm:`, `file:` / `folder:`, `content:"…"`; mistakes explained), `local` walk (links and other file systems not entered, binary and > 8 MiB files counted), `script` / `remote` for a host: one fixed read-only `sh` (search text and folder in quoted here-documents, `find -xdev`, `/proc` and `/sys` pruned, `nice`, `timeout`), results streamed, Cancel kills ssh, 2000 results / 2 minutes.
 - App: `SearchView` per window, the latest search wins; Show in its folder (selected once listed), editor, copy to the other pane, shelf. This computer searches after a pause in the typing; a host only on Search / Enter (owner decision).
