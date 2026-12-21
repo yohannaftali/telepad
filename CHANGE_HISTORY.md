@@ -2,6 +2,10 @@
 
 Newest first.
 
+## [2026-12-21] — Tested and merged: #256 transfer queue, #260 folder views; #248 done
+- Merged in #271 and #272; CI green on Windows, macOS and Linux (incl. files-live and all release builds).
+- The overview #248 is closed: #249-#260 are all in.
+
 ## [2026-12-21] — feat(files): view per folder, groups, icons with thumbnails (#260)
 - Core `files/view.rs`: `Look` and `Views` (kept in `Places`: nearest folder above, reset, 200 folders per computer), `FileType`, groups by type / date / size, thumbnails (160 px, checked like previews).
 - App: the look follows the listing, sort included; thumbnails asked for what is on screen (host: only when switched on, 4 MiB each), at most 800 per window. Runtime: one worker per window with its own SFTP connection.
