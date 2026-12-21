@@ -152,3 +152,14 @@ fn frame_times_are_summed_up() {
     assert!(s.starts_with("50 frames in 1.0 s (50 a second)"), "{s}");
     assert_eq!(crate::speed::summary(&[]), "No frames");
 }
+
+/// The host under the mouse gets the menu, whatever the order of the rows.
+#[gpui_kit::test]
+fn a_right_click_opens_the_hosts_menu(cx: &mut TestAppContext) {
+    let (w, core, _) = window(cx);
+    click(w, "Sort by CPU", cx);
+    press(w, "db-01", MouseButton::Right, cx);
+    click(w, "Pause updates", cx);
+    let paused = cx.read(|cx| core.read(cx).state.model.paused_hosts.clone());
+    assert_eq!(paused.into_iter().collect::<Vec<_>>(), ["db-01"]);
+}

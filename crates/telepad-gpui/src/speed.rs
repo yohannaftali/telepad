@@ -65,6 +65,8 @@ pub fn summary(gaps: &[Duration]) -> String {
 
 impl Speed {
     pub fn new(w: &mut Window, cx: &mut Context<Self>) -> Self {
+        // Starts by itself (CI); the button repeats it.
+        cx.on_next_frame(w, |s, w, cx| s.step(w, cx));
         Self {
             table: cx.new(|cx| TableState::new(Rows, w, cx)),
             started: None,

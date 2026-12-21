@@ -226,7 +226,7 @@ fn ago(t: Option<Instant>) -> String {
 
 /// A usage bar with its text.
 fn bar(pct: f32, text: String, cx: &App) -> AnyElement {
-    div()
+    let bar = div()
         .relative()
         .w_full()
         .h(px(18.))
@@ -251,7 +251,12 @@ fn bar(pct: f32, text: String, cx: &App) -> AnyElement {
                 .line_height(px(18.))
                 .truncate()
                 .child(text),
-        )
+        );
+    div()
+        .size_full()
+        .flex()
+        .items_center()
+        .child(bar)
         .into_any_element()
 }
 
@@ -280,9 +285,10 @@ fn cell(m: &Model, h: &HostState, row: usize, key: SortKey, cx: &App) -> AnyElem
                 (false, None) => p.grey,
             };
             div()
-                .size(px(9.))
-                .rounded_full()
-                .bg(rgb(c))
+                .h_full()
+                .flex()
+                .items_center()
+                .child(div().size(px(9.)).rounded_full().bg(rgb(c)))
                 .into_any_element()
         }
         SortKey::Host => div()
