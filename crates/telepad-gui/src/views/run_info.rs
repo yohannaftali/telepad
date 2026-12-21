@@ -5,7 +5,7 @@ use eframe::egui::{self, RichText};
 use telepad_app::{Drafts, Msg, RunInfoView};
 
 use crate::icons::{self, label as il};
-use crate::widgets::usage_color;
+use crate::widgets::{dialog_window, usage_color};
 
 pub fn run_info_window(ctx: &egui::Context, d: &Drafts, out: &mut Vec<Msg>) {
     let Some(view) = &d.run_info else {
@@ -16,10 +16,9 @@ pub fn run_info_window(ctx: &egui::Context, d: &Drafts, out: &mut Vec<Msg>) {
         RunInfoView::Ready(info) => format!("How {} runs", info.container),
     };
     let mut open = true;
-    egui::Window::new(title)
+    dialog_window(ctx, "run-info", title, true)
         .open(&mut open)
         .default_size([760.0, 520.0])
-        .resizable(true)
         .show(ctx, |ui| match view {
             RunInfoView::Loading { host, .. } => {
                 ui.horizontal(|ui| {

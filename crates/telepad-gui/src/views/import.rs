@@ -5,14 +5,12 @@ use telepad_app::{Drafts, Model, Msg};
 use telepad_core::store::ImportMode;
 
 use crate::icons::{self, label as il};
-use crate::widgets::usage_color;
+use crate::widgets::{dialog_window, usage_color};
 
 pub fn import_window(ctx: &egui::Context, m: &Model, out: &mut Vec<Msg>) {
     let Some(d) = &m.import else { return };
     let mut open = true;
-    egui::Window::new("Import hosts")
-        .collapsible(false)
-        .resizable(false)
+    dialog_window(ctx, "import-hosts", "Import hosts", false)
         .open(&mut open)
         .show(ctx, |ui| {
             ui.label(RichText::new(d.path.display().to_string()).monospace());
@@ -87,8 +85,7 @@ pub fn import_window(ctx: &egui::Context, m: &Model, out: &mut Vec<Msg>) {
 pub fn paste_window(ctx: &egui::Context, d: &mut Drafts, out: &mut Vec<Msg>) {
     let Some(p) = &mut d.paste else { return };
     let mut open = true;
-    egui::Window::new("Import from pasted text")
-        .collapsible(false)
+    dialog_window(ctx, "import-paste", "Import from pasted text", true)
         .default_width(560.0)
         .open(&mut open)
         .show(ctx, |ui| {

@@ -5,7 +5,7 @@ use telepad_app::{Drafts, Model, Msg, UpdatePhase};
 use telepad_core::update::{self, CURRENT_VERSION, DEFAULT_REPO};
 
 use crate::icons::{self, label as il};
-use crate::widgets::usage_color;
+use crate::widgets::{dialog_window, usage_color};
 
 pub fn update_window(ctx: &egui::Context, m: &Model, d: &mut Drafts, out: &mut Vec<Msg>) {
     let u = &m.update;
@@ -13,10 +13,7 @@ pub fn update_window(ctx: &egui::Context, m: &Model, d: &mut Drafts, out: &mut V
         return;
     }
     let mut open = true;
-    egui::Window::new(il(icons::IMPORT, "Software update"))
-        .id(egui::Id::unique("update-window"))
-        .collapsible(false)
-        .resizable(false)
+    dialog_window(ctx, "update-window", il(icons::IMPORT, "Software update"), false)
         .default_width(420.0)
         .open(&mut open)
         .show(ctx, |ui| {

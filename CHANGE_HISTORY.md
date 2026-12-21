@@ -2,6 +2,12 @@
 
 Newest first.
 
+## [2026-12-21] — fix(ui): dialogs open in the middle of the app window (#246)
+- Seven dialogs were a bare `egui::Window` without a position: Software update, host editor, Import hosts, Import from pasted text, the Host Management form, How it runs, the database cell value. New `widgets::dialog_window` opens them centred each time, movable while open; a dialog of fixed size keeps its centre when its content grows.
+- Files: `widgets.rs`, `views/{update_window,editor,import,host_sync,run_info,database}.rs`, developer guide, crate page, AGENTS.md.
+- Verified: fmt, clippy `-D warnings`, `cargo test --workspace` (core 350, app 256, gui 27; new test: centred on open, stays where dragged, centred on reopen in a smaller window, grows around its centre), release build. Windows 11 GUI through UI Automation with throwaway data: the first five open 0 px off centre, Software update also after the window was resized.
+- Not verified: How it runs and the cell value in the real window (same helper); macOS / Linux GUI; the live database tests were not switched on (no database code changed).
+
 ## [2026-12-21] — fix(ui): dialogs open off-centre — Software update, host editor, import, How it runs, cell value
 - Issue #246 created on GitHub
 - Scope: ui (`telepad-gui` views, `widgets.rs`)
