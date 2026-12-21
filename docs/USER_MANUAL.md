@@ -1680,7 +1680,7 @@ windows can be open at once, one per host.
     opened, the error is shown with **Remove from favorites** next to it.
   - Visited folders and favorites are kept per computer: those of a host follow it when it is
     renamed and go when it is deleted, those of this computer are the same in every file window.
-    They are part of **Export all…** on the [Config page](#config).
+    They are part of **Export all…** on the [Config page](#config-all-settings-export--import).
 
   The columns are Name, Size, Modified (UTC) and Permissions, plus Owner on the
   host side; click a header (anywhere in it) to sort, click it again to reverse. Folders are listed first.
