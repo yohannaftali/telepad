@@ -2,6 +2,14 @@
 
 Newest first.
 
+## [2026-12-21] — feat(files): preview pane and Quick Look (#252)
+- Core `files/preview.rs`: kinds by name, read limits (text 256 KiB, pictures / archives 32 MiB, Load anyway up to the editor's limit / 256 MiB), `build`: text with charset and highlighting language, Markdown, pictures (dimensions checked before decoding, scaled to 2048 px), SVG with no outside resources, zip / tar / tar.gz lists, folders. `platform::open_file` (never programs or scripts) / `reveal`. New: `image`, `resvg` (core), `pulldown-cmark` (gui).
+- App: `Preview` per window, the latest asked for wins; `FileDraft::preview_due` delay for the pane. Runtime: a preview worker per window with its own SFTP connection; a read stops at its limit or when another preview is asked for, and the connection goes on.
+- GUI: Preview pane (top bar), Quick Look (Space, arrows, Esc), `views/preview.rs` incl. a Markdown renderer that opens nothing.
+- Fixed while testing: a file that is not a tar (shorter than one block) was listed as an empty tar.
+- Verified: fmt, clippy, all workspace tests (new ones for kinds, pictures refused by size, SVG loading nothing, archives, charset, the app rules, Space / arrows / Esc, every kind drawn headless); live over SFTP through the runtime (part of a long log, the next read on the same connection, Load anyway, Markdown).
+- Not verified: the real window (the PC was in use); macOS / Linux GUI.
+
 ## [2026-12-21] — Tested and merged: #251 tabs and shelf
 - Merged in #266; CI green on Windows, macOS and Linux.
 

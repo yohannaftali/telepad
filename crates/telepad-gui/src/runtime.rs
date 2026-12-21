@@ -100,6 +100,82 @@ struct FileWorker {
     /// Stops a running delete / permission change when the window closes.
     stop: Arc<AtomicBool>,
     host: telepad_core::config::HostEntry,
+    /// Previews (#252), on their own thread and connection, so a long
+    /// listing or copy never waits behind them, nor they behind it.
+    preview: Option<PreviewWorker>,
+}
+
+struct PreviewWorker {
+    jobs: Sender<PreviewJob>,
+    /// The preview wanted now; any other stops reading.
+    latest: Arc<std::sync::atomic::AtomicU64>,
+}
+
+struct PreviewJob {
+    seq: u64,
+    local: bool,
+    path: String,
+    name: String,
+    is_dir: bool,
+    limit: u64,
+}
+
+/// Read a preview; `None` when a newer one was asked for meanwhile.
+fn preview_job(
+    job: &PreviewJob,
+    sftp: &mut Option<telepad_core::files::sftp::Sftp>,
+    ssh: &SshSettings,
+    host: &telepad_core::config::HostEntry,
+    latest: &std::sync::atomic::AtomicU64,
+) -> Option<Result<telepad_core::files::preview::Shown, String>> {
+    use std::io::Read;
+    use telepad_core::files::{self as cf, preview, sftp::Sftp};
+    let gone = || latest.load(Ordering::Relaxed) != job.seq;
+    if !job.local && sftp.is_none() {
+        match Sftp::connect(ssh, host) {
+            Ok(c) => *sftp = Some(c),
+            Err(e) => return Some(Err(e)),
+        }
+    }
+    if job.is_dir {
+        let entries = match (job.local, sftp.as_mut()) {
+            (true, _) => cf::list_local(&job.path),
+            (false, Some(c)) => c.list(&job.path),
+            (false, None) => Err("Not connected".into()),
+        };
+        return Some(entries.map(|e| preview::folder(&e)));
+    }
+    let mut bytes = Vec::new();
+    if job.local {
+        let read = std::fs::File::open(&job.path)
+            .and_then(|f| f.take(job.limit + 1).read_to_end(&mut bytes));
+        if let Err(e) = read {
+            return Some(Err(e.to_string()));
+        }
+    } else if let Some(c) = sftp.as_mut() {
+        let stop = AtomicBool::new(false);
+        let mut n = 0u64;
+        let r = c.download(&job.path, &mut bytes, &stop, &mut |x| {
+            n += x;
+            if n > job.limit || gone() {
+                stop.store(true, Ordering::Relaxed);
+            }
+        });
+        if gone() {
+            return None;
+        }
+        if let Err(e) = r
+            && !stop.load(Ordering::Relaxed)
+        {
+            if e.contains("Connection") || e.contains("SFTP:") {
+                *sftp = None;
+            }
+            return Some(Err(e));
+        }
+    }
+    let part = bytes.len() as u64 > job.limit;
+    bytes.truncate(job.limit as usize);
+    Some(preview::build(&job.name, &bytes, part))
 }
 
 /// Work for a file window's worker thread (it holds the SFTP connection).
@@ -1111,6 +1187,75 @@ impl Runtime {
             FmEffect::ExportHistory(entries) => {
                 Self::history_export(&entries, "telepad-file-history.csv")
             }
+            FmEffect::Preview {
+                id,
+                seq,
+                side,
+                path,
+                name,
+                is_dir,
+                limit,
+            } => {
+                let ssh = self.ssh.clone()?;
+                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                let w = self.files.get_mut(&id)?;
+                let local = side == Side::Local || w.host.is_local();
+                let host = w.host.clone();
+                let pw = w.preview.get_or_insert_with(|| {
+                    let (jobs, inbox) = mpsc::channel::<PreviewJob>();
+                    let latest = Arc::new(std::sync::atomic::AtomicU64::new(0));
+                    let l2 = latest.clone();
+                    thread::spawn(move || {
+                        let mut sftp = None;
+                        for job in inbox {
+                            if l2.load(Ordering::Relaxed) != job.seq {
+                                continue;
+                            }
+                            let Some(r) = preview_job(&job, &mut sftp, &ssh, &host, &l2) else {
+                                continue;
+                            };
+                            if l2.load(Ordering::Relaxed) != job.seq {
+                                continue;
+                            }
+                            let _ = tx.send(fm(FmMsg::Previewed {
+                                id,
+                                seq: job.seq,
+                                result: r.map(Arc::new),
+                            }));
+                            ctx.request_repaint();
+                        }
+                    });
+                    PreviewWorker { jobs, latest }
+                });
+                pw.latest.store(seq, Ordering::Relaxed);
+                let job = PreviewJob {
+                    seq,
+                    local,
+                    path,
+                    name,
+                    is_dir,
+                    limit,
+                };
+                pw.jobs.send(job).err().map(|_| {
+                    fm(FmMsg::Previewed {
+                        id,
+                        seq,
+                        result: Err("Not connected — click Retry".into()),
+                    })
+                })
+            }
+            FmEffect::PreviewCancel(id) => {
+                if let Some(pw) = self.files.get(&id).and_then(|w| w.preview.as_ref()) {
+                    pw.latest.store(0, Ordering::Relaxed);
+                }
+                None
+            }
+            FmEffect::OpenFile(path) => telepad_core::platform::open_file(Path::new(&path))
+                .err()
+                .map(Msg::Notice),
+            FmEffect::Reveal(path) => telepad_core::platform::reveal(Path::new(&path))
+                .err()
+                .map(Msg::Notice),
             FmEffect::OpenFolder(path) => telepad_core::platform::open_folder(Path::new(&path))
                 .err()
                 .map(Msg::Notice),
@@ -1149,6 +1294,7 @@ impl Runtime {
                         cancels: HashMap::new(),
                         stop: stop.clone(),
                         host: host.clone(),
+                        preview: None,
                     },
                 ) {
                     old.stop.store(true, Ordering::Relaxed);
@@ -3499,6 +3645,90 @@ mod tests {
         assert!(r.undo(a, false).is_empty());
         assert!(!r.names(a, h).contains(&"rig 255"));
         assert!(r.st.model.files[0].undo.is_empty());
+        let dir = r.dir.clone();
+        drop(r);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn live_file_windows_preview() {
+        use telepad_app::files::PvState;
+        use telepad_core::files::preview::Shown;
+        let Ok(v) = std::env::var("TELEPAD_TEST_SSH") else {
+            eprintln!("TELEPAD_TEST_SSH not set: skipped");
+            return;
+        };
+        let mut it = v.split('|');
+        let (config, one) = (it.next().unwrap(), it.next().unwrap());
+        let mut r = Rig::new(config, "preview");
+        let h = Side::Remote;
+        let a = r.open(one);
+        let home = r.st.model.files[0].remote_home.clone();
+        let made = std::process::Command::new(&r.rt.ssh.clone().unwrap().ssh_program)
+            .args(["-F", config, "-n", "-o", "BatchMode=yes", one])
+            .arg("rm -rf ~/pv252; mkdir ~/pv252 && cd ~/pv252 && i=0; while [ $i -lt 40000 ]; do echo \"line $i of a long log\"; i=$((i+1)); done > big.log && printf '# Hi\\n' > a.md && printf 'x' > small.txt")
+            .status()
+            .unwrap();
+        assert!(made.success());
+        r.go(a, h, &format!("{home}/pv252"));
+        let show = |r: &mut Rig, name: &str| {
+            r.send(FmMsg::PreviewOpen {
+                id: a,
+                side: h,
+                name: name.into(),
+                quick: true,
+            });
+            r.wait(name, |s| {
+                !matches!(
+                    s.model.files[0].preview.as_ref().map(|p| &p.state),
+                    Some(PvState::Loading)
+                )
+            });
+            r.st.model.files[0].preview.clone().unwrap().state
+        };
+        // Only the start of a long file, then the same connection again.
+        let PvState::Ready(v) = show(&mut r, "big.log") else {
+            panic!("{:?}", r.st.model.files[0].preview)
+        };
+        let Shown::Text { text, part, .. } = &*v else {
+            panic!()
+        };
+        assert!(*part && text.starts_with("line 0 ") && text.ends_with('\n'));
+        assert!(text.len() <= 256 * 1024);
+        let PvState::Ready(v) = show(&mut r, "small.txt") else {
+            panic!()
+        };
+        assert!(matches!(&*v, Shown::Text { text, part: false, .. } if text == "x"));
+        // Load anyway: all of it.
+        r.send(FmMsg::PreviewClose(a));
+        show(&mut r, "big.log");
+        r.send(FmMsg::PreviewFull(a));
+        r.wait("all of it", |s| {
+            matches!(
+                s.model.files[0].preview.as_ref().map(|p| &p.state),
+                Some(PvState::Ready(_))
+            )
+        });
+        let st = r.st.model.files[0].preview.clone().unwrap().state;
+        let PvState::Ready(v) = st else { panic!() };
+        assert!(
+            matches!(&*v, Shown::Text { part: false, text, .. } if text.contains("line 39999 "))
+        );
+        let PvState::Ready(v) = show(&mut r, "a.md") else {
+            panic!()
+        };
+        assert!(matches!(&*v, Shown::Markdown { .. }));
+        let _ = std::process::Command::new(&r.rt.ssh.clone().unwrap().ssh_program)
+            .args([
+                "-F",
+                config,
+                "-n",
+                "-o",
+                "BatchMode=yes",
+                one,
+                "rm -rf ~/pv252",
+            ])
+            .status();
         let dir = r.dir.clone();
         drop(r);
         let _ = std::fs::remove_dir_all(dir);

@@ -18,6 +18,7 @@ pub mod edit;
 pub mod fallback;
 pub mod ops;
 pub mod places;
+pub mod preview;
 pub mod rsync;
 pub mod sftp;
 pub mod syntax;

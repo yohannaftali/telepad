@@ -1793,6 +1793,27 @@ item of that name that is not selected. Existing files are never replaced, and i
 names. If one item cannot be renamed, the others still are, and a red list names the failed ones.
 Undo takes the whole rename back.
 
+### Preview and Quick Look
+
+**Preview** in the top bar of a file window opens a pane on the right that shows the item the keys
+are on in the active pane, once the selection has rested on it for a moment. **Space** shows the
+same item large in **Quick Look**; the arrow keys go on to the next or previous item, **Space** or
+**Esc** closes it.
+
+| Item | Shown |
+|---|---|
+| Text and code | The first 256 KiB with the editor's colours and its charset; select and copy as you like. **Load anyway** reads the rest, up to the editor's limit. |
+| Markdown | Formatted: headings, emphasis, lists, code, tables. Links are shown with their address and never opened; pictures only by their text. |
+| PNG, JPEG, GIF, WebP, BMP, SVG | The picture, scaled to fit, with its size in pixels. Pictures over 32 MiB wait for **Load anyway**; over 80 million pixels they are not shown. SVG loads nothing from outside the file. |
+| zip, tar, tar.gz | The files inside, with their sizes |
+| Folders | How many files and folders are in it, and the size of the files directly in it |
+| Others (PDF, Office, video, programs) | Why there is no preview |
+
+A file on a host is read only for Quick Look or while the pane is open, and a read stops when the
+selection moves on. On this computer, **Open** opens the file with its app (never a program or a
+script) and **Show in folder** shows it in the file manager; for a host's files both are off
+(download them first). On a host without SFTP there is no preview.
+
 ### Tabs and the shelf
 
 Each pane can hold several folders as **tabs**. The tab bar appears above the pane's path as soon
@@ -1872,6 +1893,7 @@ open, they do nothing to the files. On macOS use Cmd for Ctrl.
 | F5 / Shift+F5 | Copy / move the selection to the other pane |
 | Ctrl+C / Ctrl+X / Ctrl+V | Copy / cut / paste |
 | Ctrl+D | Duplicate |
+| Space | Quick Look; Space or Esc closes it, the arrows go on |
 | Ctrl+T / Ctrl+W | New tab / close the tab |
 | Ctrl+Enter | Open the folder in a new tab |
 | Ctrl+Shift+A | Add to the shelf |

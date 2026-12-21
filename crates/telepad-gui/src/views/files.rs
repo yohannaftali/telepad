@@ -259,6 +259,7 @@ pub fn files_page(
         shelf: &m.file_shelf,
     };
     window(ui, s, dr, &shared, &mut d.tables, focused, out, now);
+    quick_look(ui, s, dr, out);
     drop_menu(ui, s, dr, out);
     favorites_dialog(ui, s, dr, out);
     ask(ui, s, dr, out);
@@ -321,6 +322,8 @@ fn window(
             }
             ui.separator();
             ui.checkbox(&mut d.show_hidden, "Hidden files");
+            ui.toggle_value(&mut d.show_preview, il(icons::EYE, "Preview"))
+                .on_hover_text("A pane showing the selected item; Space: Quick Look");
             ui.separator();
             let ready = s.status == Status::Ready;
             ui.add_enabled_ui(ready, |ui| {
@@ -425,6 +428,9 @@ fn window(
             let ci = cfg!(windows) || s.host.is_local();
             telepad_core::files::compare::compare(&s.local.entries, &s.remote.entries, ci)
         });
+        if d.show_preview {
+            preview_pane(ui, s, d, out, now);
+        }
         ui.columns(2, |cols| {
             for (col, side) in cols.iter_mut().zip([Side::Local, Side::Remote]) {
                 let keys = keys.filter(|(k, _)| *k == side).map(|(_, now)| now);
@@ -599,6 +605,19 @@ fn list_keys(
                             side,
                             path,
                             show: true,
+                        },
+                    );
+                }
+            }
+            (Key::Space, false, false, false) if !repeat && d.typed.is_empty() => {
+                if let Some(name) = d.open_target(side).filter(|n| n != PARENT) {
+                    send(
+                        out,
+                        FmMsg::PreviewOpen {
+                            id,
+                            side,
+                            name,
+                            quick: true,
                         },
                     );
                 }
@@ -937,6 +956,104 @@ fn edit_path(ctx: &egui::Context, s: &FileSession, d: &mut FileDraft, side: Side
     d.active = Some(side);
     d.edit_path.insert(side);
     ctx.memory_mut(|m| m.request_focus(text_id));
+}
+
+/// The preview pane (#252): the item the keys are on in the active pane,
+/// read once the selection rests on it.
+fn preview_pane(
+    ui: &mut egui::Ui,
+    s: &FileSession,
+    d: &mut FileDraft,
+    out: &mut Vec<Msg>,
+    now: Instant,
+) {
+    let id = s.id;
+    let target = d.active.and_then(|side| {
+        let n = d.open_target(side)?;
+        (n != PARENT).then_some((side, n))
+    });
+    let current = s.preview.as_ref().map(|p| (p.side, p.name.clone()));
+    if target.is_some() && target != current {
+        match d.preview_due(target.clone(), now) {
+            Some(name) => {
+                let side = target.as_ref().map_or(Side::Local, |t| t.0);
+                send(
+                    out,
+                    FmMsg::PreviewOpen {
+                        id,
+                        side,
+                        name,
+                        quick: false,
+                    },
+                );
+            }
+            None => ui.ctx().request_repaint_after(FileDraft::PREVIEW_DELAY),
+        }
+    }
+    egui::Panel::right(("files-preview", id))
+        .resizable(true)
+        .default_size(320.0)
+        .size_range(200.0..=900.0)
+        .show(ui, |ui| match &s.preview {
+            Some(p)
+                if target
+                    .as_ref()
+                    .is_some_and(|t| t.0 == p.side && t.1 == p.name) =>
+            {
+                super::preview::body(ui, s, p, out);
+            }
+            _ => {
+                ui.label(RichText::new("Select a file or folder to see it here.").weak());
+            }
+        });
+}
+
+/// Quick Look (#252): Space shows the item large; the arrows go on to the
+/// next one, Space or Esc closes.
+fn quick_look(ui: &mut egui::Ui, s: &FileSession, d: &mut FileDraft, out: &mut Vec<Msg>) {
+    use egui::Key;
+    let id = s.id;
+    let Some(p) = s.preview.as_ref().filter(|p| p.quick) else {
+        return;
+    };
+    let side = p.side;
+    let room = ui.ctx().content_rect().size();
+    let modal = egui::Modal::new(egui::Id::unique(("files-quick-look", id))).show(ui.ctx(), |ui| {
+        ui.set_width((room.x - 120.0).clamp(300.0, 1100.0));
+        ui.set_height((room.y - 160.0).clamp(200.0, 800.0));
+        super::preview::body(ui, s, p, out);
+    });
+    let (close, step) = ui.input(|i| {
+        let close = i.key_pressed(Key::Space) || i.key_pressed(Key::Escape);
+        let step = if i.key_pressed(Key::ArrowDown) || i.key_pressed(Key::ArrowRight) {
+            Some(Move::Down)
+        } else if i.key_pressed(Key::ArrowUp) || i.key_pressed(Key::ArrowLeft) {
+            Some(Move::Up)
+        } else {
+            None
+        };
+        (close, step)
+    });
+    if close || modal.should_close() {
+        send(out, FmMsg::PreviewClose(id));
+        return;
+    }
+    if let Some(step) = step {
+        let order = d.order.get(&side).cloned().unwrap_or_default();
+        let order: Vec<&str> = order.iter().map(String::as_str).collect();
+        d.move_cursor(side, &order, step, false, false);
+        if let Some(name) = d.open_target(side).filter(|n| n != PARENT) {
+            send(
+                out,
+                FmMsg::PreviewOpen {
+                    id,
+                    side,
+                    name,
+                    quick: true,
+                },
+            );
+        }
+    }
 }
 
 /// Full path of an item of the folder shown.
@@ -1629,6 +1746,8 @@ fn table(
         .into_iter()
         .chain(order.iter().copied())
         .collect();
+    d.order
+        .insert(side, drawn.iter().map(|n| n.to_string()).collect());
     let list = ui.interact(
         ui.max_rect(),
         list_id(id, side),
@@ -3167,6 +3286,7 @@ mod tests {
             let mut o = ctx.run_ui(input, |ui| {
                 outside_events(ui.ctx());
                 window(ui, s, d, &shared, tables, true, &mut out, Instant::now());
+                quick_look(ui, s, d, &mut out);
                 drop_menu(ui, s, d, &mut out);
             });
             // No renderer in a test: drop the font-atlas upload on purpose.
@@ -3732,5 +3852,40 @@ mod tests {
         );
         let m = w.press(Key::A, ctrl | Modifiers::SHIFT);
         assert!(matches!(&m[..], [FmMsg::ShelfAdd { .. }]));
+    }
+
+    #[test]
+    fn space_opens_quick_look_and_its_keys_move_and_close() {
+        let none = Modifiers::NONE;
+        let mut w = Win::new();
+        w.press(Key::Home, none);
+        w.press(Key::ArrowDown, none);
+        w.press(Key::ArrowDown, none);
+        let m = w.press(Key::Space, none);
+        assert!(
+            matches!(&m[..], [FmMsg::PreviewOpen { name, quick: true, .. }] if name == "a.txt"),
+            "{m:?}"
+        );
+        // Open: its own keys, not the list's.
+        w.s.preview = Some(telepad_app::files::Preview {
+            seq: 1,
+            side: Side::Local,
+            name: "a.txt".into(),
+            path: "/home/me/a.txt".into(),
+            is_dir: false,
+            size: 5,
+            mtime: None,
+            quick: true,
+            full: false,
+            state: telepad_app::files::PvState::Loading,
+        });
+        w.frame(vec![]);
+        let m = w.press(Key::ArrowDown, none);
+        assert!(
+            matches!(&m[..], [FmMsg::PreviewOpen { name, quick: true, .. }] if name == "f000"),
+            "{m:?}"
+        );
+        let m = w.press(Key::Escape, none);
+        assert!(matches!(&m[..], [FmMsg::PreviewClose(7)]), "{m:?}");
     }
 }

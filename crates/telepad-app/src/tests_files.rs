@@ -2523,3 +2523,136 @@ fn the_shelf_collects_and_copies_into_a_folder() {
     send(&mut s, FmMsg::ShelfClear(id));
     assert!(s.model.file_shelf.is_empty());
 }
+
+fn previews(fx: &[FmEffect]) -> Vec<(u64, String, u64)> {
+    fx.iter()
+        .filter_map(|e| match e {
+            FmEffect::Preview {
+                seq, path, limit, ..
+            } => Some((*seq, path.clone(), *limit)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn previews_read_what_they_need_and_only_the_latest_counts() {
+    use telepad_core::files::preview::{self, Shown};
+    let (mut s, id) = opened(Mode::Sftp);
+    let side = Side::Remote;
+    let files = vec![
+        entry("notes.txt", false, 9, 50),
+        entry("big.png", false, preview::BIG + 1, 50),
+        entry("report.pdf", false, 10, 50),
+        entry("logs", true, 0, 1),
+    ];
+    let result = Ok(("/home/ops".to_string(), files));
+    send(&mut s, FmMsg::Listed { id, side, result });
+    let open = |name: &str, quick| FmMsg::PreviewOpen {
+        id,
+        side,
+        name: name.into(),
+        quick,
+    };
+    let v = previews(&send(&mut s, open("notes.txt", false)));
+    assert_eq!(v[0].1, "/home/ops/notes.txt");
+    assert_eq!(v[0].2, preview::TEXT_PART);
+    let first = v[0].0;
+    // The same item again: no second read; Space makes it Quick Look.
+    assert!(send(&mut s, open("notes.txt", true)).is_empty());
+    assert!(fs(&s).preview.as_ref().unwrap().quick);
+    // Not read: a kind without preview, a picture over the limit.
+    assert!(send(&mut s, open("report.pdf", false)).is_empty());
+    assert!(matches!(
+        fs(&s).preview.as_ref().unwrap().state,
+        PvState::NoPreview(_)
+    ));
+    assert!(send(&mut s, open("big.png", false)).is_empty());
+    assert!(matches!(
+        fs(&s).preview.as_ref().unwrap().state,
+        PvState::TooBig(_)
+    ));
+    let v = previews(&send(&mut s, FmMsg::PreviewFull(id)));
+    assert_eq!(v[0].2, preview::MOST, "Load anyway");
+    // An answer for an older preview is dropped.
+    let text = Shown::Text {
+        text: "x".into(),
+        lang: telepad_core::files::syntax::Lang::Plain,
+        charset: "UTF-8".into(),
+        part: true,
+    };
+    let result = Ok(std::sync::Arc::new(text.clone()));
+    send(
+        &mut s,
+        FmMsg::Previewed {
+            id,
+            seq: first,
+            result,
+        },
+    );
+    assert_eq!(fs(&s).preview.as_ref().unwrap().state, PvState::Loading);
+    let v = previews(&send(&mut s, open("notes.txt", false)));
+    let seq = v[0].0;
+    let result = Ok(std::sync::Arc::new(text));
+    send(&mut s, FmMsg::Previewed { id, seq, result });
+    assert!(matches!(
+        fs(&s).preview.as_ref().unwrap().state,
+        PvState::Ready(_)
+    ));
+    // Only part of a text was read: Load anyway reads up to the editor's limit.
+    let v = previews(&send(&mut s, FmMsg::PreviewFull(id)));
+    assert_eq!(v[0].2, telepad_core::files::text::MAX_EDIT);
+    // Folders are listed; the host's files are never opened here.
+    assert_eq!(
+        previews(&send(&mut s, open("logs", false)))[0].1,
+        "/home/ops/logs"
+    );
+    assert!(send(&mut s, FmMsg::PreviewOpenApp(id)).is_empty());
+    assert!(send(&mut s, FmMsg::PreviewReveal(id)).is_empty());
+    let local = Side::Local;
+    let fx = send(
+        &mut s,
+        FmMsg::PreviewOpen {
+            id,
+            side: local,
+            name: "notes.txt".into(),
+            quick: true,
+        },
+    );
+    assert_eq!(previews(&fx).len(), 1);
+    let fx = send(&mut s, FmMsg::PreviewOpenApp(id));
+    assert!(matches!(&fx[..], [FmEffect::OpenFile(p)] if p.ends_with("notes.txt")));
+    let fx = send(&mut s, FmMsg::PreviewClose(id));
+    assert!(matches!(&fx[..], [FmEffect::PreviewCancel(_)]));
+    assert!(fs(&s).preview.is_none());
+}
+
+#[test]
+fn a_host_without_sftp_has_no_previews() {
+    let (mut s, id) = opened(Mode::Fallback);
+    let m = |side| FmMsg::PreviewOpen {
+        id,
+        side,
+        name: "notes.txt".into(),
+        quick: true,
+    };
+    assert!(send(&mut s, m(Side::Remote)).is_empty());
+    let st = &fs(&s).preview.as_ref().unwrap().state;
+    assert!(matches!(st, PvState::Failed(e) if e.contains("SFTP")));
+    assert_eq!(previews(&send(&mut s, m(Side::Local))).len(), 1);
+}
+
+#[test]
+fn the_preview_pane_waits_until_the_selection_rests() {
+    let mut d = FileDraft::default();
+    let t0 = Instant::now();
+    let at = |ms| t0 + std::time::Duration::from_millis(ms);
+    let t = |n: &str| Some((Side::Local, n.to_string()));
+    assert_eq!(d.preview_due(t("a"), t0), None);
+    assert_eq!(d.preview_due(t("a"), at(100)), None);
+    // Moved on: the wait starts again.
+    assert_eq!(d.preview_due(t("b"), at(200)), None);
+    assert_eq!(d.preview_due(t("b"), at(400)), None);
+    assert_eq!(d.preview_due(t("b"), at(600)).as_deref(), Some("b"));
+    assert_eq!(d.preview_due(None, at(700)), None);
+}
