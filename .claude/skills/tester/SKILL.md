@@ -31,7 +31,7 @@ Follow these steps in order on every invocation.
 Read `AGENTS.md` first. It is the single source of truth for architecture,
 modules, platforms and guardrails, plus the `## Tracked Issues` table — you
 need it to understand which crate and module are affected
-(`telepad-core`, `telepad-app`, `telepad-runtime`, `telepad-gui`,
+(`telepad-domain`, `telepad-core`, `telepad-app`, `telepad-runtime`, `telepad-gui`,
 `telepad-check`) and which branch likely carries the fix.
 
 **Read-only against monitored hosts.** Every host in `config` is a real

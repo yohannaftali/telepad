@@ -8,13 +8,13 @@
 |---|---|
 | Presentation | `telepad-gui` (GPUI through gpui-kit). Pages are functions `fn(&P) -> element` |
 | Application | `telepad-app`: `State`, `Msg`, `Effect`, pure `update(&mut State, Msg, now) -> Vec<Effect>` |
-| Infrastructure | `telepad-runtime` (runs every `Effect`, the only app code doing I/O) and the adapters in `telepad-core` |
-| Domain | `telepad-core` (`model`, `parse`, `eol`, `security::eval`, `certs::evaluate`, …), still in one crate with the adapters: known, #302 |
+| Infrastructure | `telepad-runtime` (runs every `Effect`, the only app code doing I/O) and the adapters in `telepad-core` (JSON, TOML and SQLite included) |
+| Domain | `telepad-domain` (#302): `Alias`, `HostEntry`, `model`, `parse`, `eol`, `security::eval`, `certs::evaluate`, …; `telepad-core` passes its types on under the same module names |
 | Ports | the `Effect` enum (commands) and `Msg` (results); there is no use-case trait layer, and none is wanted |
 
-Allowed dependencies: `telepad-gui -> telepad-runtime -> telepad-app -> telepad-core <- telepad-check`.
-`telepad-app` must use nothing of `telepad-core` that does I/O (today only the constant
-`platform::RDP_CREDENTIALS`).
+Allowed dependencies: `telepad-gui -> telepad-runtime -> telepad-app -> telepad-domain`, and `gui`, `runtime`,
+`check` `-> telepad-core -> telepad-domain`. `telepad-domain` and `telepad-app` do no I/O and read no JSON;
+`crates/telepad-domain/tests/boundary.rs` checks it.
 
 ## Decisions that are not findings
 
@@ -24,8 +24,8 @@ Allowed dependencies: `telepad-gui -> telepad-runtime -> telepad-app -> telepad-
 - Nothing changes a remote host except the confirmed actions listed in AGENTS.md Conventions (terminal
   actions after Enter, typed `add` / `revoke`, SQL after preview, file operations on a user action,
   Portainer API changes from a button).
-- `serde::Serialize` on the report model (`telepad-core/src/model.rs`) is today also the `telepad-check
-  --json` format: known, #302.
+- Domain types derive `serde` (a compile-time trait, no format): `telepad-core` stores some of them as JSON.
+  `telepad-check --json` has its own types (`telepad-check/src/json.rs`).
 - Errors are mostly `Result<_, String>`; branching on their text is known, #300.
 
 ## Patterns to check against
@@ -51,7 +51,7 @@ Allowed dependencies: `telepad-gui -> telepad-runtime -> telepad-app -> telepad-
 ## Tests
 
 - Behaviour: `crates/telepad-app/src/tests*.rs` (no GUI, network or database).
-- Parsers: fixtures in `crates/telepad-core/tests/fixtures/`.
+- Parsers: fixtures in `crates/telepad-domain/tests/fixtures/` (Swarm, Portainer: `telepad-core`).
 - Window: `crates/telepad-gui/src/tests.rs` (headless clicks, keys, drags) and `tests_perf.rs` (what a
   change builds again; timings with `--release --ignored`).
 

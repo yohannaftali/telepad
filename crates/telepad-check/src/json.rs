@@ -793,7 +793,7 @@ mod tests {
         snapshot: S,
     }
 
-    /// The fixture is what 0.11.1 printed, before these types existed (#302);
+    /// The fixture is what was printed before these types existed (#302);
     /// the order of the fields counts too.
     #[test]
     fn output_stays_the_same() {

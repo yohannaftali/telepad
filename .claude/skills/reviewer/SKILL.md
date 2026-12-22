@@ -123,14 +123,15 @@ Their findings feed Step 8. On top of them, check what only this skill
 knows:
 
 - **Crate boundaries** (AGENTS.md "Architecture"): `telepad-gui ->
-  telepad-runtime -> telepad-app -> telepad-core <- telepad-check`. Pages
+  telepad-runtime -> telepad-app -> telepad-domain`, with `telepad-core` (the I/O)
+  below gui, runtime and check, itself on `telepad-domain`. Pages
   never do I/O; `update()` in `telepad-app` is the only place the model
   changes and does no I/O; the runtime is the only app code touching
   databases, ssh, network, files, clipboard or the OS; OS-specific code only
   in `telepad-core/src/platform.rs`.
 - **Testability** — behaviour changes have a test in `telepad-app`; new
   parsing has unit tests from captured real output in
-  `crates/telepad-core/tests/fixtures/`, including the missing-tool /
+  `crates/telepad-domain/tests/fixtures/`, including the missing-tool /
   permission-denied case; window behaviour has a headless test in
   `crates/telepad-gui/src/tests*.rs` where it can.
 - **Scope discipline** — does the change do only what the issue asked?

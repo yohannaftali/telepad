@@ -2,6 +2,14 @@
 
 Newest first.
 
+## [2026-12-22] — refactor(arch): telepad-domain, Alias, own types for `telepad-check --json` (#302)
+- New crate `telepad-domain`: values, rules and parsers, without I/O, clock, JSON or TOML. `telepad-core` keeps the I/O and passes the types on under the same module names; items and tests moved as they were. `telepad-app` depends on `telepad-domain` only; `telepad-domain/tests/boundary.rs` keeps it so.
+- `Alias`: a host's name, made only from safe text. `HostEntry` holds one; the dialogs keep plain text (`HostText`) until it is saved. An import with a bad name is refused with the same message as before.
+- `telepad-check --json` prints its own types; the output is unchanged, field order included (fixture written by the old types).
+- `update()` reads no files and parses no JSON: IOC import / export, pasted hosts, the Config page's JSON and the job results of `update.db` are read by the runtime.
+- Small differences: a `telepad.db` row whose name is no alias (written by another program) is left out and named in the status bar, before it reached the ssh config; a bad name in the Config page's JSON is reported with its line; a `Host` block with such a name is read-only in Host Management; "already exists" for a new key comes from the worker; an unreadable `sec_jobs` row is dropped.
+- `HostName` and `User` stay text checked by `HostEntry::validate`: both may be empty or any name ssh resolves, so a type of their own would check nothing more.
+
 ## [2026-12-22] — refactor(gui): runtime by area, colours by role, one virtual list (#301)
 - `telepad-runtime`: `lib.rs` (4 773 lines) keeps `Runtime`, `frame`, `dispatch` and the routing; everything else moved unchanged into one module per area.
 - `theme::Palette` by role (`danger`, `warning`, `success`, `info`, `link`, `accent`, `special`, `highlight`, `muted`, `usage_*`, …); its values are `Ink`s that only `theme.rs` can make. No colour value outside `theme.rs` / `schemes.rs` (fan, logos, titles, tabs, comparison lines included). `P::danger` / `warning` / `color` take roles.
