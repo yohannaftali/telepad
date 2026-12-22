@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use telepad_core::collector::{Reach, Scope, Update};
+use telepad_core::collector::{Reach, ReadError, ReadErrorKind, Scope, Update};
 use telepad_core::config::{Access, HostEntry};
 use telepad_core::model::HostReport;
 use telepad_core::store::UiPrefs;
@@ -105,7 +105,7 @@ fn done(
         s,
         Msg::Collected(Update::Done {
             alias: alias.into(),
-            result: r.map(Box::new),
+            result: r.map(Box::new).map_err(ReadError::other),
             scope,
             reach: Reach::Unchecked,
             elapsed: Duration::from_millis(200),
@@ -449,7 +449,9 @@ fn ping_round_marks_down_and_brings_back() {
     let web = &s.model.hosts[0];
     assert_eq!(web.online(), Some(false));
     assert!(web.no_ping);
-    assert!(web.error.as_deref().unwrap().contains("ping check"));
+    let e = web.error.as_ref().expect("an error");
+    assert_eq!(e.kind, ReadErrorKind::Unreachable);
+    assert!(e.text.contains("ping check"));
     assert_eq!(s.model.hosts[1].online(), Some(true), "fw01 still up");
 
     // Back: collected at once.
@@ -625,7 +627,7 @@ fn reached(
         s,
         Msg::Collected(Update::Done {
             alias: alias.into(),
-            result: r.map(Box::new),
+            result: r.map(Box::new).map_err(ReadError::other),
             scope,
             reach,
             elapsed: Duration::from_millis(200),

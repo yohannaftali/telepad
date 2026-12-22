@@ -55,7 +55,7 @@ outside libraries: [DEPENDENCIES.md](../DEPENDENCIES.md)
 
 | Module | What it does |
 |---|---|
-| `collector.rs` | Runs `ssh -F <config> -T -o BatchMode=yes … <alias> sh -s` with `script.sh` on stdin, bounded worker pool, timeouts, `Scope` (which tiers), `carry_over` of skipped facts, ping / TCP `reach` checks; results go back as `Update`s over a channel |
+| `collector.rs` | Runs `ssh -F <config> -T -o BatchMode=yes … <alias> sh -s` with `script.sh` on stdin, bounded worker pool, timeouts, `Scope` (which tiers), `carry_over` of skipped facts, ping / TCP `reach` checks; a failed read is a `ReadError` (`ReadErrorKind` for lists, the whole text for the host page, #303), its kind set by `ssh_error` and `after`; results go back as `Update`s over a channel |
 | `script.sh` | The remote, read-only POSIX `sh` script, embedded with `include_str!`; one `===SECTION===` per metric (sensors: `THERMAL`, `HWMON`, `NVIDIA` via `nvidia-smi`, `IPMI`); on a Mac also `MACOS` (#306), printed in the daily and in the live part; `TP_STATIC` / `TP_SLOW` switch the slower tiers |
 | `parse.rs` | Pure parsers for every section → `model` types; tested against `tests/fixtures/*.txt` |
 | `model.rs` | Report types (`HostReport`, disks, sensors, containers, …; `serde::Serialize` for `--json`) and formatting helpers (`human_kb`, `human_uptime`) |

@@ -54,6 +54,10 @@ fn keys(extra: &[SetKind]) -> Vec<SortKey> {
         .collect()
 }
 
+/// The OS column never gets narrower: the icon and the longest
+/// [`ReadErrorKind::label`](telepad_core::collector::ReadErrorKind::label) fit (#303).
+const OS_LEAST: f32 = 164.0;
+
 fn column(key: SortKey) -> Col {
     let title = match key {
         SortKey::Status => "",
@@ -68,7 +72,7 @@ fn column(key: SortKey) -> Col {
     ));
     match key {
         SortKey::Status => col.width(46.),
-        SortKey::Os => col.beside(22.).grow(),
+        SortKey::Os => col.beside(22.).least(OS_LEAST).grow(),
         SortKey::Description | SortKey::Docker => col.grow(),
         SortKey::Host => col.keep(),
         SortKey::Cpu => col.width(90.).least(56.),
@@ -399,22 +403,26 @@ pub fn cell_text(m: &Model, h: &HostState, key: SortKey) -> String {
 }
 
 fn os_text(m: &Model, h: &HostState) -> String {
-    if let Some(r) = &h.report {
+    if let (Some(r), None) = (&h.report, &h.error) {
         return r.os_pretty.clone();
     }
-    let known = h
-        .known
-        .as_ref()
-        .map(|k| k.os_pretty.as_str())
-        .filter(|s| !s.is_empty())
-        .map_or(String::new(), |os| format!(" · last known: {os}"));
     let state = match &h.error {
-        Some(e) => e.as_str(),
-        None if h.loading => "loading…",
-        None if m.host_paused(h) => "paused",
-        None => "queued",
+        // The kind too: it is what the cell shows, so a filter finds it.
+        Some(e) => format!("{}: {e}", e.kind.label()),
+        None if h.loading => "loading…".into(),
+        None if m.host_paused(h) => "paused".into(),
+        None => "queued".into(),
     };
-    format!("{state}{known}")
+    match known_os(h) {
+        Some(os) => format!("{state} · last known: {os}"),
+        None => state,
+    }
+}
+
+/// The OS from the last good read, of this session or an earlier one.
+fn known_os(h: &HostState) -> Option<&str> {
+    let os = h.shown()?.os_pretty.as_str();
+    (!os.is_empty()).then_some(os)
 }
 
 /// "12/14 running · agent" (with "(podman)"), or `None` without Docker.
@@ -585,22 +593,38 @@ fn cell(p: &P<'_>, h: &HostState, i: usize, key: SortKey, grip: bool) -> Option<
             .into_any_element(),
         SortKey::Description => div().truncate().italic().child(text()).into_any_element(),
         SortKey::Os => {
-            let color = match (r, &h.error) {
-                (Some(_), _) => p.cx.theme().foreground,
-                (None, Some(_)) => rgb(c.red).into(),
-                _ => p.weak(),
-            };
             let tip = SharedString::from(text());
-            div()
-                .id(("os", i))
-                .flex()
-                .items_center()
-                .gap_1p5()
-                .text_color(color)
-                .children(r.map(|_| os_logo(p, h, 16.)))
-                .child(div().truncate().child(tip.clone()))
-                .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-                .into_any_element()
+            let line = div().id(("os", i)).flex().items_center().gap_1p5();
+            match &h.error {
+                // The kind of failure fits a narrow column (#303); the tooltip,
+                // and the host page have the whole message.
+                Some(e) => line
+                    .text_color(rgb(c.red))
+                    .child(icon(icons::WARNING))
+                    .child(
+                        div()
+                            .id(("os-kind", i))
+                            .role(Role::Label)
+                            .test_support()
+                            .aria_label(e.kind.label())
+                            .flex_none()
+                            .child(e.kind.label()),
+                    )
+                    .children(
+                        known_os(h)
+                            .map(|os| div().truncate().text_color(p.weak()).child(os.to_string())),
+                    ),
+                None => line
+                    .text_color(if r.is_some() {
+                        p.cx.theme().foreground
+                    } else {
+                        p.weak()
+                    })
+                    .children(r.map(|_| os_logo(p, h, 16.)))
+                    .child(div().truncate().child(tip.clone())),
+            }
+            .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+            .into_any_element()
         }
         SortKey::Flags => div()
             .flex()
@@ -849,7 +873,7 @@ fn card(p: &P<'_>, i: usize) -> AnyElement {
                 )
         }
         None => match &h.error {
-            Some(e) => p.red(e.clone()),
+            Some(e) => p.red(e.to_string()),
             None if h.loading => p.note("loading…"),
             None => p.note("queued"),
         },

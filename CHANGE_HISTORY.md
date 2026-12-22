@@ -2,6 +2,13 @@
 
 Newest first.
 
+## [2026-12-22] — fix(ui): a down host says why in a narrow Hosts table (#303)
+- `collector::ReadError` = `ReadErrorKind` (unreachable, timed out, key refused, host key changed, no shell, read failed) + the whole text; the kind is set where the error is made. `HostState::error` carries it.
+- Hosts table: warning icon + short label in the OS column (at least `OS_LEAST` wide), then the last known OS; whole message in the tooltip. Also for a host that went down after it was read (it showed only its OS before). The filter box finds label and message.
+- Exit code 126 with "Permission denied" is a shell that may not run, no longer "authentication failed".
+- Reviews: architects diff OK, gpui-ux diff OK; both gaps above were found there and fixed.
+- Verified: demo lab at 900 px in dark and light at 200 % and dark at 100 %; headless window test; unit tests.
+
 ## [2026-12-22] — #306 tested and merged
 - Pull request #308; CI green, the macOS job read a virtual M1. Not verified: a physical Mac with two kinds of cores, an Intel Mac, a Mac over SSH.
 

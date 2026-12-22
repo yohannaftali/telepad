@@ -61,8 +61,8 @@ maps the skill's standards to them.
   below `pager::NARROW` (768 px, #152). Hosts cards: as many per line as fit the measured width.
 - File windows (#297): lists keep `files::LIST_MIN`, the panel shrinks first (`files::panel_height`), then
   the window scrolls.
-- Known gaps: the Hosts table's OS column cuts error texts to a few letters in a narrow
-  window (#303).
+- Errors in tables (#303): a cell shows an icon and the short `ReadErrorKind::label`, the tooltip the whole
+  message; its column has a least width that fits the longest label (`hosts.rs: OS_LEAST`).
 
 ## States
 
