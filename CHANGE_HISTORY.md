@@ -2,6 +2,9 @@
 
 Newest first.
 
+## [2026-12-22] — #296 tested and merged
+- Pull request #298; every criterion passed (idle 2.5 % of one core, a key press 4-6 ms, Linux software drawing in CI); CI green on Windows, Ubuntu, macOS.
+
 ## [2026-12-22] — fix(gui): a key press draws one page; Hosts cards build only what shows (#296)
 - After a change the focused window is built in the same frame, the others once changes pause (50 ms, at most 250 ms), together; `Fm` / `Ed` / `Browser` no longer draw themselves on every model change (their page does). Hosts cards are a `list` of card lines. `TELEPAD_PERF=2` prints every frame.
 - Files: crates/telepad-gui/src/{desk,hosts,files,text_editor,database,perf,tests_perf}.rs, AGENTS.md, docs/DEVELOPER_GUIDE.md, docs/crates/telepad-gui.md
