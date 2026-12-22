@@ -278,6 +278,28 @@ pub fn sftp_args(settings: &SshSettings, host: &HostEntry) -> Vec<String> {
 }
 
 /// One SFTP session (one ssh process).
+/// Why [`Sftp::connect`] failed (#300): the fallback to `scp` is chosen by
+/// the variant, never by the message.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SftpError {
+    #[error("The host has no SFTP server (sftp-server / Subsystem sftp in sshd_config)")]
+    NoServer,
+    #[error("{0}")]
+    Other(String),
+}
+
+impl From<SftpError> for String {
+    fn from(e: SftpError) -> Self {
+        e.to_string()
+    }
+}
+
+impl From<String> for SftpError {
+    fn from(e: String) -> Self {
+        SftpError::Other(e)
+    }
+}
+
 pub struct Sftp {
     child: Child,
     input: ChildStdin,
@@ -297,7 +319,7 @@ impl Drop for Sftp {
 
 impl Sftp {
     /// Start `ssh -s <alias> sftp` and do the version handshake.
-    pub fn connect(settings: &SshSettings, host: &HostEntry) -> Result<Self, String> {
+    pub fn connect(settings: &SshSettings, host: &HostEntry) -> Result<Self, SftpError> {
         let mut cmd = Command::new(&settings.ssh_program);
         cmd.args(sftp_args(settings, host))
             .stdin(Stdio::piped())
@@ -323,7 +345,7 @@ impl Sftp {
             });
         }
         let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
-            return Err("ssh has no stdin / stdout".into());
+            return Err(SftpError::Other("ssh has no stdin / stdout".into()));
         };
         let mut s = Sftp {
             child,
@@ -342,19 +364,24 @@ impl Sftp {
         Ok(s)
     }
 
+    /// The ssh process is still running: the session can go on.
+    pub fn alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
     /// Why the session failed, from ssh's own messages when there are any.
-    fn explain(&mut self, e: &str) -> String {
+    /// (Reading ssh's stderr is the only way to tell a missing SFTP server.)
+    fn explain(&mut self, e: &str) -> SftpError {
         thread::sleep(std::time::Duration::from_millis(150));
         let code = self.child.try_wait().ok().flatten().and_then(|s| s.code());
         let err = self.stderr.lock().map(|s| s.clone()).unwrap_or_default();
         if err.contains("subsystem request failed") {
-            return "The host has no SFTP server (sftp-server / Subsystem sftp in sshd_config)"
-                .into();
+            return SftpError::NoServer;
         }
         if err.trim().is_empty() {
-            return format!("SFTP: {e}");
+            return SftpError::Other(format!("SFTP: {e}"));
         }
-        crate::collector::explain_ssh_error(&err, code)
+        SftpError::Other(crate::collector::explain_ssh_error(&err, code))
     }
 
     fn send_raw(&mut self, kind: u8, body: &[u8]) -> Result<(), String> {

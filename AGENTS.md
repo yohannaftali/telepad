@@ -205,8 +205,9 @@ in `update()` with a test → run the effect in `telepad-runtime` → draw/emit 
 - An error the code branches on is a typed variant (`thiserror`), never matched by its text (#300):
   `files::error::FileError` (`Cancelled`, `NeedPassword`, `WrongPassword`, `Other`; "cancelled" is
   decided by the cancel flag, `FileError::after`), `db::JobError` (`NoFile`, `Cancelled`, `Other`),
-  `db::compress::OpenError` (`Choose`, `NoMatch`, `TooBig`, `ZipBomb`, `Other`). Messages shown to
-  the user stay their `Display`.
+  `db::compress::OpenError` (`Choose`, `NoMatch`, `TooBig`, `ZipBomb`, `Other`),
+  `files::sftp::SftpError` (`NoServer` → the `scp` fallback, `Other`; a broken session is told by
+  `Sftp::alive`, not by its message). Messages shown to the user stay their `Display`.
 - **Read-only**: nothing the app runs may change a remote host. `sudo` only as `sudo -n`.
   Two exceptions, both only in an interactive terminal the user opened, never in the background:
   `telepad-core/src/bmc_setup.sh` ("Set up BMC access…") prints the exact sudo commands, waits for

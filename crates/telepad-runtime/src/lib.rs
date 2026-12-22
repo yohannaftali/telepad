@@ -24,6 +24,7 @@ use telepad_core::db::JobError;
 use telepad_core::db::client::{CancelSlot, Session};
 use telepad_core::db::{detect, tunnel};
 use telepad_core::files::error::FileError;
+use telepad_core::files::sftp::SftpError;
 use telepad_core::history;
 use telepad_core::prefs::{self, Prefs, WorkspacePrefs};
 use telepad_core::store;
@@ -310,7 +311,7 @@ fn preview_job(
     if !job.local && sftp.is_none() {
         match Sftp::connect(ssh, host) {
             Ok(c) => *sftp = Some(c),
-            Err(e) => return Some(Err(e)),
+            Err(e) => return Some(Err(e.to_string())),
         }
     }
     if job.is_dir {
@@ -343,7 +344,9 @@ fn preview_job(
         if let Err(e) = r
             && !stop.load(Ordering::Relaxed)
         {
-            if e.contains("Connection") || e.contains("SFTP:") {
+            // A session whose ssh ended is opened again next time (#300: by
+            // the process, not by the message).
+            if !c.alive() {
                 *sftp = None;
             }
             return Some(Err(e));
@@ -2024,11 +2027,9 @@ impl Runtime {
                                 sftp = Some(c);
                                 Ok((Mode::Sftp, home, remembered))
                             }
-                            Err(e) if e.contains("no SFTP server") => {
-                                fallback::list(&ssh, &host, "~")
-                                    .map(|(home, _)| (Mode::Fallback, home, remembered))
-                            }
-                            Err(e) => Err(e),
+                            Err(SftpError::NoServer) => fallback::list(&ssh, &host, "~")
+                                .map(|(home, _)| (Mode::Fallback, home, remembered)),
+                            Err(e) => Err(e.to_string()),
                         }
                     };
                     let ok = result.is_ok();

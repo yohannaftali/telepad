@@ -264,7 +264,7 @@ fn hosts_without_sftp_fall_back_to_sh_and_scp() {
         return;
     };
     let err = Sftp::connect(&s, &host).err().expect("no SFTP server");
-    assert!(err.contains("no SFTP server"), "{err}");
+    assert_eq!(err, super::sftp::SftpError::NoServer, "{err}");
     let (home, entries) = fallback::list(&s, &host, "~").unwrap();
     assert!(home.starts_with('/'));
     let _ = entries;
