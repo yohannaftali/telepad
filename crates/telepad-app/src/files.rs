@@ -15,6 +15,7 @@ use telepad_core::files::batch;
 use telepad_core::files::between::{Job, Outcome};
 use telepad_core::files::compare::{Gone, SyncPlan, SyncRequest};
 use telepad_core::files::edit::Stamp;
+use telepad_core::files::error::FileError;
 use telepad_core::files::ops::{Measure, Report, check_name};
 use telepad_core::files::places::{Favorite, Places};
 use telepad_core::files::preview::{self, Shown};
@@ -1650,7 +1651,7 @@ pub enum FmMsg {
     },
     ArchiveDone {
         id: FmId,
-        result: Result<archive::Report, String>,
+        result: Result<archive::Report, FileError>,
     },
     /// Compress the selection into an archive.
     CompressAsk {
@@ -1867,7 +1868,7 @@ pub enum FmMsg {
     Planned {
         id: FmId,
         transfer: u64,
-        result: Result<Vec<Item>, String>,
+        result: Result<Vec<Item>, FileError>,
     },
     /// Stop asking: cancel the whole transfer.
     AskCancel(FmId),
@@ -1919,7 +1920,7 @@ pub enum FmMsg {
     Finished {
         id: FmId,
         transfer: u64,
-        result: Result<(usize, usize, usize), String>,
+        result: Result<(usize, usize, usize), FileError>,
     },
     Cancel {
         id: FmId,
@@ -3848,10 +3849,9 @@ pub fn update(
             Ok(items) => planned(s, transfer, items, host_entry, &mut fx, now),
             Err(e) => {
                 if let Some(t) = s.transfer_mut(transfer) {
-                    t.state = if e.contains("Cancelled") {
-                        TState::Cancelled
-                    } else {
-                        TState::Failed(e)
+                    t.state = match e {
+                        FileError::Cancelled => TState::Cancelled,
+                        e => TState::Failed(e.to_string()),
                     };
                 }
             }
@@ -4033,7 +4033,7 @@ pub fn update(
                             t.done.insert(i);
                         }
                         if let Err(e) = r
-                            && !e.contains("Cancelled")
+                            && !e.is_cancelled()
                         {
                             let label = t
                                 .items
@@ -4063,8 +4063,8 @@ pub fn update(
                         skipped,
                         failed: failed + bad,
                     },
-                    Err(e) if e.contains("Cancelled") => TState::Cancelled,
-                    Err(e) => TState::Failed(e),
+                    Err(FileError::Cancelled) => TState::Cancelled,
+                    Err(e) => TState::Failed(e.to_string()),
                 };
                 // Telepad may be behind other windows: a notification.
                 if t.started

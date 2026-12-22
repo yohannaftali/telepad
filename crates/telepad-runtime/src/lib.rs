@@ -20,8 +20,10 @@ use telepad_app::hostsync::{HsEffect, HsMsg};
 use telepad_app::{Effect, Msg, PingJob, State};
 use telepad_core::authorized_keys;
 use telepad_core::collector::{self, Collector, Reach, SshSettings, reach};
+use telepad_core::db::JobError;
 use telepad_core::db::client::{CancelSlot, Session};
 use telepad_core::db::{detect, tunnel};
+use telepad_core::files::error::FileError;
 use telepad_core::history;
 use telepad_core::prefs::{self, Prefs, WorkspacePrefs};
 use telepad_core::store;
@@ -1742,12 +1744,12 @@ impl Runtime {
                 thread::spawn(move || {
                     let file = std::path::PathBuf::from(&job.local);
                     let pw = password.as_ref().map(|p| p.expose());
-                    let result = (|| {
+                    let result = (|| -> Result<_, FileError> {
                         if let Some(pw) = pw
                             && plan.encrypted
                             && !archive::password_ok(&file, &job.index, pw)?
                         {
-                            return Err(archive::WRONG_PASSWORD.to_string());
+                            return Err(FileError::WrongPassword);
                         }
                         let mut dest = archive_end(&ssh, &host, local)?;
                         let mut last = std::time::Instant::now();
@@ -2187,9 +2189,11 @@ impl Runtime {
             } => {
                 let (ssh, cancel, host) = self.transfer_setup(id, tid)?;
                 self.background(move || {
-                    let result = open_remote(&ssh, &host).and_then(|mut c| {
-                        transfer::plan(c.as_mut(), direction, &sources, &dest, &opts, &cancel)
-                    });
+                    let result = open_remote(&ssh, &host)
+                        .map_err(|e| FileError::after(&cancel, e))
+                        .and_then(|mut c| {
+                            transfer::plan(c.as_mut(), direction, &sources, &dest, &opts, &cancel)
+                        });
                     fm(FmMsg::Planned {
                         id,
                         transfer: tid,
@@ -2221,7 +2225,7 @@ impl Runtime {
                             send(fm(FmMsg::Finished {
                                 id,
                                 transfer: tid,
-                                result: Err(e),
+                                result: Err(FileError::after(&cancel, e)),
                             }));
                             return;
                         }
@@ -2283,7 +2287,7 @@ impl Runtime {
                         }));
                     }
                     let result = if cancel.load(Ordering::Relaxed) {
-                        Err("Cancelled".to_string())
+                        Err(FileError::Cancelled)
                     } else {
                         Ok(counts)
                     };
@@ -2304,13 +2308,15 @@ impl Runtime {
             } => {
                 let (ssh, cancel, _) = self.transfer_setup(id, tid)?;
                 self.background(move || {
-                    let result = open_remote(&ssh, &from).and_then(|mut a| {
-                        if job.same {
-                            return between::plan(a.as_mut(), None, &job, &cancel);
-                        }
-                        let mut b = open_remote(&ssh, &to)?;
-                        between::plan(a.as_mut(), Some(b.as_mut()), &job, &cancel)
-                    });
+                    let result = open_remote(&ssh, &from)
+                        .and_then(|mut a| {
+                            if job.same {
+                                return between::plan(a.as_mut(), None, &job, &cancel);
+                            }
+                            let mut b = open_remote(&ssh, &to)?;
+                            between::plan(a.as_mut(), Some(b.as_mut()), &job, &cancel)
+                        })
+                        .map_err(|e| FileError::after(&cancel, e));
                     fm(FmMsg::Planned {
                         id,
                         transfer: tid,
@@ -2371,6 +2377,7 @@ impl Runtime {
                             Ok(counts)
                         }
                     });
+                    let result = result.map_err(|e| FileError::after(&cancel, e));
                     send(fm(FmMsg::Finished {
                         id,
                         transfer: tid,
@@ -2428,8 +2435,8 @@ impl Runtime {
                         }
                     }
                     let result = match (cancel.load(Ordering::Relaxed), copied, last_err) {
-                        (true, _, _) => Err("Cancelled".into()),
-                        (false, 0, Some(e)) => Err(e),
+                        (true, _, _) => Err(FileError::Cancelled),
+                        (false, 0, Some(e)) => Err(FileError::Other(e)),
                         _ => Ok((copied, 0, failed)),
                     };
                     fm(FmMsg::Finished {
@@ -2465,7 +2472,9 @@ impl Runtime {
                         fm(FmMsg::Finished {
                             id,
                             transfer: tid,
-                            result: result.map(|changed| (changed.len(), 0, 0)),
+                            result: result
+                                .map(|changed| (changed.len(), 0, 0))
+                                .map_err(FileError::Other),
                         })
                     }
                 });
@@ -2897,7 +2906,7 @@ impl Runtime {
             DbEffect::Export { id, name, mut job } => {
                 let picked = rfd::FileDialog::new().set_file_name(&name).save_file();
                 let Some(p) = picked else {
-                    let cancelled = "cancelled-dialog".to_string();
+                    let cancelled = JobError::NoFile;
                     return Some(Msg::Db(match job {
                         DbJob::Dump { spec, .. } => DbMsg::Dumped {
                             id,
@@ -2906,7 +2915,7 @@ impl Runtime {
                         },
                         _ => DbMsg::Exported {
                             id,
-                            result: Err(cancelled),
+                            result: Err(JobError::NoFile),
                         },
                     }));
                 };
@@ -2926,7 +2935,7 @@ impl Runtime {
                 let Some(path) = rfd::FileDialog::new().set_file_name(&name).save_file() else {
                     return Some(Msg::Db(DbMsg::Exported {
                         id,
-                        result: Err("cancelled-dialog".into()),
+                        result: Err(JobError::NoFile),
                     }));
                 };
                 self.background(move || {
@@ -2944,7 +2953,10 @@ impl Runtime {
                             }
                         },
                     );
-                    Msg::Db(DbMsg::Exported { id, result })
+                    Msg::Db(DbMsg::Exported {
+                        id,
+                        result: result.map_err(JobError::Other),
+                    })
                 });
                 None
             }
@@ -2987,7 +2999,10 @@ impl Runtime {
                             path: picked,
                             entries,
                         },
-                        Err(OpenError::Other(e)) => DbMsg::ImportLoaded { id, result: Err(e) },
+                        Err(e) => DbMsg::ImportLoaded {
+                            id,
+                            result: Err(e.to_string()),
+                        },
                         Ok(f) => {
                             let name = match &entry {
                                 Some(e) => format!("{name} › {e}"),
@@ -3727,12 +3742,12 @@ fn db_job(s: &mut Session, id: DbId, job: DbJob) -> DbMsg {
         },
         DbJob::Export { .. } => DbMsg::Exported {
             id,
-            result: Err("export runs on its own path".into()),
+            result: Err(JobError::Other("export runs on its own path".into())),
         },
         DbJob::Dump { spec, .. } => DbMsg::Dumped {
             id,
             database: spec.database,
-            result: Err("a dump runs on its own path".into()),
+            result: Err(JobError::Other("a dump runs on its own path".into())),
         },
         DbJob::RunFile { .. } => DbMsg::RunFileDone {
             id,
@@ -3804,12 +3819,12 @@ fn db_failed(id: DbId, job: DbJob) -> DbMsg {
         },
         DbJob::Export { .. } => DbMsg::Exported {
             id,
-            result: Err(GONE.into()),
+            result: Err(JobError::Other(GONE.into())),
         },
         DbJob::Dump { spec, .. } => DbMsg::Dumped {
             id,
             database: spec.database,
-            result: Err(GONE.into()),
+            result: Err(JobError::Other(GONE.into())),
         },
         DbJob::RunFile { .. } => DbMsg::RunFileDone {
             id,
@@ -3844,7 +3859,7 @@ fn export_job(s: &mut Session, id: DbId, job: DbJob, send: &dyn Fn(Msg)) -> DbMs
     else {
         return DbMsg::Exported {
             id,
-            result: Err("not an export".into()),
+            result: Err(JobError::Other("not an export".into())),
         };
     };
     const BATCH: u64 = 1000;
@@ -3903,7 +3918,10 @@ fn export_job(s: &mut Session, id: DbId, job: DbJob, send: &dyn Fn(Msg)) -> DbMs
             }),
         }
     })();
-    DbMsg::Exported { id, result }
+    DbMsg::Exported {
+        id,
+        result: result.map_err(JobError::Other),
+    }
 }
 
 /// Whole-database dump (#244), its progress sent at most every 150 ms.
@@ -3964,7 +3982,7 @@ fn read_sql_file(
                 entries,
             };
         }
-        Err(OpenError::Other(e)) => Err(e),
+        Err(e) => Err(e.to_string()),
         Ok(o) => compress::text(o.bytes).map(|text| {
             let plan = restore::plan(engine, &text);
             SqlFile {

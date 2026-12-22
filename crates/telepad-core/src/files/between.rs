@@ -465,6 +465,7 @@ pub fn run(
                 false => Ok(true),
             })
         };
+        let r = r.map_err(|e| super::error::FileError::after(cancel, e));
         match &r {
             Ok(true) => o.copied += 1,
             Ok(false) => o.skipped += 1,
@@ -780,7 +781,7 @@ mod verify_tests {
         let mut b = Bad(ThisComputer);
         let o = run(&mut a, &mut b, &job, &items, &none, &no, &mut |e| {
             if let Event::Done(_, Err(e)) = e {
-                why = e;
+                why = e.to_string();
             }
         });
         assert_eq!((o.copied, o.failed), (0, 1));

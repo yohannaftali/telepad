@@ -3,6 +3,7 @@
 //! expanded, files that already exist found), then the copy with the user's
 //! decisions for those files.
 
+use super::error::FileError;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::Path;
@@ -745,7 +746,7 @@ pub fn plan(
     dest_dir: &str,
     opts: &Options,
     cancel: &AtomicBool,
-) -> Result<Vec<Item>, String> {
+) -> Result<Vec<Item>, FileError> {
     let mut out = Vec::new();
     for (src, is_dir) in sources {
         let name = name_of(src);
@@ -753,7 +754,8 @@ pub fn plan(
             Direction::Upload => s.join(dest_dir, &name),
             Direction::Download => local_join(dest_dir, &name),
         };
-        walk(s, dir, src, &dst, &name, *is_dir, opts, &mut out, cancel)?;
+        walk(s, dir, src, &dst, &name, *is_dir, opts, &mut out, cancel)
+            .map_err(|e| FileError::after(cancel, e))?;
     }
     Ok(out)
 }
@@ -891,8 +893,9 @@ pub enum Event {
     Start(usize),
     /// Bytes of the current file.
     Bytes(u64),
-    /// Item done: `Ok(true)` copied, `Ok(false)` skipped, `Err` failed.
-    Done(usize, Result<bool, String>),
+    /// Item done: `Ok(true)` copied, `Ok(false)` skipped, `Err` failed
+    /// (`FileError::Cancelled` when the copy was cancelled, #300).
+    Done(usize, Result<bool, FileError>),
     /// Item written under another name: Keep both (#256).
     Wrote(usize, String),
 }
@@ -949,7 +952,7 @@ pub fn run_many(
     events: &mut dyn FnMut(Event),
 ) -> (usize, usize, usize) {
     let mut counts = (0, 0, 0);
-    let mut count = |r: &Result<bool, String>| match r {
+    let mut count = |r: &Result<bool, FileError>| match r {
         Ok(true) => counts.0 += 1,
         Ok(false) => counts.1 += 1,
         Err(_) => counts.2 += 1,
@@ -966,7 +969,8 @@ pub fn run_many(
             Direction::Download => std::fs::create_dir_all(&it.dst)
                 .map(|()| it.exists.is_none())
                 .map_err(|e| e.to_string()),
-        };
+        }
+        .map_err(|e| FileError::after(ctl.cancel, e));
         count(&r);
         events(Event::Done(i, r));
     }
@@ -985,12 +989,14 @@ pub fn run_many(
         let r = if !it.should_copy(d) {
             Ok(false)
         } else {
-            copy_file(s, dir, it, d, opts, ctl, send).map(|dst| {
-                if dst != it.dst {
-                    send(Event::Wrote(i, dst));
-                }
-                true
-            })
+            copy_file(s, dir, it, d, opts, ctl, send)
+                .map(|dst| {
+                    if dst != it.dst {
+                        send(Event::Wrote(i, dst));
+                    }
+                    true
+                })
+                .map_err(|e| FileError::after(ctl.cancel, e))
         };
         send(Event::Done(i, r));
     };

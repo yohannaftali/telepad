@@ -17,6 +17,7 @@ pub mod charset;
 pub mod checksum;
 pub mod compare;
 pub mod edit;
+pub mod error;
 pub mod fallback;
 pub mod ops;
 pub mod places;

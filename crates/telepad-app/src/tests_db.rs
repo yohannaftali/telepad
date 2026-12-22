@@ -1230,7 +1230,7 @@ fn export_takes_the_shown_columns_and_the_chosen_rows() {
         &mut s,
         DbMsg::Exported {
             id,
-            result: Err("cancelled-dialog".into()),
+            result: Err(telepad_core::db::JobError::NoFile),
         },
     );
     assert!(fx.is_empty() && session(&s).exporting.is_none());
@@ -1674,7 +1674,7 @@ fn export_database_picks_tables_and_runs_on_read_only_too() {
         DbMsg::Dumped {
             id,
             database: "shop".into(),
-            result: Err("cancelled".into()),
+            result: Err(telepad_core::db::JobError::Cancelled),
         },
     );
     assert_eq!(

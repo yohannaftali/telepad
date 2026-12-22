@@ -721,7 +721,7 @@ pub enum DbMsg {
     },
     Exported {
         id: DbId,
-        result: Result<telepad_core::db::io::ExportDone, String>,
+        result: Result<telepad_core::db::io::ExportDone, telepad_core::db::JobError>,
     },
     /// Export the shown result of the Query tab (#139).
     ExportResult {
@@ -745,7 +745,7 @@ pub enum DbMsg {
     Dumped {
         id: DbId,
         database: String,
-        result: Result<telepad_core::db::dump::DumpDone, String>,
+        result: Result<telepad_core::db::dump::DumpDone, telepad_core::db::JobError>,
     },
     /// Run SQL file… into a database (PostgreSQL: schema) (#244).
     RunFileOpen {
@@ -1669,10 +1669,19 @@ pub fn update(
                         None,
                     );
                 }
-                Err(e) if e == "cancelled-dialog" => {}
+                Err(telepad_core::db::JobError::NoFile) => {}
                 Err(e) => {
                     s.error = Some(format!("Export failed: {e}"));
-                    log_sql(s, d, &mut fx, &run, Outcome::Failed, None, e, None);
+                    log_sql(
+                        s,
+                        d,
+                        &mut fx,
+                        &run,
+                        Outcome::Failed,
+                        None,
+                        e.to_string(),
+                        None,
+                    );
                 }
             }
         }

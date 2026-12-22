@@ -531,6 +531,16 @@ pub fn run(
     target: &Path,
     progress: &mut dyn FnMut(&DumpProgress),
     stop: &AtomicBool,
+) -> Result<DumpDone, super::JobError> {
+    run_dump(s, spec, target, progress, stop).map_err(|e| super::JobError::after(stop, e))
+}
+
+fn run_dump(
+    s: &mut Session,
+    spec: &DumpSpec,
+    target: &Path,
+    progress: &mut dyn FnMut(&DumpProgress),
+    stop: &AtomicBool,
 ) -> Result<DumpDone, String> {
     let engine = s.engine();
     s.enter(&spec.database, &spec.schema)?;
