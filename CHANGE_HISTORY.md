@@ -2,6 +2,11 @@
 
 Newest first.
 
+## [2026-12-22] — fix(gui): window lags — every change and every spinner step redraws all open windows and rows
+- Issue #296 created on GitHub
+- Scope: telepad-gui
+- Labels: bug
+
 ## [2026-12-22] — 0.11.0 released, #286 and #273 closed
 - All eight packages verified against their SHA-256; a 0.10.0 copy on Windows updated itself to 0.11.0 and opened the same data.
 - Not tried by hand: macOS, Windows 10, Remote Desktop, the installer.
