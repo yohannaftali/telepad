@@ -180,6 +180,22 @@ mod tests {
         assert!(r.memory.is_some() && r.uptime_secs.is_some() && r.cpu_usage_pct.is_some());
     }
 
+    /// Real output of a virtual Apple Silicon Mac (GitHub's CI runner).
+    #[test]
+    fn a_virtual_mac_with_one_kind_of_cores() {
+        let r = parse_report(include_str!("../tests/fixtures/macos_vm.txt"));
+        assert_eq!(
+            r.cpu_text().as_deref(),
+            Some("Apple M1 (Virtual) (3 cores)"),
+            "the only kind, Standard, says nothing"
+        );
+        assert_eq!(r.uptime_secs, Some(236));
+        assert_eq!(r.load_avg, Some([21.69, 21.63, 11.06]));
+        let m = r.memory.unwrap();
+        assert_eq!(m.used_kb(), (67_213 - 403 + 57_626 + 35_807) * 16);
+        assert_eq!(m.swap_total_kb, 0);
+    }
+
     #[test]
     fn missing_tools_leave_their_fields_empty() {
         let without = |drop: &[&str]| {
