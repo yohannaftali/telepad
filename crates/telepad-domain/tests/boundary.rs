@@ -35,7 +35,8 @@ fn sources(dir: &Path, found: &mut Vec<String>) {
         if p.is_dir() {
             sources(&p, found);
         } else if p.extension().is_some_and(|x| x == "rs") {
-            let text = std::fs::read_to_string(&p).unwrap();
+            // A checkout on Windows may have CRLF line ends.
+            let text = std::fs::read_to_string(&p).unwrap().replace("\r\n", "\n");
             let test_file = p
                 .file_name()
                 .is_some_and(|n| n.to_string_lossy().starts_with("tests"));
