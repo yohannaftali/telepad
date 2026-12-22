@@ -2,6 +2,14 @@
 
 Newest first.
 
+## [2026-12-22] — release 0.11.2
+- **A down host says why** in the Hosts table, also in a narrow window (#303); **Mac hosts** show processor, macOS version, uptime, load and memory (#306); file lists keep their height in a small window (#297); the password store never stops the window (#299).
+- Inside: typed errors (#300), runtime by area and colours by role (#301), `telepad-domain` (#302).
+- No change to the schema of `telepad.db`, `preference.db`, `history.db`, `update.db`: 0.11.1 and 0.11.2 open the same files.
+
+## [2026-12-22] — #302 tested and merged
+- Pull request #311; CI green on Windows, Ubuntu, macOS, db-live, files-live. `boundary.rs` first failed on CI's Windows (CRLF checkout), fixed.
+
 ## [2026-12-22] — refactor(arch): telepad-domain, Alias, own types for `telepad-check --json` (#302)
 - New crate `telepad-domain`: values, rules and parsers, without I/O, clock, JSON or TOML. `telepad-core` keeps the I/O and passes the types on under the same module names; items and tests moved as they were. `telepad-app` depends on `telepad-domain` only; `telepad-domain/tests/boundary.rs` keeps it so.
 - `Alias`: a host's name, made only from safe text. `HostEntry` holds one; the dialogs keep plain text (`HostText`) until it is saved. An import with a bad name is refused with the same message as before.
