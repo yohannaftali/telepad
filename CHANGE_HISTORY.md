@@ -10,6 +10,9 @@ Newest first.
 - Small differences: a `telepad.db` row whose name is no alias (written by another program) is left out and named in the status bar, before it reached the ssh config; a bad name in the Config page's JSON is reported with its line; a `Host` block with such a name is read-only in Host Management; "already exists" for a new key comes from the worker; an unreadable `sec_jobs` row is dropped.
 - `HostName` and `User` stay text checked by `HostEntry::validate`: both may be empty or any name ssh resolves, so a type of their own would check nothing more.
 
+## [2026-12-22] — #301 tested and merged
+- Pull request #310; CI green on Windows, Ubuntu, macOS, db-live, files-live.
+
 ## [2026-12-22] — refactor(gui): runtime by area, colours by role, one virtual list (#301)
 - `telepad-runtime`: `lib.rs` (4 773 lines) keeps `Runtime`, `frame`, `dispatch` and the routing; everything else moved unchanged into one module per area.
 - `theme::Palette` by role (`danger`, `warning`, `success`, `info`, `link`, `accent`, `special`, `highlight`, `muted`, `usage_*`, …); its values are `Ink`s that only `theme.rs` can make. No colour value outside `theme.rs` / `schemes.rs` (fan, logos, titles, tabs, comparison lines included). `P::danger` / `warning` / `color` take roles.
