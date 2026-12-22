@@ -21,8 +21,8 @@ pub(crate) enum StrategyCmd {
     HostPaused(String, bool),
     /// Security baseline approvals (#237), stamped when written.
     Approve(String, Vec<telepad_core::security::baseline::Item>),
-    /// Last result of a daily security job: alias, kind, JSON.
-    SecJob(String, String, String),
+    /// Last result of a daily security job of a host.
+    SecJob(String, Box<telepad_core::security::JobRead>),
     /// A renamed host keeps its baseline: old, new.
     SecRename(String, String),
 }
@@ -38,7 +38,7 @@ pub(crate) fn ping_all(hosts: &[PingJob]) -> Vec<(String, Reach)> {
                 .iter()
                 .map(|j| {
                     (
-                        j.host.alias.clone(),
+                        j.host.alias.to_string(),
                         s.spawn(move || reach(&j.host, j.port, Duration::from_secs(3))),
                     )
                 })
@@ -78,9 +78,7 @@ impl Runtime {
                     StrategyCmd::Prune(keep) => u.prune(&keep),
                     StrategyCmd::HostPaused(alias, paused) => u.set_host_paused(&alias, paused),
                     StrategyCmd::Approve(alias, items) => u.approve(&alias, &items, unix_now()),
-                    StrategyCmd::SecJob(alias, kind, json) => {
-                        u.save_job(&alias, &kind, &json, unix_now())
-                    }
+                    StrategyCmd::SecJob(alias, read) => u.save_job(&alias, &read, unix_now()),
                     StrategyCmd::SecRename(old, new) => u.rename_security(&old, &new),
                 };
                 // Said once: the same problem would repeat on every collection.

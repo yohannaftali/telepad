@@ -22,23 +22,28 @@ repository root; names are the real ones in the code.
 ## Crates
 
 ```
-telepad-gui ──► telepad-runtime ──► telepad-app ──► telepad-core ◄── telepad-check
+telepad-gui ──► telepad-runtime ──► telepad-app ──► telepad-domain
+     │                 │                                  ▲
+     └─────────────────┴──► telepad-core ─────────────────┤
+                                 ▲                        │
+                           telepad-check ─────────────────┘
 ```
 
-The workspace (`Cargo.toml`, `[workspace] members`) has five crates. Arrows are the only
-allowed dependencies (a crate may also use those further right). Each crate has its own page with its modules, rules, how the others use
+The workspace (`Cargo.toml`, `[workspace] members`) has six crates. Arrows are the only
+allowed dependencies (a crate may also use those further along). Each crate has its own page with its modules, rules, how the others use
 it and how to extend it:
 
 | Crate | Builds | What lives there | Rules | Details |
 |---|---|---|---|---|
-| `telepad-core` | library | everything that touches the outside world or is pure domain logic: ssh, the collection script and its parsers, SQLite stores, the database client, SFTP, the Portainer client, key formats, `platform.rs` | no GUI; OS-specific code only in `platform.rs` | [docs/crates/telepad-core.md](crates/telepad-core.md) |
-| `telepad-app` | library | the state and all behaviour: `State { model, drafts }`, `Msg`, `Effect`, `update()` | no GUI, no I/O, no outside libraries, time is a parameter | [docs/crates/telepad-app.md](crates/telepad-app.md) |
+| `telepad-domain` | library | hosts, reports and settings as values, the rules about them, the parsers of what a host printed | no I/O, no JSON / TOML, no clock; only libraries that compute | [docs/crates/telepad-domain.md](crates/telepad-domain.md) |
+| `telepad-core` | library | everything that touches the outside world: ssh and the collection script, SQLite stores, the database client, SFTP, the Portainer client, key formats, `platform.rs` | no GUI; OS-specific code only in `platform.rs` | [docs/crates/telepad-core.md](crates/telepad-core.md) |
+| `telepad-app` | library | the state and all behaviour: `State { model, drafts }`, `Msg`, `Effect`, `update()` | uses `telepad-domain` only; no GUI, no I/O, no outside libraries, time is a parameter | [docs/crates/telepad-app.md](crates/telepad-app.md) |
 | `telepad-runtime` | library | the runtime: executes effects, for any window (`trait Window`) | no GUI toolkit; changes no state | [docs/crates/telepad-runtime.md](crates/telepad-runtime.md) |
 | `telepad-gui` | `telepad` | the GPUI window: pages, inner windows, the table component, the editor | views never do I/O | [docs/crates/telepad-gui.md](crates/telepad-gui.md) |
 | `telepad-check` | `telepad-check` | a headless CLI over `telepad-core`: collect once as text / JSON, update check, Log info, My Computer, Portainers | read-only | [docs/crates/telepad-check.md](crates/telepad-check.md) |
 
 `cargo build` builds the two binaries (`default-members` = `telepad-gui`, `telepad-check`);
-`cargo test --workspace` tests all five.
+`cargo test --workspace` tests all six.
 
 The rule that keeps this manageable: **all behaviour is in `telepad-app` and testable without
 a window, a network or a disk**; `telepad-runtime` runs effects, `telepad-gui` only draws.
@@ -47,7 +52,7 @@ a window, a network or a disk**; `telepad-runtime` runs effects, `telepad-gui` o
 keyring, the database drivers, the export and key-format crates — are each described in
 [DEPENDENCIES.md](DEPENDENCIES.md): what it is, which crate and modules use it, when it runs,
 why Telepad uses it and how (features, API, rules). GUI libraries stay in `telepad-gui`, file
-dialogs and the clipboard in `telepad-runtime`, `telepad-app` has none, and everything else is in `telepad-core`. A PR that adds a library
+dialogs and the clipboard in `telepad-runtime`, `telepad-app` has none, `telepad-domain` only those that compute (regex, sha2, encoding_rs, …), and everything else is in `telepad-core`. A PR that adds a library
 adds its entry there.
 
 ## Model–View–Update
@@ -115,10 +120,10 @@ The checklist in `AGENTS.md` is: add the `Msg` (and `Effect` if it needs the out
 a view. Here is a real, small one: the editor colour scheme setting (#183).
 
 **1. State.** The choice is a view setting, saved with the others, so it is a draft and part
-of `UiPrefs` (`crates/telepad-core/src/store.rs`, saved as `settings` key `ui_editor_scheme`):
+of `UiPrefs` (`crates/telepad-domain/src/store.rs`, saved as `settings` key `ui_editor_scheme`):
 
 ```rust
-// telepad-core/src/store.rs
+// telepad-domain/src/store.rs
 pub struct UiPrefs {
     // …
     /// Editor colour scheme (#183) by its key; empty = follow the app theme.
@@ -392,8 +397,8 @@ queries of a database window.
 | Part | Where |
 |---|---|
 | Tabs, saving, conflicts, unsaved question, language, indentation per tab | `crates/telepad-app/src/editor.rs` (`FileEditor`, `EdTab`, `EdDraft`, `EdMsg`) |
-| Decode / encode keeping CRLF and BOM, find / replace (regex), go to line, `Indent` + `convert_indent` | `crates/telepad-core/src/files/text.rs` |
-| Language detection and the line lexer → `Tok` spans | `crates/telepad-core/src/files/syntax.rs` (`Lang`, `Lang::detect`, `syntax::highlight`) |
+| Decode / encode keeping CRLF and BOM, find / replace (regex), go to line, `Indent` + `convert_indent` | `crates/telepad-domain/src/files/text.rs` |
+| Language detection and the line lexer → `Tok` spans | `crates/telepad-domain/src/files/syntax.rs` (`Lang`, `Lang::detect`, `syntax::highlight`) |
 | Read / save with the `Stamp` check, `.telepad-part` + rename | `crates/telepad-core/src/files/edit.rs` |
 | Drawing: tabs, find bar, status bar, compare, dialogs | `crates/telepad-gui/src/text_editor.rs` (`Ed`) |
 | Colour schemes, shortcut styles | `crates/telepad-gui/src/schemes.rs`, `keymap.rs` |
@@ -561,8 +566,8 @@ The Security page (#235-#240) has three parts, each in its own crate:
 
 | Part | Where | What |
 |---|---|---|
-| Read | `telepad-core/src/secread.sh` | One read-only POSIX `sh` script for every security read. Its first stdin line is the mode (`live`, `slow`, `integrity`, `appscan`, `hunt`, `logs`); later lines are data. Output: `===SECMETA===` … `===SECEND===` with sections |
-| Rules | `telepad-core/src/security/` | `parse.rs` turns a run into facts, `eval.rs` turns facts + baseline + settings + IOCs into `Finding`s. Pure |
+| Read | `telepad-domain/src/secread.sh` | One read-only POSIX `sh` script for every security read. Its first stdin line is the mode (`live`, `slow`, `integrity`, `appscan`, `hunt`, `logs`); later lines are data. Output: `===SECMETA===` … `===SECEND===` with sections |
+| Rules | `telepad-domain/src/security/` | `parse.rs` turns a run into facts, `eval.rs` turns facts + baseline + settings + IOCs into `Finding`s. Pure |
 | State | `telepad-app/src/security.rs` | Keeps the inputs (settings, accepts, baselines, IOCs, job results), calls `refresh` after each read and sets the host's flag |
 
 How `secread.sh` runs:
@@ -645,7 +650,8 @@ its `collect` / `apply_store` / `preview` lines and a round-trip test.
 | Kind | Where | Run |
 |---|---|---|
 | Behaviour of `update()` (no GUI, no network) | `crates/telepad-app/src/tests*.rs` (one file per feature) | `cargo test -p telepad-app` |
-| Parsers against captured output | `crates/telepad-core/src/parse.rs` + `tests/fixtures/` | `cargo test -p telepad-core` |
+| Parsers against captured output | `crates/telepad-domain/src/parse.rs` + `tests/fixtures/` | `cargo test -p telepad-domain` |
+| The layers: no I/O and no other library in `telepad-domain` / `telepad-app` | `crates/telepad-domain/tests/boundary.rs` | `cargo test -p telepad-domain` |
 | Pure helpers (filters, indentation, key formats, SQL quoting) | next to the code, `#[cfg(test)]` | `cargo test --workspace` |
 | The window: clicks, typing, dragging and keys on the real pages, without a screen; contrast of the themes and schemes | `crates/telepad-gui/src/tests.rs`, `theme.rs`, `schemes.rs` | `cargo test -p telepad-gui` |
 | The window on a real system: it opens and draws | `scripts/try-window.sh` (CI, on machines without a graphics card) | `sh scripts/try-window.sh target/release/telepad` |

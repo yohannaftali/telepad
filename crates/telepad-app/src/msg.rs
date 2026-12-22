@@ -3,15 +3,15 @@
 
 use std::path::PathBuf;
 
-use telepad_core::authorized_keys::{KeyAction, KeyOutcome, PublicKey};
-use telepad_core::collector;
-use telepad_core::config::{HostEntry, Inventory};
-use telepad_core::docker_actions::{
+use telepad_domain::authorized_keys::{KeyAction, KeyOutcome, PublicKey};
+use telepad_domain::collector;
+use telepad_domain::config::{HostEntry, Inventory};
+use telepad_domain::docker_actions::{
     ContainerAction, NodeAction, Plan, RunInfo, ServiceAction, StackAction, WorkloadAction,
 };
-use telepad_core::model::Container;
-use telepad_core::store::{ImportMode, ImportSummary, UiPrefs};
-use telepad_core::update::{Check, UpdateConfig};
+use telepad_domain::model::Container;
+use telepad_domain::store::{ImportMode, ImportSummary, UiPrefs};
+use telepad_domain::update::{Check, UpdateConfig};
 
 /// Input to [`crate::update`]: user intents from the views, and results the
 /// runtime reports back after running an [`Effect`].
@@ -29,15 +29,15 @@ pub enum Msg {
         ui_prefs: UiPrefs,
         /// Workspaces from `preference.db` (#94); `Err`: it could not be
         /// opened, Telepad starts with `<own>` and saves nothing there.
-        prefs: Result<telepad_core::prefs::WorkspacePrefs, String>,
+        prefs: Result<telepad_domain::prefs::WorkspacePrefs, String>,
         /// Update Strategy and last known facts from `update.db` (#122);
         /// `Err`: it could not be opened, defaults apply and nothing is saved.
-        strategy: Result<telepad_core::strategy::Loaded, String>,
+        strategy: Result<telepad_domain::strategy::Loaded, String>,
     },
     /// The database could not be opened; nothing else works.
     Fatal(String),
     /// `telepad.db` was written by an incompatible newer Telepad (#180).
-    FatalNewer(telepad_core::store::NewerSchema),
+    FatalNewer(telepad_domain::store::NewerSchema),
     /// `telepad.db` has a newer schema that opened compatibly (#180).
     NewerDb(i32),
     /// Fatal screen: check the default release source and install (#180).
@@ -76,7 +76,7 @@ pub enum Msg {
     /// This computer was read (`elapsed`: how long it took; `slow`: with
     /// the slow facts, #211).
     LocalCollected {
-        result: Result<Box<telepad_core::model::HostReport>, String>,
+        result: Result<Box<telepad_domain::model::HostReport>, String>,
         elapsed: std::time::Duration,
         slow: bool,
     },
@@ -93,10 +93,10 @@ pub enum Msg {
     /// SSH host that has some.
     OpenRdp(usize),
     /// Saved Remote Desktop settings (with the hosts).
-    RdpLoaded(Result<std::collections::BTreeMap<String, telepad_core::rdp::RdpSettings>, String>),
+    RdpLoaded(Result<std::collections::BTreeMap<String, telepad_domain::rdp::RdpSettings>, String>),
     /// Host editor: fill the Remote Desktop section from a `.rdp` file.
     EditorRdpImport,
-    RdpPicked(Result<telepad_core::rdp::RdpSettings, String>),
+    RdpPicked(Result<telepad_domain::rdp::RdpSettings, String>),
     /// Host editor: save the section as a `.rdp` file.
     EditorRdpExport,
     RdpSaved(Result<(), String>),
@@ -170,7 +170,7 @@ pub enum Msg {
     SetGroupByStatus(bool),
     /// Overview as cards (true) or table.
     SetOverviewCards(bool),
-    SetTheme(telepad_core::store::ThemePref),
+    SetTheme(telepad_domain::store::ThemePref),
     /// Editor colour scheme (#183) by key; empty = follow the app theme.
     SetEditorScheme(String),
     /// Editor keyboard shortcut profile (#205) by key; empty = VS Code.
@@ -229,6 +229,8 @@ pub enum Msg {
     Collected(collector::Update),
     HostsLoaded {
         hosts: Result<Vec<HostEntry>, String>,
+        /// Names in the database that are no alias: left out.
+        refused: Vec<String>,
         /// Writing the generated ssh config failed.
         ssh_config_error: Option<String>,
     },
@@ -256,13 +258,18 @@ pub enum Msg {
     OrderSaved(Result<(), String>),
     RunInfoLoaded(RunInfo),
     ClipboardRead(Result<String, String>),
+    /// The hosts in the pasted text, and the lines that are none.
+    PasteRead {
+        inventory: Inventory,
+        problems: Vec<String>,
+    },
     /// Authorized keys page (#78): read `authorized_keys` again on these hosts
     /// (`None` = every SSH host).
     AkLoad(Option<Vec<String>>),
     /// One host's `authorized_keys` was read.
     AkListed {
         alias: String,
-        result: Result<telepad_core::authorized_keys::HostKeys, String>,
+        result: Result<telepad_domain::authorized_keys::HostKeys, String>,
     },
     /// Switch the page's view.
     AkTab(crate::state::KeysTab),
@@ -316,7 +323,7 @@ pub enum Effect {
     /// Save / forget a host's Remote Desktop settings → [`Msg::RdpSaved`].
     SaveRdp {
         alias: String,
-        settings: Option<telepad_core::rdp::RdpSettings>,
+        settings: Option<telepad_domain::rdp::RdpSettings>,
     },
     /// Open a `.rdp` file → [`Msg::RdpPicked`].
     PickRdpFile,
@@ -327,7 +334,7 @@ pub enum Effect {
     RdpCredSave {
         address: String,
         user: String,
-        password: telepad_core::secret::Secret,
+        password: telepad_domain::secret::Secret,
     },
     RdpCredForget {
         address: String,
@@ -365,6 +372,8 @@ pub enum Effect {
     FindKeys,
     /// Text on the clipboard → [`Msg::ClipboardRead`].
     ReadClipboard,
+    /// Hosts in pasted text → [`Msg::PasteRead`].
+    ReadPasted(String),
     /// The following four report with [`Msg::Notice`].
     OpenSsh(HostEntry),
     OpenRdp(HostEntry),
@@ -379,17 +388,17 @@ pub enum Effect {
     /// → [`Msg::UiPrefsSaved`]
     SaveUiPrefs(UiPrefs),
     /// Write the workspaces to `preference.db` → [`Msg::PrefsSaved`].
-    SavePrefs(telepad_core::prefs::WorkspacePrefs),
+    SavePrefs(telepad_domain::prefs::WorkspacePrefs),
     /// Write the Update Strategy to `update.db` (#122); errors come back as
     /// [`Msg::Notice`].
-    SaveStrategy(telepad_core::strategy::Strategy),
+    SaveStrategy(telepad_domain::strategy::Strategy),
     /// Pause / resume one host in `update.db`.
     SaveHostPaused {
         alias: String,
         paused: bool,
     },
     /// Keep a host's freshly read static / slow facts in `update.db`.
-    SaveFacts(telepad_core::strategy::Facts),
+    SaveFacts(telepad_domain::strategy::Facts),
     /// Forget saved facts of hosts not in this list (deleted, renamed).
     PruneFacts(Vec<String>),
     /// Ping these hosts (background, no SSH) → [`Msg::Pinged`].
@@ -453,6 +462,11 @@ pub enum Effect {
     /// Put text on the clipboard, then show `notice` in the status bar.
     CopyText {
         text: String,
+        notice: String,
+    },
+    /// Put the rows on the clipboard as JSON, then show `notice`.
+    CopyJson {
+        data: crate::grid::TableData,
         notice: String,
     },
 }

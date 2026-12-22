@@ -393,7 +393,7 @@ change anything.
 
 ### Crate pages
 
-**Links:** [telepad-core](docs/crates/telepad-core.md) · [telepad-app](docs/crates/telepad-app.md) ·
+**Links:** [telepad-domain](docs/crates/telepad-domain.md) · [telepad-core](docs/crates/telepad-core.md) · [telepad-app](docs/crates/telepad-app.md) ·
 [telepad-runtime](docs/crates/telepad-runtime.md) · [telepad-gui](docs/crates/telepad-gui.md) ·
 [telepad-check](docs/crates/telepad-check.md) ·
 **For:** developers working inside one crate
@@ -402,8 +402,9 @@ One page per workspace crate, all in the same shape: what the crate is and what 
 on, its rules, its modules grouped by area, how the other crates use it, how to extend it and how
 it is tested.
 
-- **telepad-core** — the domain and I/O library: ssh collection and the remote script, parsers,
-  the SQLite stores, files / SFTP, the database client, the Portainer client, key formats,
+- **telepad-domain** — hosts, reports and settings as values, the rules about them and the parsers;
+  no I/O.
+- **telepad-core** — the I/O library: ssh collection and the remote script, the SQLite stores, files / SFTP, the database client, the Portainer client, key formats,
   self-update and everything OS-specific. Includes the path of one host collection through all
   crates.
 - **telepad-app** — the state and all behaviour (`State`, `Msg`, `Effect`, `update()`), the

@@ -271,7 +271,7 @@ fn hosts(p: &P<'_>) -> Vec<AnyElement> {
             .iter()
             .map(|&i| &m.hosts[i])
             .filter(|h| m.host_paused(h) != paused)
-            .map(|h| h.entry.alias.clone())
+            .map(|h| h.entry.alias.to_string())
             .collect();
         let (glyph, word) = if paused {
             (icons::PAUSE, "Pause")
@@ -298,7 +298,7 @@ fn hosts(p: &P<'_>) -> Vec<AnyElement> {
             let h = &m.hosts[i];
             vec![
                 if h.error.is_some() { "down" } else { "up" }.to_string(),
-                h.entry.alias.clone(),
+                h.entry.alias.to_string(),
                 ago(h.updated),
                 ping(h),
                 if m.host_paused(h) { "yes" } else { "no" }.to_string(),
@@ -332,7 +332,7 @@ fn hosts(p: &P<'_>) -> Vec<AnyElement> {
             0 => status_dot(p, h).into_any_element(),
             1 => div()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(h.entry.alias.clone())
+                .child(h.entry.alias.to_string())
                 .into_any_element(),
             2 if paused => label(icons::PAUSE, format!("paused · {}", ago(h.updated)))
                 .text_color(pal(p.cx).warning)
@@ -344,7 +344,7 @@ fn hosts(p: &P<'_>) -> Vec<AnyElement> {
                     (icons::PAUSE, "Pause")
                 };
                 let msg = Msg::PauseHosts {
-                    aliases: vec![h.entry.alias.clone()],
+                    aliases: vec![h.entry.alias.to_string()],
                     paused: !paused,
                 };
                 div()

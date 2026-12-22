@@ -693,11 +693,11 @@ fn stack_host(p: &P<'_>, s: &Shown, i: usize, at: &[usize], last: bool) -> Div {
         .child(host_link(p, i, "block"));
     if !s.name.is_empty() {
         let manager = r.docker.stack_manager(&cs);
-        let alias = &h.entry.alias;
+        let alias = h.entry.alias.as_str();
         let address = if h.entry.hostname.is_empty() {
             alias
         } else {
-            &h.entry.hostname
+            h.entry.hostname.as_str()
         };
         line = line
             .child(manager_text(p, &manager))
@@ -727,7 +727,7 @@ pub fn host_link(p: &P<'_>, i: usize, id: &'static str) -> AnyElement {
         .items_center()
         .gap_1()
         .child(
-            p.link((id, i), h.entry.alias.clone())
+            p.link((id, i), h.entry.alias.to_string())
                 .font_weight(FontWeight::SEMIBOLD)
                 .tooltip(|w, cx| Tooltip::new("Open this host").build(w, cx))
                 .on_click(p.send(Msg::Select(Some(i)))),

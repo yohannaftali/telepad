@@ -5,7 +5,7 @@
 use std::cmp::Ordering;
 
 use crate::pager::Pager;
-pub use telepad_core::table_export::{Format, PDF_ASK_ABOVE, TableData};
+pub use telepad_domain::table_export::{Format, PDF_ASK_ABOVE, TableData};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dir {

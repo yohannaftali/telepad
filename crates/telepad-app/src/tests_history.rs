@@ -3,15 +3,15 @@
 
 use std::time::Instant;
 
-use telepad_core::config::HostEntry;
-use telepad_core::db::{
+use telepad_domain::config::HostEntry;
+use telepad_domain::db::{
     DatabaseInfo, DbTarget, Engine, ResultSet, ServerInfo, Statement, TableRef,
 };
-use telepad_core::files::error::FileError;
-use telepad_core::files::ops::Report;
-use telepad_core::files::transfer::Item;
-use telepad_core::files::{Entry, Kind};
-use telepad_core::history::{Entry as LogEntry, Kind as LogKind, Outcome};
+use telepad_domain::files::error::FileError;
+use telepad_domain::files::ops::Report;
+use telepad_domain::files::transfer::Item;
+use telepad_domain::files::{Entry, Kind};
+use telepad_domain::history::{Entry as LogEntry, Kind as LogKind, Outcome};
 
 use crate::db::{AfterDdl, DbConfirm, DbEffect, DbMsg};
 use crate::files::{FmEffect, FmMsg, Mode, OpKind, Side};
@@ -22,16 +22,17 @@ fn state() -> State {
     update(
         &mut s,
         Msg::HostsLoaded {
+            refused: vec![],
             hosts: Ok(vec![
                 HostEntry {
                     id: Some(1),
                     hostname: "192.0.2.10".into(),
-                    ..HostEntry::new("web1")
+                    ..HostEntry::new("web1".parse().unwrap())
                 },
                 HostEntry {
                     id: Some(2),
                     hostname: "192.0.2.20".into(),
-                    ..HostEntry::new("dock1")
+                    ..HostEntry::new("dock1".parse().unwrap())
                 },
             ]),
             ssh_config_error: None,
@@ -337,7 +338,7 @@ fn db_connected(s: &mut State) -> u64 {
             saved_password: false,
         },
     );
-    s.drafts.db.get_mut(&id).unwrap().password = telepad_core::secret::Secret::new("pw");
+    s.drafts.db.get_mut(&id).unwrap().password = telepad_domain::secret::Secret::new("pw");
     db(s, DbMsg::Connect(id));
     db(
         s,

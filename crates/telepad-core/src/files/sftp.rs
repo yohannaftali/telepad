@@ -2,6 +2,8 @@
 //! `sftp-server` through the system OpenSSH client: `ssh -s <alias> sftp`.
 //! Same login, keys and config as every other Telepad connection.
 
+pub use telepad_domain::files::sftp::*;
+
 use std::io::{Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -551,7 +553,7 @@ impl Sftp {
                         if name == "." || name == ".." {
                             continue;
                         }
-                        out.push(Entry::from_sftp(name, &long, attrs));
+                        out.push(super::from_sftp(name, &long, attrs));
                     }
                 }
                 STATUS => match r.status() {
@@ -834,24 +836,6 @@ fn read_full(src: &mut dyn Read, buf: &mut [u8]) -> std::io::Result<usize> {
     Ok(n)
 }
 
-/// `dir/name` with exactly one slash (remote paths are always `/`).
-pub fn join(dir: &str, name: &str) -> String {
-    if dir.ends_with('/') {
-        format!("{dir}{name}")
-    } else {
-        format!("{dir}/{name}")
-    }
-}
-
-/// Parent of a remote path (`/` stays `/`).
-pub fn parent(path: &str) -> String {
-    let p = path.trim_end_matches('/');
-    match p.rfind('/') {
-        Some(0) | None => "/".into(),
-        Some(i) => p[..i].to_string(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -904,18 +888,9 @@ mod tests {
     }
 
     #[test]
-    fn remote_paths() {
-        assert_eq!(join("/home/ops", "a b.txt"), "/home/ops/a b.txt");
-        assert_eq!(join("/", "etc"), "/etc");
-        assert_eq!(parent("/home/ops/"), "/home");
-        assert_eq!(parent("/home"), "/");
-        assert_eq!(parent("/"), "/");
-    }
-
-    #[test]
     fn subsystem_args_put_the_alias_before_sftp() {
         let s = SshSettings::new(std::path::PathBuf::from("/tmp/telepad.ssh_config"));
-        let h = HostEntry::new("web1");
+        let h = HostEntry::new("web1".parse().unwrap());
         let a = sftp_args(&s, &h);
         assert_eq!(
             &a[a.len() - 3..],

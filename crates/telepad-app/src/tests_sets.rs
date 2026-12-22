@@ -3,9 +3,9 @@
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use telepad_core::config::{HostEntry, HostSet, SetKind};
-use telepad_core::store::UiPrefs;
-use telepad_core::update::UpdateConfig;
+use telepad_domain::config::{HostEntry, HostSet, SetKind};
+use telepad_domain::store::UiPrefs;
+use telepad_domain::update::UpdateConfig;
 
 use crate::sets::{self, StEffect, StMsg, members, stats};
 use crate::workspace::Win;
@@ -17,7 +17,7 @@ fn host(id: i64, alias: &str, group: &str, cluster: &str) -> HostEntry {
         hostname: format!("192.0.2.{id}"),
         group: group.into(),
         cluster: cluster.into(),
-        ..HostEntry::new(alias)
+        ..HostEntry::new(alias.parse().unwrap())
     }
 }
 
@@ -73,6 +73,7 @@ fn loaded(s: &mut State, now: Instant) {
     update(
         s,
         Msg::HostsLoaded {
+            refused: vec![],
             hosts: Ok(hosts()),
             ssh_config_error: None,
         },
@@ -344,6 +345,7 @@ fn a_new_group_keeps_the_host_report_and_reads_nothing_again() {
     let fx = update(
         &mut s,
         Msg::HostsLoaded {
+            refused: vec![],
             hosts: Ok(moved),
             ssh_config_error: None,
         },
@@ -383,6 +385,7 @@ fn group_pages_come_back_with_the_workspace() {
     update(
         &mut s2,
         Msg::HostsLoaded {
+            refused: vec![],
             hosts: Ok(hosts()),
             ssh_config_error: None,
         },
@@ -414,7 +417,7 @@ fn group_and_cluster_columns_sort_on_a_header_click_and_show_by_default() {
     let names = |s: &State| -> Vec<String> {
         overview_rows(&s.model, "", s.drafts.sort)
             .into_iter()
-            .map(|i| s.model.hosts[i].entry.alias.clone())
+            .map(|i| s.model.hosts[i].entry.alias.to_string())
             .collect()
     };
     update(&mut s, Msg::SortBy(SortKey::Group), now);

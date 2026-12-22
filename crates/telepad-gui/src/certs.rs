@@ -321,7 +321,7 @@ pub fn host_section(p: &P<'_>, h: &HostState) -> Vec<AnyElement> {
         .host(alias)
         .is_some_and(|x| x.running.contains(&Job::Certs));
     let mut line = wrap();
-    line = match s.certs.get(alias) {
+    line = match s.certs.get(alias.as_str()) {
         Some((r, at)) => line
             .child(format!(
                 "{} certificates · read {}",
@@ -345,7 +345,7 @@ pub fn host_section(p: &P<'_>, h: &HostState) -> Vec<AnyElement> {
             p.button("certs-read", icons::REFRESH, "Read now")
                 .disabled(h.entry.access != Access::Ssh || running)
                 .on_click(p.send(sc(ScMsg::RunJob {
-                    alias: alias.clone(),
+                    alias: alias.to_string(),
                     job: Job::Certs,
                 }))),
         )
@@ -355,7 +355,7 @@ pub fn host_section(p: &P<'_>, h: &HostState) -> Vec<AnyElement> {
                 .on_click(p.send(sc(ScMsg::CertOpen))),
         );
     let mut v = vec![line.into_any_element()];
-    if s.certs.contains_key(alias) {
+    if s.certs.contains_key(alias.as_str()) {
         let (empty, table) = table(p, Some(alias));
         v.extend(empty.map(IntoElement::into_any_element));
         v.push(table.into_any_element());
@@ -364,7 +364,7 @@ pub fn host_section(p: &P<'_>, h: &HostState) -> Vec<AnyElement> {
     let field = |n: usize| {
         let (alias, first) = (alias.clone(), now.clone());
         p.field(("cert-host", n), &now[n], move |d, text| {
-            let f = d.security.cert_host.entry(alias.clone());
+            let f = d.security.cert_host.entry(alias.to_string());
             f.or_insert_with(|| first.clone())[n] = text;
         })
     };
@@ -398,8 +398,10 @@ pub fn host_section(p: &P<'_>, h: &HostState) -> Vec<AnyElement> {
                     .on_click(move |_, _, cx| {
                         core.update(cx, |c, cx| {
                             let forms = &mut c.state.drafts.security.cert_host;
-                            forms.entry(name.clone()).or_insert_with(|| first.clone());
-                            c.send(sc(ScMsg::CertHostSave(name.clone())), cx);
+                            forms
+                                .entry(name.to_string())
+                                .or_insert_with(|| first.clone());
+                            c.send(sc(ScMsg::CertHostSave(name.to_string())), cx);
                         });
                     }),
             ),

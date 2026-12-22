@@ -25,11 +25,12 @@ IP addresses and anything private before posting.** Security problems: see
    - views only read the model and send messages; `update()` in `telepad-app` is the only
      place state changes (with a test), and `telepad-runtime` is the only place that does I/O;
    - the UI thread never runs ssh or network calls;
+   - values, rules and parsers in `telepad-domain` (no I/O), what reads or writes in `telepad-core`;
    - OS-specific code only in `crates/telepad-core/src/platform.rs`;
    - no `unwrap()`/`expect()` on anything that depends on a host, the config or the network.
 3. A new metric is a new `===SECTION===` in `crates/telepad-core/src/script.sh` (POSIX `sh`,
-   BusyBox-safe, every command guarded) + a parser in `crates/telepad-core/src/parse.rs` + a
-   fixture test in `crates/telepad-core/tests/fixtures/` + its place in a view under
+   BusyBox-safe, every command guarded) + a parser in `crates/telepad-domain/src/parse.rs` + a
+   fixture test in `crates/telepad-domain/tests/fixtures/` + its place in a view under
    `crates/telepad-gui/src/views/`.
 4. Use documentation addresses (`192.0.2.0/24`, `198.51.100.0/24`) and made-up host
    names in tests and fixtures, never real inventory.

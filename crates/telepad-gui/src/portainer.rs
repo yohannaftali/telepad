@@ -305,7 +305,7 @@ pub fn server_page(p: &P<'_>, id: PtPageId) -> AnyElement {
         .or_else(|| envs.first().map(|e| e.id));
     let env = envs.iter().find(|e| Some(e.id) == chosen);
     let env_host_alias =
-        |e: &Environment| env_host(e, &row.p.alias, &hosts).map(|h| h.alias.clone());
+        |e: &Environment| env_host(e, &row.p.alias, &hosts).map(|h| h.alias.to_string());
     let stacks: Vec<Stack> = snap
         .stacks
         .iter()
@@ -724,7 +724,7 @@ fn stack_header(p: &P<'_>, e: &StackEditor) -> [Div; 2] {
         .and_then(|d| d.environments.iter().find(|x| x.id == e.env_id));
     let host = row
         .zip(env)
-        .and_then(|(r, env)| env_host(env, &r.p.alias, &hosts).map(|h| h.alias.clone()));
+        .and_then(|(r, env)| env_host(env, &r.p.alias, &hosts).map(|h| h.alias.to_string()));
     let base = row.and_then(|r| web_url(p, r));
     let busy = e.busy.is_some();
     let what = wrap()
@@ -1352,9 +1352,9 @@ fn form(p: &P<'_>, f: &PtForm) -> Dialog {
             .iter()
             .filter(|h| !found.iter().any(|(a, _, _)| *a == h.entry.alias))
             .map(|h| {
-                let a = h.entry.alias.clone();
+                let a = h.entry.alias.to_string();
                 Item::edit(p, &a.clone(), f.alias == a, move |d| {
-                    on_form(d, |f| f.alias = a.clone());
+                    on_form(d, |f| f.alias = a.to_string());
                 })
             }),
     );

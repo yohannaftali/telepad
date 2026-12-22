@@ -2,11 +2,11 @@
 
 use std::time::Instant;
 
-use telepad_core::config::HostEntry;
-use telepad_core::portainer::{Environment, Portainer, ReadError, Snapshot};
-use telepad_core::secret::Secret;
-use telepad_core::store::UiPrefs;
-use telepad_core::update::UpdateConfig;
+use telepad_domain::config::HostEntry;
+use telepad_domain::portainer::{Environment, Portainer, ReadError, Snapshot};
+use telepad_domain::secret::Secret;
+use telepad_domain::store::UiPrefs;
+use telepad_domain::update::UpdateConfig;
 
 use crate::portainer::{PtEffect, PtMsg, PtStatus};
 use crate::workspace::Win;
@@ -16,7 +16,7 @@ fn host(id: i64, alias: &str) -> HostEntry {
     HostEntry {
         id: Some(id),
         hostname: format!("192.0.2.{id}"),
-        ..HostEntry::new(alias)
+        ..HostEntry::new(alias.parse().unwrap())
     }
 }
 
@@ -55,6 +55,7 @@ fn started(now: Instant, layout: &str) -> State {
     update(
         &mut s,
         Msg::HostsLoaded {
+            refused: vec![],
             hosts: Ok(vec![host(1, "docker1"), host(2, "docker2")]),
             ssh_config_error: None,
         },
@@ -334,7 +335,7 @@ fn the_form_checks_its_fields_and_saves_the_token_apart() {
 
 fn with_stack() -> Snapshot {
     let mut s = snapshot();
-    s.stacks.push(telepad_core::portainer::Stack {
+    s.stacks.push(telepad_domain::portainer::Stack {
         id: 11,
         name: "shop".into(),
         kind: 2,
@@ -356,7 +357,7 @@ fn page_with_stack(s: &mut State) -> crate::portainer::PtPageId {
 fn stack_actions_ask_first_and_read_again_after() {
     // #173, from the Portainer page and from a Stack page (#176).
     use crate::portainer::{Origin, StackTab};
-    use telepad_core::portainer::{Action, ContainerOp};
+    use telepad_domain::portainer::{Action, ContainerOp};
     let mut s = started(Instant::now(), "");
     let page = page_with_stack(&mut s);
     // A single click only selects; the Stack page lists the containers.
@@ -586,7 +587,7 @@ fn a_host_page_opens_the_stack_in_the_portainer_that_manages_it() {
 #[test]
 fn the_stack_editor_reviews_updates_and_handles_a_changed_stack() {
     // #173
-    use telepad_core::portainer::{EnvVar, StackDetail};
+    use telepad_domain::portainer::{EnvVar, StackDetail};
     let mut s = started(Instant::now(), "");
     let _page = page_with_stack(&mut s);
     let fx = pt(
@@ -762,7 +763,7 @@ fn the_stack_editor_reviews_updates_and_handles_a_changed_stack() {
 #[test]
 fn variables_open_as_their_own_page_and_come_from_a_file_or_paste() {
     // #173: the Variables page, .env import and paste.
-    use telepad_core::portainer::{EnvVar, StackDetail};
+    use telepad_domain::portainer::{EnvVar, StackDetail};
     let mut s = started(Instant::now(), "");
     let _page = page_with_stack(&mut s);
     pt(

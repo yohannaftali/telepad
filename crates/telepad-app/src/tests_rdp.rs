@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use telepad_core::config::{Access, HostEntry};
-use telepad_core::rdp::{RdpSettings, Screen};
+use telepad_domain::config::{Access, HostEntry};
+use telepad_domain::rdp::{RdpSettings, Screen};
 
 use crate::{Effect, Msg, State, update};
 
@@ -14,18 +14,19 @@ fn state() -> State {
     update(
         &mut s,
         Msg::HostsLoaded {
+            refused: vec![],
             hosts: Ok(vec![
                 HostEntry {
                     id: Some(1),
                     hostname: "198.51.100.7".into(),
                     access: Access::Rdp,
                     port: 3389,
-                    ..HostEntry::new("win1")
+                    ..HostEntry::new("win1".parse().unwrap())
                 },
                 HostEntry {
                     id: Some(2),
                     hostname: "192.0.2.10".into(),
-                    ..HostEntry::new("web1")
+                    ..HostEntry::new("web1".parse().unwrap())
                 },
             ]),
             ssh_config_error: None,

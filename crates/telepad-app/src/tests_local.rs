@@ -2,10 +2,10 @@
 
 use std::time::{Duration, Instant};
 
-use telepad_core::config::{HostEntry, LOCAL_ALIAS};
-use telepad_core::db::{DbTarget, Engine};
-use telepad_core::files::{Entry, Kind, local_join};
-use telepad_core::model::HostReport;
+use telepad_domain::config::{HostEntry, LOCAL_ALIAS};
+use telepad_domain::db::{DbTarget, Engine};
+use telepad_domain::files::{Entry, Kind, local_join};
+use telepad_domain::model::HostReport;
 
 use crate::files::{FmEffect, FmMsg, Mode, Side};
 use crate::workspace::{Win, WsMsg};
@@ -16,10 +16,11 @@ fn state() -> State {
     update(
         &mut s,
         Msg::HostsLoaded {
+            refused: vec![],
             hosts: Ok(vec![HostEntry {
                 id: Some(1),
                 hostname: "192.0.2.10".into(),
-                ..HostEntry::new("web1")
+                ..HostEntry::new("web1".parse().unwrap())
             }]),
             ssh_config_error: None,
         },
@@ -243,7 +244,7 @@ fn slow_of(fx: &[Effect]) -> Option<bool> {
 #[test]
 fn slow_facts_are_read_at_the_slow_interval_and_kept_between() {
     // #211: Windows Update and installed programs only on slow reads.
-    use telepad_core::model::App;
+    use telepad_domain::model::App;
     let mut s = state();
     let t0 = Instant::now();
     update(&mut s, Msg::Ws(WsMsg::Open(Win::MyComputer)), t0);
@@ -304,7 +305,7 @@ fn slow_facts_are_read_at_the_slow_interval_and_kept_between() {
 fn windows_security_problems_become_a_flag() {
     // #211
     use crate::table::{FlagKind, Severity};
-    use telepad_core::model::{Antivirus, FirewallProfile, Security};
+    use telepad_domain::model::{Antivirus, FirewallProfile, Security};
     let mut r = *report();
     r.security = Some(Security {
         antivirus: vec![Antivirus {

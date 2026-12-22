@@ -1,5 +1,8 @@
 //! Everything OS-specific lives here.
 
+pub use telepad_domain::rdp::RDP_CREDENTIALS;
+pub use telepad_domain::shell::shell_quote;
+
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -358,21 +361,6 @@ pub fn reveal(path: &std::path::Path) -> Result<(), String> {
         .map_err(|e| format!("cannot show {}: {e}", path.display()))
 }
 
-#[cfg(test)]
-mod open_tests {
-    #[test]
-    fn programs_and_scripts_are_never_opened() {
-        for p in ["a.EXE", "run.ps1", "x.sh", "Setup.msi", "y.lnk"] {
-            assert!(
-                super::open_refused(std::path::Path::new(p)).is_some(),
-                "{p}"
-            );
-        }
-        assert!(super::open_refused(std::path::Path::new("photo.png")).is_none());
-        assert!(super::open_file(std::path::Path::new("missing-file.txt")).is_err());
-    }
-}
-
 /// Per-user data folder for an installed Telepad: `%APPDATA%\Telepad` on Windows,
 /// `~/Library/Application Support/Telepad` on macOS, `$XDG_DATA_HOME/telepad`
 /// (or `~/.local/share/telepad`) elsewhere.
@@ -467,18 +455,6 @@ pub fn hide_console(cmd: &mut Command) {
     }
     #[cfg(not(target_os = "windows"))]
     let _ = cmd;
-}
-
-/// POSIX-shell quoting for display and for terminals that need a command string.
-pub fn shell_quote(s: &str) -> String {
-    if !s.is_empty()
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || "-_./:@=~+,".contains(c))
-    {
-        s.to_string()
-    } else {
-        format!("'{}'", s.replace('\'', r"'\''"))
-    }
 }
 
 pub fn command_line(program: &std::path::Path, args: &[String]) -> String {
@@ -675,12 +651,6 @@ pub fn open_rdp_with(
         Ok(Vec::new())
     }
 }
-
-/// Remote Desktop passwords in Windows Credential Manager (#108): the
-/// `TERMSRV/<address>` domain credential mstsc uses. Telepad writes, checks
-/// and deletes it through the Win32 credential API; it never reads the
-/// password back. Other systems: not available (their clients keep their own).
-pub const RDP_CREDENTIALS: bool = cfg!(target_os = "windows");
 
 /// `TERMSRV/<host>` for an address (`host`, `host:port`, `[v6]:port`).
 pub fn rdp_credential_target(address: &str) -> String {
@@ -1005,117 +975,6 @@ pub fn opengl_without_a_graphics_driver(better: impl FnOnce() -> bool) {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_ping_replies_and_ignores_unreachable() {
-        assert_eq!(
-            parse_ping("Reply from 198.51.100.5: bytes=32 time<1ms TTL=127"),
-            Some(0.5)
-        );
-        assert_eq!(
-            parse_ping("Reply from 10.0.0.1: bytes=32 time=12ms TTL=64"),
-            Some(12.0)
-        );
-        assert_eq!(
-            parse_ping("64 bytes from 10.0.0.1: icmp_seq=1 ttl=64 time=0.531 ms"),
-            Some(0.531)
-        );
-        assert_eq!(
-            parse_ping("Balasan dari 10.0.0.1: byte=32 waktu=3ms TTL=64"),
-            Some(0.0)
-        );
-        assert_eq!(
-            parse_ping("Reply from 198.51.100.1: Destination host unreachable."),
-            None
-        );
-        assert_eq!(parse_ping("Request timed out."), None);
-        assert_eq!(ping("-n", std::time::Duration::from_secs(1)), None);
-    }
-
-    #[test]
-    fn quotes_only_when_needed() {
-        assert_eq!(shell_quote("git"), "git");
-        assert_eq!(
-            shell_quote("C:\\Users\\IT\\config"),
-            "'C:\\Users\\IT\\config'"
-        );
-        assert_eq!(shell_quote("a b'c"), "'a b'\\''c'");
-    }
-
-    #[test]
-    fn finds_the_app_bundle_of_an_executable() {
-        let b = app_bundle_of(std::path::Path::new(
-            "/Applications/Telepad.app/Contents/MacOS/telepad",
-        ));
-        assert_eq!(b, Some(PathBuf::from("/Applications/Telepad.app")));
-        assert_eq!(
-            app_bundle_of(std::path::Path::new("/opt/telepad/telepad")),
-            None
-        );
-        assert_eq!(
-            app_bundle_of(std::path::Path::new("/x/Contents/MacOS/telepad")),
-            None
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn make_executable_sets_execute_bits() {
-        use std::os::unix::fs::PermissionsExt;
-        let p = std::env::temp_dir().join(format!("telepad-x-{}", std::process::id()));
-        std::fs::write(
-            &p,
-            b"#!/bin/sh
-",
-        )
-        .unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
-        make_executable(&p).unwrap();
-        let mode = std::fs::metadata(&p).unwrap().permissions().mode() & 0o777;
-        std::fs::remove_file(&p).ok();
-        assert_eq!(mode, 0o755);
-    }
-
-    #[test]
-    fn rdp_credential_targets_drop_the_port() {
-        assert_eq!(
-            super::rdp_credential_target("198.51.100.20"),
-            "TERMSRV/198.51.100.20"
-        );
-        assert_eq!(
-            super::rdp_credential_target("win1.example:3390"),
-            "TERMSRV/win1.example"
-        );
-        assert_eq!(
-            super::rdp_credential_target("[2001:db8::5]:3389"),
-            "TERMSRV/[2001:db8::5]"
-        );
-        assert_eq!(
-            super::rdp_credential_target("2001:db8::5"),
-            "TERMSRV/2001:db8::5"
-        );
-    }
-
-    /// Writes, checks and deletes a real credential for a documentation
-    /// address: run with `TELEPAD_TEST_CREDMAN=1` (Windows).
-    #[test]
-    fn rdp_credential_round_trip() {
-        if std::env::var_os("TELEPAD_TEST_CREDMAN").is_none() || !super::RDP_CREDENTIALS {
-            return;
-        }
-        let a = "192.0.2.199";
-        let _ = super::forget_rdp_credential(a);
-        assert!(!super::rdp_credential_saved(a));
-        super::save_rdp_credential(a, "LAB\\ops", "not-a-real-password").unwrap();
-        assert!(super::rdp_credential_saved(a));
-        super::forget_rdp_credential(a).unwrap();
-        assert!(!super::rdp_credential_saved(a));
-    }
-}
-
 /// Which storage property [`storage_property`] asks for (#196).
 #[cfg(target_os = "windows")]
 #[derive(Debug, Clone, Copy)]
@@ -1192,4 +1051,121 @@ pub fn storage_property(drive: u32, property: StorageProperty) -> Option<Vec<u8>
     }
     buf.truncate(usize::try_from(got).unwrap_or(0));
     Some(buf)
+}
+
+#[cfg(test)]
+mod open_tests {
+
+    #[test]
+    fn programs_and_scripts_are_never_opened() {
+        for p in ["a.EXE", "run.ps1", "x.sh", "Setup.msi", "y.lnk"] {
+            assert!(
+                super::open_refused(std::path::Path::new(p)).is_some(),
+                "{p}"
+            );
+        }
+        assert!(super::open_refused(std::path::Path::new("photo.png")).is_none());
+        assert!(super::open_file(std::path::Path::new("missing-file.txt")).is_err());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_ping_replies_and_ignores_unreachable() {
+        assert_eq!(
+            parse_ping("Reply from 198.51.100.5: bytes=32 time<1ms TTL=127"),
+            Some(0.5)
+        );
+        assert_eq!(
+            parse_ping("Reply from 10.0.0.1: bytes=32 time=12ms TTL=64"),
+            Some(12.0)
+        );
+        assert_eq!(
+            parse_ping("64 bytes from 10.0.0.1: icmp_seq=1 ttl=64 time=0.531 ms"),
+            Some(0.531)
+        );
+        assert_eq!(
+            parse_ping("Balasan dari 10.0.0.1: byte=32 waktu=3ms TTL=64"),
+            Some(0.0)
+        );
+        assert_eq!(
+            parse_ping("Reply from 198.51.100.1: Destination host unreachable."),
+            None
+        );
+        assert_eq!(parse_ping("Request timed out."), None);
+        assert_eq!(ping("-n", std::time::Duration::from_secs(1)), None);
+    }
+
+    #[test]
+    fn finds_the_app_bundle_of_an_executable() {
+        let b = app_bundle_of(std::path::Path::new(
+            "/Applications/Telepad.app/Contents/MacOS/telepad",
+        ));
+        assert_eq!(b, Some(PathBuf::from("/Applications/Telepad.app")));
+        assert_eq!(
+            app_bundle_of(std::path::Path::new("/opt/telepad/telepad")),
+            None
+        );
+        assert_eq!(
+            app_bundle_of(std::path::Path::new("/x/Contents/MacOS/telepad")),
+            None
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn make_executable_sets_execute_bits() {
+        use std::os::unix::fs::PermissionsExt;
+        let p = std::env::temp_dir().join(format!("telepad-x-{}", std::process::id()));
+        std::fs::write(
+            &p,
+            b"#!/bin/sh
+",
+        )
+        .unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
+        make_executable(&p).unwrap();
+        let mode = std::fs::metadata(&p).unwrap().permissions().mode() & 0o777;
+        std::fs::remove_file(&p).ok();
+        assert_eq!(mode, 0o755);
+    }
+
+    #[test]
+    fn rdp_credential_targets_drop_the_port() {
+        assert_eq!(
+            super::rdp_credential_target("198.51.100.20"),
+            "TERMSRV/198.51.100.20"
+        );
+        assert_eq!(
+            super::rdp_credential_target("win1.example:3390"),
+            "TERMSRV/win1.example"
+        );
+        assert_eq!(
+            super::rdp_credential_target("[2001:db8::5]:3389"),
+            "TERMSRV/[2001:db8::5]"
+        );
+        assert_eq!(
+            super::rdp_credential_target("2001:db8::5"),
+            "TERMSRV/2001:db8::5"
+        );
+    }
+
+    /// Writes, checks and deletes a real credential for a documentation
+    /// address: run with `TELEPAD_TEST_CREDMAN=1` (Windows).
+    #[test]
+    fn rdp_credential_round_trip() {
+        if std::env::var_os("TELEPAD_TEST_CREDMAN").is_none() || !super::RDP_CREDENTIALS {
+            return;
+        }
+        let a = "192.0.2.199";
+        let _ = super::forget_rdp_credential(a);
+        assert!(!super::rdp_credential_saved(a));
+        super::save_rdp_credential(a, "LAB\\ops", "not-a-real-password").unwrap();
+        assert!(super::rdp_credential_saved(a));
+        super::forget_rdp_credential(a).unwrap();
+        assert!(!super::rdp_credential_saved(a));
+    }
 }

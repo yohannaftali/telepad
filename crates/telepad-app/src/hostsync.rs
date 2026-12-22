@@ -3,9 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use telepad_core::config::{Access, HostEntry};
-use telepad_core::hostsync::{self, ConfigChange, ConfigFile, Row, RowState};
-use telepad_core::store;
+use telepad_domain::config::{Access, HostEntry};
+use telepad_domain::hostsync::{self, ConfigChange, ConfigFile, Row, RowState};
+use telepad_domain::store;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
@@ -97,11 +97,17 @@ pub struct HostForm {
 
 impl HostForm {
     fn from_entry(side: Side, h: Option<&HostEntry>) -> Self {
-        let h = h.cloned().unwrap_or_else(|| HostEntry::new(""));
+        let Some(h) = h else {
+            return Self {
+                side: Some(side),
+                port: Access::Ssh.default_port().to_string(),
+                ..Default::default()
+            };
+        };
         Self {
             side: Some(side),
-            original: (!h.alias.is_empty()).then(|| h.alias.clone()),
-            alias: h.alias.clone(),
+            original: Some(h.alias.to_string()),
+            alias: h.alias.to_string(),
             hostname: h.hostname.clone(),
             user: h.user.clone(),
             port: h.port.to_string(),
@@ -125,7 +131,7 @@ impl HostForm {
         let id = self.identity_file.trim();
         let h = HostEntry {
             id: None,
-            alias: self.alias.trim().to_string(),
+            alias: self.alias.trim().parse()?,
             hostname: self.hostname.trim().to_string(),
             user: self.user.trim().to_string(),
             port,
@@ -220,7 +226,7 @@ pub enum HsEffect {
 fn effective_telepad(db: &[HostEntry], hs: &HostSync) -> Vec<HostEntry> {
     let mut out: Vec<HostEntry> = Vec::new();
     for h in db {
-        match hs.telepad.get(&h.alias) {
+        match hs.telepad.get(h.alias.as_str()) {
             Some(Pending::Delete) => {}
             Some(Pending::Upsert(n)) => out.push(HostEntry {
                 id: h.id,
@@ -279,7 +285,7 @@ pub fn refresh(hs: &mut HostSync, db: &[HostEntry]) {
         .rows
         .iter()
         .filter(|r| r.state == RowState::Different)
-        .map(|r| r.alias.clone())
+        .map(|r| r.alias.to_string())
         .collect();
     hs.conflicts.retain(|a| still.contains(a));
 }
@@ -339,7 +345,7 @@ fn plan(hs: &HostSync, db: &[HostEntry]) -> Result<(Preview, Vec<HostEntry>, Vec
     let mut lines = Vec::new();
     let mut aliases: BTreeSet<String> = BTreeSet::new();
     for h in effective_telepad(db, hs) {
-        if !aliases.insert(h.alias.clone()) {
+        if !aliases.insert(h.alias.to_string()) {
             return Err(format!("Two Telepad hosts would be called {}", h.alias));
         }
     }
@@ -596,14 +602,14 @@ pub fn update(
                                 .map(|(k, _)| k.clone())
                                 .or_else(|| Some(o.clone()))
                         })
-                        .unwrap_or_else(|| entry.alias.clone());
+                        .unwrap_or_else(|| entry.alias.to_string());
                     hs.telepad.insert(key, Pending::Upsert(Box::new(entry)));
                 }
                 Side::Config => {
                     if hs
                         .file
                         .as_ref()
-                        .is_some_and(|f| f.shared_aliases().contains(&entry.alias))
+                        .is_some_and(|f| f.shared_aliases().contains(entry.alias.as_str()))
                     {
                         form.error = Some(format!(
                             "{} is on a shared Host line in the config; change it there by hand",
@@ -623,7 +629,7 @@ pub fn update(
                         }
                     }
                     hs.config
-                        .insert(entry.alias.clone(), Pending::Upsert(Box::new(entry)));
+                        .insert(entry.alias.to_string(), Pending::Upsert(Box::new(entry)));
                 }
             }
             d.form = None;

@@ -306,7 +306,7 @@ fn shown<'a>(p: &P<'a>, s: &'a HostSync) -> Vec<&'a Row> {
 fn select_all(p: &P<'_>, rows: &[&Row]) -> Checkbox {
     let chosen = &p.d.host_sync.selected;
     let all = !rows.is_empty() && rows.iter().all(|r| chosen.contains(&r.alias));
-    let names: Vec<String> = rows.iter().map(|r| r.alias.clone()).collect();
+    let names: Vec<String> = rows.iter().map(|r| r.alias.to_string()).collect();
     Checkbox::new("hs-all")
         .label(format!("Select all {} shown", rows.len()))
         .checked(all)
@@ -509,7 +509,7 @@ fn side_cell(
         .child(
             div()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(h.alias.clone())
+                .child(h.alias.to_string())
                 .when(changes, |d| d.text_color(c.info)),
         )
         .child(
@@ -539,11 +539,11 @@ fn side_cell(
     }
     let edit = hs(HsMsg::Edit {
         side,
-        alias: h.alias.clone(),
+        alias: h.alias.to_string(),
     });
     let delete = hs(HsMsg::Delete {
         side,
-        aliases: vec![h.alias.clone()],
+        aliases: vec![h.alias.to_string()],
     });
     line.child(
         tool(ElementId::from((key, row * 2)), icons::EDIT, "Edit")

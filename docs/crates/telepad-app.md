@@ -5,7 +5,7 @@ Model–View–Update (MVU) style. No GUI toolkit, no I/O: it can be tested comp
 window, a network or a disk.
 
 [Back to the developer guide](../DEVELOPER_GUIDE.md#crates) · other crates:
-[telepad-core](telepad-core.md) · [telepad-gui](telepad-gui.md) · [telepad-check](telepad-check.md) ·
+[telepad-domain](telepad-domain.md) · [telepad-core](telepad-core.md) · [telepad-gui](telepad-gui.md) · [telepad-check](telepad-check.md) ·
 outside libraries: [DEPENDENCIES.md](../DEPENDENCIES.md)
 
 ## At a glance
@@ -14,7 +14,7 @@ outside libraries: [DEPENDENCIES.md](../DEPENDENCIES.md)
 |---|---|
 | Kind | library (`telepad_app`) |
 | Used by | [`telepad-runtime`](telepad-runtime.md), [`telepad-gui`](telepad-gui.md) |
-| Depends on | [`telepad-core`](telepad-core.md) only — **no outside libraries at all** |
+| Depends on | [`telepad-domain`](telepad-domain.md) only — **no outside libraries at all**, checked by `telepad-domain/tests/boundary.rs` |
 | Size | ~26 000 lines, about half of them behaviour tests |
 | Tests | `cargo test -p telepad-app` |
 

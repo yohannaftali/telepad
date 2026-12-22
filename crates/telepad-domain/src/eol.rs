@@ -146,14 +146,6 @@ pub fn iso_from_days(z: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-/// This computer's date (UTC), as the remote script's `date +%F` gives it.
-pub fn today() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
-    iso_from_days(secs.div_euclid(86_400))
-}
-
 /// Support status of a release on the host's `today`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Support {

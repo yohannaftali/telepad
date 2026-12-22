@@ -47,6 +47,10 @@ It uses the same `telepad.db`, generated `telepad.ssh_config` and ssh settings a
 
 Common options: `--db <telepad.db>`, `--config <ssh config>`, `-h` / `--help`.
 
+`--json` prints the types of `src/json.rs`, not the model itself (#302): each names every field of its
+model type, so a new or renamed field does not compile until it is decided what the output says, and
+`tests/fixtures/report.json` holds the text as it was before these types existed.
+
 ## Exit codes
 
 | Code | Meaning |

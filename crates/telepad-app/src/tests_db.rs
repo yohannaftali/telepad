@@ -2,13 +2,13 @@
 
 use std::time::Instant;
 
-use telepad_core::config::HostEntry;
-use telepad_core::db::ddl::ColumnEdit;
-use telepad_core::db::{
+use telepad_domain::config::HostEntry;
+use telepad_domain::db::ddl::ColumnEdit;
+use telepad_domain::db::{
     Cell, Column, DatabaseInfo, DbTarget, Engine, Grid, Index, IndexKind, Profile, ResultSet,
     ServerInfo, TableInfo, TableKind, TableRef, TableSummary,
 };
-use telepad_core::model::{Container, HostReport};
+use telepad_domain::model::{Container, HostReport};
 
 use crate::db::*;
 use crate::{Effect, Msg, State, update};
@@ -29,10 +29,11 @@ fn state() -> State {
     update(
         &mut s,
         Msg::HostsLoaded {
+            refused: vec![],
             hosts: Ok(vec![HostEntry {
                 id: Some(1),
                 hostname: "192.0.2.1".into(),
-                ..HostEntry::new("dock1")
+                ..HostEntry::new("dock1".parse().unwrap())
             }]),
             ssh_config_error: None,
         },
@@ -85,7 +86,7 @@ fn connected(s: &mut State, engine: Engine, databases: &[&str]) -> DbId {
             saved_password: false,
         },
     );
-    draft(s).password = telepad_core::secret::Secret::new("pw");
+    draft(s).password = telepad_domain::secret::Secret::new("pw");
     send(s, DbMsg::Connect(id));
     send(
         s,
@@ -265,7 +266,7 @@ fn open_loads_the_saved_connection_and_connect_sends_the_login_once() {
     assert_eq!(session(&s).status, DbStatus::Login);
     assert!(session(&s).error.as_deref().unwrap().contains("1045"));
 
-    draft(&mut s).password = telepad_core::secret::Secret::new("secret");
+    draft(&mut s).password = telepad_domain::secret::Secret::new("secret");
     let fx = send(&mut s, DbMsg::Connect(id));
     match &fx[..] {
         [
@@ -704,7 +705,7 @@ fn delimiter_dumps_run_as_their_statements() {
 
     // Run current statement (#243): the block the cursor is in, sent whole.
     let at = dump.find("DECLARE").unwrap();
-    let r = telepad_core::db::sql::statement_at(Engine::MySql, dump, at).unwrap();
+    let r = telepad_domain::db::sql::statement_at(Engine::MySql, dump, at).unwrap();
     let fx = send(
         &mut s,
         DbMsg::QueryRunOne {
@@ -1051,7 +1052,7 @@ fn databases_of_a_host_come_from_containers_and_listeners() {
         networks: vec![("shop_default".into(), "172.18.0.5".into())],
         ..Default::default()
     });
-    r.listeners.push(telepad_core::model::Listener {
+    r.listeners.push(telepad_domain::model::Listener {
         proto: "tcp".into(),
         address: "127.0.0.1".into(),
         port: 5432,
@@ -1190,7 +1191,7 @@ fn opening_a_table_loads_its_hidden_columns() {
 #[test]
 fn export_takes_the_shown_columns_and_the_chosen_rows() {
     // #139
-    use telepad_core::db::io::{Format, Scope};
+    use telepad_domain::db::io::{Format, Scope};
     let mut s = state();
     let id = open_items(&mut s, true);
     send(
@@ -1230,7 +1231,7 @@ fn export_takes_the_shown_columns_and_the_chosen_rows() {
         &mut s,
         DbMsg::Exported {
             id,
-            result: Err(telepad_core::db::JobError::NoFile),
+            result: Err(telepad_domain::db::JobError::NoFile),
         },
     );
     assert!(fx.is_empty() && session(&s).exporting.is_none());
@@ -1241,7 +1242,7 @@ fn export_takes_the_shown_columns_and_the_chosen_rows() {
         &mut s,
         Msg::Db(DbMsg::Exported {
             id,
-            result: Ok(telepad_core::db::io::ExportDone {
+            result: Ok(telepad_domain::db::io::ExportDone {
                 rows: 2,
                 file: "items.csv".into(),
                 ..Default::default()
@@ -1259,7 +1260,7 @@ fn export_takes_the_shown_columns_and_the_chosen_rows() {
 
 #[test]
 fn import_maps_columns_previews_and_runs_in_one_job() {
-    use telepad_core::db::io::{Format, ImportFile};
+    use telepad_domain::db::io::{Format, ImportFile};
     let mut s = state();
     let id = open_items(&mut s, true);
     let fx = send(&mut s, DbMsg::ImportOpen(id));
@@ -1309,7 +1310,7 @@ fn import_maps_columns_previews_and_runs_in_one_job() {
         Instant::now(),
     );
     assert!(fx.iter().any(|e| matches!(e, Effect::Db(DbEffect::Log(l))
-        if l.outcome == telepad_core::history::Outcome::RolledBack)));
+        if l.outcome == telepad_domain::history::Outcome::RolledBack)));
     assert!(session(&s).import.is_some());
     assert!(session(&s).error.as_deref().unwrap().contains("Row 2"));
     // Done: the dialog closes and the page reloads.
@@ -1321,7 +1322,7 @@ fn import_maps_columns_previews_and_runs_in_one_job() {
 
 #[test]
 fn import_is_refused_on_read_only_connections_and_without_a_map() {
-    use telepad_core::db::io::{Format, ImportFile};
+    use telepad_domain::db::io::{Format, ImportFile};
     let mut s = state();
     let id = open_items(&mut s, true);
     s.model.db[0].read_only = true;
@@ -1471,7 +1472,7 @@ fn all_effects(s: &mut State, m: DbMsg) -> Vec<DbEffect> {
         .collect()
 }
 
-fn logged(fx: &[DbEffect]) -> Vec<telepad_core::history::Entry> {
+fn logged(fx: &[DbEffect]) -> Vec<telepad_domain::history::Entry> {
     fx.iter()
         .filter_map(|e| match e {
             DbEffect::Log(e) => Some(e.clone()),
@@ -1510,8 +1511,8 @@ fn shop_tables(s: &mut State, id: DbId) {
 
 #[test]
 fn table_export_can_be_compressed() {
-    use telepad_core::db::compress::Compression;
-    use telepad_core::db::io::{ExportDone, Format};
+    use telepad_domain::db::compress::Compression;
+    use telepad_domain::db::io::{ExportDone, Format};
     let mut s = state();
     let id = open_items(&mut s, true);
     send(
@@ -1556,7 +1557,7 @@ fn table_export_can_be_compressed() {
 
 #[test]
 fn export_database_picks_tables_and_runs_on_read_only_too() {
-    use telepad_core::db::dump::{DumpDone, DumpProgress};
+    use telepad_domain::db::dump::{DumpDone, DumpProgress};
     let mut s = state();
     let id = connected(&mut s, Engine::MySql, &["shop"]);
     // Read-only does not stop a dump: it only reads.
@@ -1674,17 +1675,17 @@ fn export_database_picks_tables_and_runs_on_read_only_too() {
         DbMsg::Dumped {
             id,
             database: "shop".into(),
-            result: Err(telepad_core::db::JobError::Cancelled),
+            result: Err(telepad_domain::db::JobError::Cancelled),
         },
     );
     assert_eq!(
         logged(&fx)[0].outcome,
-        telepad_core::history::Outcome::Cancelled
+        telepad_domain::history::Outcome::Cancelled
     );
 }
 
 fn sql_file(text: &str) -> crate::db_dump::SqlFile {
-    let plan = telepad_core::db::restore::plan(Engine::MySql, text);
+    let plan = telepad_domain::db::restore::plan(Engine::MySql, text);
     crate::db_dump::SqlFile {
         name: "shop.sql.gz".into(),
         inner: "shop.sql".into(),
@@ -1697,7 +1698,7 @@ fn sql_file(text: &str) -> crate::db_dump::SqlFile {
 
 #[test]
 fn run_sql_file_needs_the_name_typed_and_never_runs_on_read_only() {
-    use telepad_core::db::restore::{Failure, RunDone};
+    use telepad_domain::db::restore::{Failure, RunDone};
     let mut s = state();
     let id = connected(&mut s, Engine::MySql, &["shop"]);
     let fx = send(
@@ -1793,7 +1794,7 @@ fn run_sql_file_needs_the_name_typed_and_never_runs_on_read_only() {
             .contains("1 of 2 statement(s) ran, 1 failed")
     );
     let log = logged(&fx);
-    assert_eq!(log[0].outcome, telepad_core::history::Outcome::Failed);
+    assert_eq!(log[0].outcome, telepad_domain::history::Outcome::Failed);
     assert!(log[0].title.starts_with("Run SQL file shop.sql.gz:"));
     assert!(log[0].detail.contains("line 3"));
     assert!(

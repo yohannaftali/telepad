@@ -6,12 +6,12 @@
 
 use std::collections::HashMap;
 
-use telepad_core::files::edit::{SaveError, Stamp};
-use telepad_core::files::syntax::Lang;
-use telepad_core::files::text::{
+use telepad_domain::files::edit::{SaveError, Stamp};
+use telepad_domain::files::syntax::Lang;
+use telepad_domain::files::text::{
     self, Charset, Doc, FindOpts, Format, Indent, MAX_EDIT, convert_indent,
 };
-use telepad_core::files::{Entry, Kind, local_join, sftp};
+use telepad_domain::files::{Entry, Kind, local_join, sftp};
 
 use crate::files::{FileDraft, FileSession, FmEffect, Mode, Side, Status};
 
@@ -986,5 +986,5 @@ fn diff(disk: &str, mine: &str) -> Result<Vec<(char, String)>, String> {
             "Too large to compare here ({a} and {b} lines): Reload or Overwrite"
         ));
     }
-    Ok(telepad_core::hostsync::line_diff(disk, mine))
+    Ok(telepad_domain::hostsync::line_diff(disk, mine))
 }

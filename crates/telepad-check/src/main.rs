@@ -9,6 +9,8 @@
 //!        telepad-check --hunt [--json] all|alias ...  (search the IOC list on hosts, #238)
 //!        telepad-check --certs [--json] [alias ...]  (TLS certificates served and kept, #233, #234)
 
+mod json;
+
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::thread;
@@ -121,11 +123,15 @@ fn main() -> ExitCode {
     if hunt && aliases.iter().any(|a| a == "all") {
         aliases.clear();
     }
-    let hosts: Vec<_> = match ws.store.hosts() {
-        Ok(h) => h
-            .into_iter()
-            .filter(|h| !h.unmonitored || !aliases.is_empty())
-            .collect(),
+    let hosts: Vec<_> = match ws.store.checked_hosts() {
+        Ok((h, refused)) => {
+            if !refused.is_empty() {
+                eprintln!("left out, their name is not a valid alias: {refused:?}");
+            }
+            h.into_iter()
+                .filter(|h| !h.unmonitored || !aliases.is_empty())
+                .collect()
+        }
         Err(e) => {
             eprintln!("{e}");
             return ExitCode::from(2);
@@ -144,7 +150,7 @@ fn main() -> ExitCode {
         }
         hosts
             .into_iter()
-            .filter(|h| aliases.contains(&h.alias))
+            .filter(|h| aliases.iter().any(|a| *a == h.alias))
             .collect()
     };
 
@@ -197,7 +203,7 @@ fn report(results: &[Collected], json: bool) -> ExitCode {
         let v: Vec<_> = results
             .iter()
             .map(|(h, r)| match r {
-                Ok(rep) => serde_json::json!({"alias": h.alias, "host": h.hostname, "ok": true, "report": rep}),
+                Ok(rep) => serde_json::json!({"alias": h.alias, "host": h.hostname, "ok": true, "report": json::HostReport::from(rep.clone())}),
                 Err(e) => serde_json::json!({"alias": h.alias, "host": h.hostname, "ok": false, "error": e.text}),
             })
             .collect();
@@ -445,7 +451,7 @@ fn run_portainer(
             if json {
                 println!(
                     "{}",
-                    serde_json::json!({"portainer": p.name, "host": p.alias, "certificate": seen, "snapshot": snap})
+                    serde_json::json!({"portainer": p.name, "host": p.alias, "certificate": seen, "snapshot": json::Snapshot::from(snap)})
                 );
                 return ExitCode::SUCCESS;
             }
@@ -658,7 +664,11 @@ fn run_security(
         .map(|h| {
             let s = s.clone();
             let rules = rules.clone();
-            let opts = stored.hosts.get(&h.alias).cloned().unwrap_or_default();
+            let opts = stored
+                .hosts
+                .get(h.alias.as_str())
+                .cloned()
+                .unwrap_or_default();
             thread::spawn(move || {
                 let r = collector::collect_one(&s, &h);
                 let integrity = collector::run_security_job(&s, &h, "integrity", &[])
@@ -699,13 +709,17 @@ fn run_security(
             }
         };
         let empty = Default::default();
-        let opts = stored.hosts.get(&h.alias).cloned().unwrap_or_default();
+        let opts = stored
+            .hosts
+            .get(h.alias.as_str())
+            .cloned()
+            .unwrap_or_default();
         let streak = Default::default();
         let findings = sec::evaluate(&sec::Input {
             report: Some(&report),
             integrity: integrity.as_ref(),
             appscan: scan.as_ref(),
-            baseline: baselines.get(&h.alias).unwrap_or(&empty),
+            baseline: baselines.get(h.alias.as_str()).unwrap_or(&empty),
             settings: &stored.settings,
             iocs: &stored.iocs,
             rules: &rules,
@@ -812,7 +826,7 @@ fn run_hunt(
                         println!("   {} {} — {}: {}", x.kind, x.value, x.place, x.evidence);
                     }
                 }
-                out.push(serde_json::json!({"alias": h.alias, "ok": true, "hits": v}));
+                out.push(serde_json::json!({"alias": h.alias, "ok": true, "hits": v.into_iter().map(json::HuntHit::from).collect::<Vec<_>>()}));
             }
             Err(e) => {
                 failed = true;
@@ -858,7 +872,7 @@ fn run_certs(
             let s = s.clone();
             let data = stored
                 .cert_hosts
-                .get(&h.alias)
+                .get(h.alias.as_str())
                 .map(|o| o.data_lines())
                 .unwrap_or_default();
             thread::spawn(move || {

@@ -2,10 +2,11 @@
 //! computer, Generate (ssh-keygen) and Convert / Export / Import. Pure state;
 //! the runtime scans, runs ssh-keygen, converts and writes files.
 
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
-use telepad_core::local_keys::{Format, GenType, LocalKey, Target};
-use telepad_core::secret::Secret;
+use telepad_domain::local_keys::{self, Format, GenType, LocalKey, Target};
+use telepad_domain::secret::Secret;
 
 /// What the tab shows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -17,6 +18,18 @@ pub struct MyKeys {
     pub dir: PathBuf,
     /// `user@computer` (default comment of new keys).
     pub user_host: String,
+    /// Names of the files in `dir` when it was scanned.
+    pub names: BTreeSet<String>,
+    /// IdentityFile as written in the inventory → the listed key it is,
+    /// also through links.
+    pub used: BTreeMap<String, PathBuf>,
+}
+
+impl MyKeys {
+    /// The home folder: `~/.ssh` is in it.
+    fn home(&self) -> &Path {
+        self.dir.parent().unwrap_or(Path::new(""))
+    }
 }
 
 /// Generate key pair dialog.
@@ -75,7 +88,12 @@ pub struct MyKeysDraft {
 pub enum MkMsg {
     Load,
     Loaded {
+        /// `~/.ssh`.
         dir: PathBuf,
+        /// Names in it: a new key gets another one.
+        names: BTreeSet<String>,
+        /// IdentityFile as written in the inventory → the listed key it is.
+        used: BTreeMap<String, PathBuf>,
         user_host: String,
         result: Result<Vec<LocalKey>, String>,
     },
@@ -142,7 +160,7 @@ fn key<'a>(m: &'a MyKeys, path: &PathBuf) -> Option<&'a LocalKey> {
 }
 
 fn default_path(m: &MyKeys, kind: GenType) -> String {
-    telepad_core::local_keys::next_free(&m.dir, kind.file_stem())
+    telepad_domain::local_keys::next_free(&m.dir, kind.file_stem(), &m.names)
         .to_string_lossy()
         .to_string()
 }
@@ -167,11 +185,15 @@ pub fn update(
         }
         MkMsg::Loaded {
             dir,
+            names,
+            used,
             user_host,
             result,
         } => {
             m.loading = false;
             m.dir = dir;
+            m.names = names;
+            m.used = used;
             m.user_host = user_host;
             if let (Some(sel), Ok(list)) = (&d.selected, &result)
                 && !list.iter().any(|k| &k.path == sel)
@@ -217,13 +239,13 @@ pub fn update(
             if g.busy {
                 return (fx, add);
             }
-            let path = telepad_core::expand_home(g.path.trim());
+            let path = local_keys::expand_home(g.path.trim(), m.home());
             g.error = if g.pass != g.pass2 {
                 Some("The two passphrases differ".into())
             } else if g.comment.contains(['\n', '\r']) {
                 Some("The comment must be one line".into())
             } else {
-                telepad_core::local_keys::check_new_path(&path)
+                local_keys::check_new_name(&path)
             };
             if g.error.is_none() {
                 g.busy = true;
@@ -362,13 +384,12 @@ pub fn used_by(m: &crate::Model, k: &LocalKey) -> Vec<String> {
         .iter()
         .filter(|h| {
             h.entry.identity_file.as_deref().is_some_and(|f| {
-                let p = telepad_core::expand_home(f.trim());
-                p == k.path
-                    || (p.canonicalize().ok().is_some()
-                        && p.canonicalize().ok() == k.path.canonicalize().ok())
+                let f = f.trim();
+                m.my_keys.used.get(f) == Some(&k.path)
+                    || local_keys::expand_home(f, m.my_keys.home()) == k.path
             })
         })
-        .map(|h| h.entry.alias.clone())
+        .map(|h| h.entry.alias.to_string())
         .collect()
 }
 

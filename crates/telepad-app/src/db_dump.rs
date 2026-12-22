@@ -3,25 +3,25 @@
 //!
 //! - **Export database…** reads only (also on Read-only connections): the
 //!   form picks tables and what to write, a save dialog asks for the file,
-//!   the worker writes it ([`telepad_core::db::dump`]).
+//!   the worker writes it ([`telepad_domain::db::dump`]).
 //! - **Run SQL file…** (never on Read-only connections): an open dialog, the
 //!   file read and planned without running anything, a preview, the target
 //!   database's name typed, then the worker runs it
-//!   ([`telepad_core::db::restore`]). Never from a refresh or in the
+//!   ([`telepad_domain::db::restore`]). Never from a refresh or in the
 //!   background.
 
 use std::collections::BTreeSet;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
-use telepad_core::db::JobError;
+use telepad_domain::db::JobError;
 
-use telepad_core::db::TableKind;
-use telepad_core::db::compress::Compression;
-use telepad_core::db::dump::{DEFAULT_ROWS_PER_INSERT, DumpDone, DumpProgress, DumpSpec};
-use telepad_core::db::human_size;
-use telepad_core::db::restore::{Plan, RunDone, RunOpts, RunProgress};
-use telepad_core::history::Outcome;
+use telepad_domain::db::TableKind;
+use telepad_domain::db::compress::Compression;
+use telepad_domain::db::dump::{DEFAULT_ROWS_PER_INSERT, DumpDone, DumpProgress, DumpSpec};
+use telepad_domain::db::human_size;
+use telepad_domain::db::restore::{Plan, RunDone, RunOpts, RunProgress};
+use telepad_domain::history::Outcome;
 
 use crate::db::{DbDraft, DbEffect, DbId, DbJob, DbMsg, DbSession, RunningLog, job, log_sql};
 

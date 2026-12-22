@@ -1,18 +1,18 @@
 //! Security page (#235-#240): findings of every host, accept marks, the
 //! approved baseline, the IOC list and Hunt, and the daily security jobs.
-//! The rules live in `telepad_core::security`; this module keeps their inputs
+//! The rules live in `telepad_domain::security`; this module keeps their inputs
 //! (settings, accepts, baseline, IOCs, job results) and runs them after each
 //! read. No I/O: storage, SSH and files are [`ScEffect`]s.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
-use telepad_core::config::HostEntry;
-use telepad_core::history;
-use telepad_core::security::baseline::{Baseline, Item};
-use telepad_core::security::ioc::{HuntHit, Imported, Ioc, IocKind};
-use telepad_core::security::profiles::Rule;
-use telepad_core::security::{
+use telepad_domain::config::HostEntry;
+use telepad_domain::history;
+use telepad_domain::security::baseline::{Baseline, Item};
+use telepad_domain::security::ioc::{HuntHit, Imported, Ioc, IocKind};
+use telepad_domain::security::profiles::Rule;
+use telepad_domain::security::{
     self as sec, Accept, AppScan, Finding, HostOpts, Integrity, Settings, Severity, Stored,
 };
 
@@ -116,10 +116,10 @@ pub struct SecModel {
     pub hunt_next: u64,
     /// Certificates (#233, #234): thresholds, per-host options, last read
     /// (with when, Unix s) and its rows.
-    pub cert_settings: telepad_core::certs::CertSettings,
-    pub cert_opts: BTreeMap<String, telepad_core::certs::HostCertOpts>,
-    pub certs: BTreeMap<String, (telepad_core::certs::CertRead, i64)>,
-    pub cert_rows: BTreeMap<String, Vec<telepad_core::certs::Row>>,
+    pub cert_settings: telepad_domain::certs::CertSettings,
+    pub cert_opts: BTreeMap<String, telepad_domain::certs::HostCertOpts>,
+    pub certs: BTreeMap<String, (telepad_domain::certs::CertRead, i64)>,
+    pub cert_rows: BTreeMap<String, Vec<telepad_domain::certs::Row>>,
 }
 
 impl SecModel {
@@ -202,7 +202,7 @@ pub const CERT_WATCH: &str = "cert_watch";
 
 /// Rows of the host's last certificate read and its overview flag.
 pub fn refresh_certs(m: &mut Model, alias: &str) {
-    use telepad_core::certs::{self, Mark};
+    use telepad_domain::certs::{self, Mark};
     let Some((read, _)) = m.security.certs.get(alias) else {
         return;
     };
@@ -410,11 +410,12 @@ pub enum ScMsg {
     /// Open the page on one host's findings.
     OpenHost(String),
     Tab(SecTab),
-    /// `telepad.db` part, local rules file text (or why it could not be
-    /// read), and the time.
+    /// `telepad.db` part; the shipped rules with the local ones, and what is
+    /// wrong with the local file; the time.
     Loaded {
         stored: Result<Stored, String>,
-        local_rules: Option<Result<String, String>>,
+        rules: Vec<Rule>,
+        rules_error: Option<String>,
         now: i64,
     },
     /// Run a job on a host now (host page / Security page buttons).
@@ -452,7 +453,7 @@ pub enum ScMsg {
     IocDelete(Vec<i64>),
     IocImport,
     /// File text and its name (source), or why it could not be read.
-    IocPicked(Result<(String, String), String>),
+    IocPicked(Result<(Imported, String), String>),
     IocExport(IocFormat),
     /// After a save: the IOC list as stored now.
     IocSaved(Result<Vec<Ioc>, String>),
@@ -505,11 +506,11 @@ pub enum ScEffect {
     DeleteIocs(Vec<i64>),
     /// File dialog → [`ScMsg::IocPicked`] (nothing if cancelled).
     PickIocFile,
-    /// Save dialog, then write `text`.
-    SaveText {
-        name: String,
-        ext: &'static str,
-        text: String,
+    /// Save dialog, then write them.
+    ExportIocs {
+        format: IocFormat,
+        iocs: Vec<Ioc>,
+        now: i64,
     },
     SaveHostOpts {
         alias: String,
@@ -522,8 +523,7 @@ pub enum ScEffect {
     },
     SaveJob {
         alias: String,
-        kind: String,
-        json: String,
+        read: sec::JobRead,
     },
     RenameBaseline {
         old: String,
@@ -536,27 +536,24 @@ pub enum ScEffect {
     },
     /// Write an entry to `history.db`.
     Log(history::Entry),
-    SaveCertSettings(telepad_core::certs::CertSettings),
+    SaveCertSettings(telepad_domain::certs::CertSettings),
     SaveCertHost {
         alias: String,
-        opts: telepad_core::certs::HostCertOpts,
+        opts: telepad_domain::certs::HostCertOpts,
     },
 }
 
 /// Read results restored from `update.db` on start.
-pub fn restore(m: &mut Model, loaded: &telepad_core::strategy::SecurityLoaded) {
+pub fn restore(m: &mut Model, loaded: &telepad_domain::strategy::SecurityLoaded) {
     m.security.baselines = loaded.baselines.clone();
-    for (alias, kind, json, at) in &loaded.jobs {
+    for (alias, read, at) in &loaded.jobs {
         let h = m.security.hosts.entry(alias.clone()).or_default();
-        match kind.as_str() {
-            "integrity" => h.integrity = sec::from_json(json).map(|x| (x, *at)),
-            "appscan" => h.appscan = sec::from_json(json).map(|x| (x, *at)),
-            "certs" => {
-                if let Some(x) = sec::from_json(json) {
-                    m.security.certs.insert(alias.clone(), (x, *at));
-                }
+        match read.clone() {
+            sec::JobRead::Integrity(x) => h.integrity = Some((x, *at)),
+            sec::JobRead::AppScan(x) => h.appscan = Some((x, *at)),
+            sec::JobRead::Certs(x) => {
+                m.security.certs.insert(alias.clone(), (x, *at));
             }
-            _ => {}
         }
         m.security.clock = m.security.clock.max(*at);
     }
@@ -595,7 +592,9 @@ pub fn refresh(m: &mut Model, alias: &str, now: Instant) {
             .iter()
             .filter(|x| {
                 x.approve.as_ref().is_none_or(|it| {
-                    base.is_none_or(|b| b.diff(it) != telepad_core::security::baseline::Diff::Same)
+                    base.is_none_or(|b| {
+                        b.diff(it) != telepad_domain::security::baseline::Diff::Same
+                    })
                 })
             })
             .cloned(),
@@ -648,7 +647,7 @@ pub fn refresh(m: &mut Model, alias: &str, now: Instant) {
 }
 
 fn refresh_all(m: &mut Model, now: Instant) {
-    let aliases: Vec<String> = m.hosts.iter().map(|h| h.entry.alias.clone()).collect();
+    let aliases: Vec<String> = m.hosts.iter().map(|h| h.entry.alias.to_string()).collect();
     for a in aliases {
         refresh(m, &a, now);
     }
@@ -693,12 +692,12 @@ pub fn on_collected(
     }
     refresh(m, alias, now);
     if slow
-        && entry.access != telepad_core::config::Access::Rdp
+        && entry.access != telepad_domain::config::Access::Rdp
         && let Some(e) = start_job(m, &entry, Job::Certs, now)
     {
         fx.push(crate::Effect::Security(e));
     }
-    if daily && entry.access != telepad_core::config::Access::Rdp {
+    if daily && entry.access != telepad_domain::config::Access::Rdp {
         for job in [Job::Integrity, Job::AppScan] {
             if let Some(e) = start_job(m, &entry, job, now) {
                 fx.push(crate::Effect::Security(e));
@@ -728,11 +727,11 @@ fn start_job(m: &mut Model, entry: &HostEntry, job: Job, now: Instant) -> Option
         Job::Certs => m
             .security
             .cert_opts
-            .get(&alias)
+            .get(alias.as_str())
             .map(|o| o.data_lines())
             .unwrap_or_default(),
     };
-    let h = m.security.hosts.entry(alias).or_default();
+    let h = m.security.hosts.entry(alias.to_string()).or_default();
     if !h.running.insert(job) {
         return None;
     }
@@ -818,7 +817,8 @@ pub fn update(
         }
         ScMsg::Loaded {
             stored,
-            local_rules,
+            rules,
+            rules_error,
             now: t,
         } => {
             m.security.clock = m.security.clock.max(t);
@@ -834,14 +834,8 @@ pub fn update(
                 }
                 Err(e) => say(m, format!("Security settings could not be read: {e}")),
             }
-            let (text, read_err) = match local_rules {
-                Some(Ok(t)) => (Some(t), None),
-                Some(Err(e)) => (None, Some(e)),
-                None => (None, None),
-            };
-            let (rules, err) = sec::profiles::merged(text.as_deref());
             m.security.rules = rules;
-            m.security.rules_error = err.or(read_err);
+            m.security.rules_error = rules_error;
             refresh_all(m, now);
         }
         ScMsg::RunJob { alias, job } => match entry_of(m, &alias) {
@@ -881,35 +875,26 @@ pub fn update(
                     match job {
                         Job::Integrity => {
                             let x = sec::parse::integrity(&run);
-                            if let Some(json) = sec::to_json(&x) {
-                                fx.push(ScEffect::SaveJob {
-                                    alias: alias.clone(),
-                                    kind: "integrity".into(),
-                                    json,
-                                });
-                            }
+                            fx.push(ScEffect::SaveJob {
+                                alias: alias.clone(),
+                                read: sec::JobRead::Integrity(x.clone()),
+                            });
                             h.integrity = Some((x, at));
                         }
                         Job::AppScan => {
                             let x = sec::parse::appscan(&run);
-                            if let Some(json) = sec::to_json(&x) {
-                                fx.push(ScEffect::SaveJob {
-                                    alias: alias.clone(),
-                                    kind: "appscan".into(),
-                                    json,
-                                });
-                            }
+                            fx.push(ScEffect::SaveJob {
+                                alias: alias.clone(),
+                                read: sec::JobRead::AppScan(x.clone()),
+                            });
                             h.appscan = Some((x, at));
                         }
                         Job::Certs => {
-                            let x = telepad_core::certs::parse(&run);
-                            if let Some(json) = sec::to_json(&x) {
-                                fx.push(ScEffect::SaveJob {
-                                    alias: alias.clone(),
-                                    kind: "certs".into(),
-                                    json,
-                                });
-                            }
+                            let x = telepad_domain::certs::parse(&run);
+                            fx.push(ScEffect::SaveJob {
+                                alias: alias.clone(),
+                                read: sec::JobRead::Certs(x.clone()),
+                            });
                             m.security.certs.insert(alias.clone(), (x, at));
                         }
                         Job::Hunt => {
@@ -1110,8 +1095,7 @@ pub fn update(
         }
         ScMsg::IocImport => fx.push(ScEffect::PickIocFile),
         ScMsg::IocPicked(r) => match r {
-            Ok((text, source)) => {
-                let Imported { iocs, skipped } = sec::ioc::import(&text, &source);
+            Ok((Imported { iocs, skipped }, source)) => {
                 let n = iocs.len();
                 let at = m.security.clock;
                 let iocs: Vec<Ioc> = iocs
@@ -1144,28 +1128,20 @@ pub fn update(
         },
         ScMsg::IocExport(f) => {
             let list = &m.security.iocs;
-            let (text, ext, note) = match f {
-                IocFormat::Csv => (sec::ioc::to_csv(list), "csv", None),
-                IocFormat::Text => (sec::ioc::to_plain(list), "txt", None),
-                IocFormat::Stix => {
-                    let (t, left) = sec::ioc::to_stix(list, m.security.clock);
-                    (
-                        t,
-                        "json",
-                        (left > 0).then(|| {
-                            format!("{left} IOCs left out: STIX patterns cannot express paths, process names or text")
-                        }),
-                    )
-                }
-            };
-            if let Some(n) = note {
-                say(m, n);
-            }
-            fx.push(ScEffect::SaveText {
-                name: "telepad-iocs".into(),
-                ext,
-                text,
+            let left = list.iter().filter(|i| i.stix_pattern().is_none()).count();
+            fx.push(ScEffect::ExportIocs {
+                format: f,
+                iocs: list.clone(),
+                now: m.security.clock,
             });
+            if f == IocFormat::Stix && left > 0 {
+                say(
+                    m,
+                    format!(
+                        "{left} IOCs left out: STIX patterns cannot express paths, process names or text"
+                    ),
+                );
+            }
         }
         ScMsg::IocSaved(r) => match r {
             Ok(list) => {
@@ -1195,7 +1171,7 @@ pub fn update(
             let mut hosts = Vec::new();
             for a in &aliases {
                 let Some(e) = entry_of(m, a) else { continue };
-                if e.access == telepad_core::config::Access::Rdp {
+                if e.access == telepad_domain::config::Access::Rdp {
                     continue;
                 }
                 hosts.push(a.clone());
@@ -1296,7 +1272,7 @@ pub fn update(
                     .map_err(|_| format!("{what}: a whole number"))
             };
             let parsed = (|| {
-                let s = telepad_core::certs::CertSettings {
+                let s = telepad_domain::certs::CertSettings {
                     le_warn_days: n(&f[0], "Let's Encrypt warn days")?,
                     warn_days: n(&f[1], "Warn days")?,
                     fail_days: n(&f[2], "Fail days")?,
@@ -1319,7 +1295,7 @@ pub fn update(
         }
         ScMsg::CertHostSave(alias) => {
             let f = d.cert_host.get(&alias).cloned().unwrap_or_default();
-            match telepad_core::certs::HostCertOpts::parse(&f[0], &f[1], &f[2]) {
+            match telepad_domain::certs::HostCertOpts::parse(&f[0], &f[1], &f[2]) {
                 Ok(o) => {
                     d.cert_host_error = None;
                     m.security.cert_opts.insert(alias.clone(), o.clone());
@@ -1352,13 +1328,13 @@ fn wrap(fx: Vec<ScEffect>, mut outer: Vec<crate::Effect>) -> Vec<crate::Effect> 
 pub fn hunt_hosts(m: &Model, d: &SecDraft) -> Vec<String> {
     m.hosts
         .iter()
-        .filter(|h| h.entry.access != telepad_core::config::Access::Rdp)
+        .filter(|h| h.entry.access != telepad_domain::config::Access::Rdp)
         .filter(|h| match &d.hunt_scope {
             HuntScope::All => true,
             HuntScope::Group(g) => h.entry.group == *g,
             HuntScope::Cluster(c) => h.entry.cluster == *c,
-            HuntScope::Selected => d.hunt_hosts.contains(&h.entry.alias),
+            HuntScope::Selected => d.hunt_hosts.contains(h.entry.alias.as_str()),
         })
-        .map(|h| h.entry.alias.clone())
+        .map(|h| h.entry.alias.to_string())
         .collect()
 }

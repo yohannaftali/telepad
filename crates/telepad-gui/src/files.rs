@@ -66,7 +66,7 @@ pub fn session(m: &Model, id: u64) -> Option<&FileSession> {
 
 pub fn where_text(s: &FileSession, side: Side) -> String {
     match side {
-        Side::Remote if !s.host.is_local() => s.host.alias.clone(),
+        Side::Remote if !s.host.is_local() => s.host.alias.to_string(),
         _ => "this computer".into(),
     }
 }
@@ -2261,7 +2261,7 @@ impl Fm {
         let pane = s.pane(side);
         let t = p.cx.theme();
         let (glyph, title) = match side {
-            Side::Remote if !s.host.is_local() => (icons::DISKS, s.host.alias.clone()),
+            Side::Remote if !s.host.is_local() => (icons::DISKS, s.host.alias.to_string()),
             _ => (icons::DESKTOP, "This computer".to_string()),
         };
         let on = d.active == Some(side);

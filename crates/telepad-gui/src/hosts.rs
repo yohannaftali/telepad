@@ -368,7 +368,7 @@ pub fn cell_text(m: &Model, h: &HostState, key: SortKey) -> String {
             "not checked"
         }
         .into(),
-        SortKey::Host => h.entry.alias.clone(),
+        SortKey::Host => h.entry.alias.to_string(),
         SortKey::Description => h.entry.note.clone(),
         SortKey::Address => h.entry.hostname.clone(),
         SortKey::Os => os_text(m, h),
@@ -861,7 +861,7 @@ fn card(p: &P<'_>, i: usize) -> AnyElement {
                         .truncate()
                         .text_size(px(16.))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(h.entry.alias.clone()),
+                        .child(h.entry.alias.to_string()),
                 ),
         )
         .when(!sub.is_empty(), |d| {
@@ -894,7 +894,7 @@ pub fn host_menu(p: &P<'_>, i: usize) -> Vec<Item> {
     };
     let alias = &h.entry.alias;
     let ssh = h.entry.access == Access::Ssh;
-    let mut items = vec![Item::Label(alias.clone()), Item::Sep];
+    let mut items = vec![Item::Label(alias.to_string()), Item::Sep];
     let (glyph, text) = if ssh {
         (icons::TERMINAL, "Open SSH")
     } else {
@@ -903,10 +903,10 @@ pub fn host_menu(p: &P<'_>, i: usize) -> Vec<Item> {
     items.push(Item::new(p, glyph, text, Msg::Ssh(i)).color(c.warning));
     if ssh {
         // An SSH host with saved Remote Desktop settings (#102).
-        if m.rdp.contains_key(alias) {
+        if m.rdp.contains_key(alias.as_str()) {
             items.push(Item::new(p, icons::MONITOR, "Open RDP", Msg::OpenRdp(i)).color(c.warning));
         }
-        let files = Msg::Files(telepad_app::files::FmMsg::Open(alias.clone()));
+        let files = Msg::Files(telepad_app::files::FmMsg::Open(alias.to_string()));
         items.push(Item::new(p, icons::FOLDER, "Files", files).color(c.warning));
     }
     if let Some(r) = &h.report {
@@ -939,7 +939,7 @@ pub fn host_menu(p: &P<'_>, i: usize) -> Vec<Item> {
             (icons::PAUSE, "Pause updates")
         };
         let msg = Msg::PauseHosts {
-            aliases: vec![alias.clone()],
+            aliases: vec![alias.to_string()],
             paused: !paused,
         };
         items.push(Item::new(p, glyph, text, msg));
@@ -954,7 +954,7 @@ pub fn host_menu(p: &P<'_>, i: usize) -> Vec<Item> {
         let assign = |name: &str| {
             Msg::Sets(StMsg::Assign {
                 kind,
-                aliases: vec![alias.clone()],
+                aliases: vec![alias.to_string()],
                 name: name.to_string(),
             })
         };

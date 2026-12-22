@@ -11,7 +11,7 @@ Every crate Telepad depends on directly, answered the same way (5W 1H):
 
 Versions are in the workspace [`Cargo.toml`](../Cargo.toml) (`[workspace.dependencies]`) and
 in [`crates/telepad-core/Cargo.toml`](../crates/telepad-core/Cargo.toml). Crate docs:
-[telepad-core](crates/telepad-core.md) · [telepad-app](crates/telepad-app.md) ·
+[telepad-domain](crates/telepad-domain.md) · [telepad-core](crates/telepad-core.md) · [telepad-app](crates/telepad-app.md) ·
 [telepad-runtime](crates/telepad-runtime.md) · [telepad-gui](crates/telepad-gui.md) ·
 [telepad-check](crates/telepad-check.md) ·
 [developer guide](DEVELOPER_GUIDE.md).
@@ -19,7 +19,8 @@ in [`crates/telepad-core/Cargo.toml`](../crates/telepad-core/Cargo.toml). Crate 
 **Adding a library:** prefer the standard library or a few lines of our own code; when a
 library is worth it, add it with only the features we need (`default-features = false` where
 it helps), keep it in the crate that needs it (never a GUI library outside `telepad-gui`, no
-library at all in `telepad-app`), and add an entry here in the same PR.
+library at all in `telepad-app`, only ones that compute in `telepad-domain`: its
+`tests/boundary.rs` lists them), and add an entry here in the same PR.
 
 **Contents:** [Overview](#overview) · [GUI](#gui) · [Storage and data](#storage-and-data) ·
 [Network, TLS and updates](#network-tls-and-updates) · [Databases](#databases) ·
@@ -40,16 +41,16 @@ library at all in `telepad-app`), and add an entry here in the same PR.
 | [image / resvg](#image-and-resvg) | core | pictures in the file preview |
 | [trash](#trash) | core | Recycle Bin / Trash of this computer |
 | [toml](#toml) | core | application rules of the Security page (#240) |
-| [thiserror](#thiserror) | core | typed error enums |
-| [regex](#regex) | core | editor find / replace; security masking, STIX patterns, log lines |
-| [encoding_rs](#encoding_rs) | core | editor Reopen / Save with Encoding |
+| [thiserror](#thiserror) | domain, core | typed error enums |
+| [regex](#regex) | domain, core | editor find / replace; security masking, STIX patterns, log lines |
+| [encoding_rs](#encoding_rs) | domain | editor Reopen / Save with Encoding |
 | [ureq](#ureq) | core | self-update HTTPS requests |
-| [semver](#semver) | core | version comparison (updates, Portainer minimum) |
+| [semver](#semver) | domain, core | version comparison (updates, Portainer minimum) |
 | [self-replace](#self-replace) | core | replacing the running executable |
 | [zip](#zip) | core | unpacking the release zip; Config page export / import (#226); `.sql.zip` / `.csv.zip` (#244); archives in the file window (#258) |
 | [tar](#tar) | core | tar / tar.gz archives in the file window (#258) |
 | [flate2](#flate2) | core | gzip of SQL / CSV exports and database dumps; reading `.gz` files (#244) |
-| [sha2](#sha2) | core | SHA-256 of downloads, key fingerprints, certificate pins, file checksums |
+| [sha2](#sha2) | domain, core | SHA-256 of downloads, key fingerprints, certificate pins, file checksums |
 | [notify-rust](#notify-rust) | core | the notification at the end of a long copy (#256) |
 | [md-5](#md-5) | core | MD5 of a file in the file window's Properties |
 | [rustls](#rustls) | core | TLS to Portainer with a pinned certificate |
@@ -158,8 +159,9 @@ device exists; same version as GPUI's, so nothing is added to the build.
 
 - **What:** serde is Rust's standard serialization framework (`#[derive(Serialize,
   Deserialize)]`); serde_json reads and writes JSON with it.
-- **Who:** `telepad-core` (both), `telepad-check` (serde_json).
-- **Where:** `model.rs` (reports for `--json`), `store.rs` (JSON host export / import, Remote
+- **Who:** `telepad-domain` (serde: the traits; serde_json in its tests only), `telepad-core` and
+  `telepad-check` (both).
+- **Where:** `telepad-check/src/json.rs` (reports for `--json`), `store.rs` (JSON host export / import, Remote
   Desktop settings column), `rdp.rs`, `strategy.rs` (saved facts), `portainer.rs` (API
   responses), `update.rs` (GitHub API fallback), `cluster.rs` / `docker_actions.rs` (Docker
   and Kubernetes JSON output), `table_export.rs` (Copy as JSON), `local_keys.rs` (JWK keys),
@@ -212,7 +214,7 @@ device exists; same version as GPUI's, so nothing is added to the build.
 ### thiserror
 
 - **What:** derive macro that implements `std::error::Error` and `Display` for an error enum.
-- **Who:** `telepad-core`.
+- **Who:** `telepad-domain`, `telepad-core`.
 - **Where:** `lib.rs` (`OpenError`), `store.rs` (`store::Error`), `config.rs`
   (`ConfigError`), `local_keys.rs` (`KeyError`).
 - **When:** whenever opening the workspace, the database, a config or a key file can fail in
@@ -225,7 +227,7 @@ device exists; same version as GPUI's, so nothing is added to the build.
 
 - **What:** the standard Rust regular expression engine (linear time, no catastrophic
   backtracking).
-- **Who:** `telepad-core`.
+- **Who:** `telepad-domain`, `telepad-core`.
 - **Where:** `files/text.rs` (`matcher`, find / replace); `security/` and `seclog.rs`
   (secret masking, IOC STIX patterns, log lines of #239).
 - **When:** the editor's find bar with "Regular expression" on, Replace / Replace all, and
@@ -242,7 +244,7 @@ device exists; same version as GPUI's, so nothing is added to the build.
 - **What:** the character-encoding library used by Firefox: decoders and encoders for the
   WHATWG encodings (Windows-125x, ISO-8859-x, KOI8, Shift_JIS, EUC-JP, GBK, GB18030, Big5,
   EUC-KR, …).
-- **Who:** `telepad-core` (it was already in the build through another library).
+- **Who:** `telepad-domain` (it was already in the build through another library).
 - **Where:** `files/charset.rs` (`Charset::Other`), used by `files/text.rs` (`decode_with`,
   `encode_as`).
 - **When:** the editor opens a file that is not UTF-8 (read as Windows-1252), Reopen with
@@ -271,7 +273,7 @@ device exists; same version as GPUI's, so nothing is added to the build.
 ### semver
 
 - **What:** parsing and comparing Semantic Versioning strings (`0.9.14 < 0.10.0`).
-- **Who:** `telepad-core`.
+- **Who:** `telepad-domain`, `telepad-core`.
 - **Where:** `update.rs` (is the release newer?), `portainer.rs` (`version_ok`, minimum
   Portainer 2.11.0).
 - **When:** every update check; every Portainer read.
@@ -340,7 +342,7 @@ device exists; same version as GPUI's, so nothing is added to the build.
 ### sha2
 
 - **What:** SHA-256 / SHA-512 hash functions from RustCrypto.
-- **Who:** `telepad-core`.
+- **Who:** `telepad-domain`, `telepad-core`.
 - **Where:** `update.rs` (download check), `authorized_keys.rs` (SHA256 key fingerprints as
   `ssh-keygen -l` shows them), `portainer.rs` (certificate fingerprint pin). A second copy
   `sha2_010` (the 0.10 API, renamed in `Cargo.toml`) is used by `local_keys.rs`, because the
@@ -518,7 +520,7 @@ in `zeroize::Zeroizing` so they are wiped from memory when dropped.
 | `hmac`, `sha1` | HMAC, SHA-1 | PPK v2 (HMAC-SHA1) and v3 (HMAC-SHA256) MAC checks; PPK v2 key derivation |
 | `base64` | Base64 | PPK and JWK bodies, public key blobs |
 | `rand_core` (`getrandom`) | OS random numbers | salts and IVs when writing an encrypted key |
-| `zeroize` | memory wiping | `Zeroizing<Vec<u8>>` for private blobs and derived keys; `Zeroizing<String>` inside `secret::Secret` (#301) |
+| `zeroize` | memory wiping | `Zeroizing<Vec<u8>>` for private blobs and derived keys; `Zeroizing<String>` inside `telepad-domain`'s `secret::Secret` (#301) |
 
 The workspace `Cargo.toml` builds these with `opt-level = 3` even in debug builds, because key
 derivation (Argon2, bcrypt-pbkdf, scrypt) and big-number maths are very slow unoptimised.

@@ -1,33 +1,28 @@
 pub mod authorized_keys;
-pub mod certs;
 pub mod cluster;
 pub mod collector;
 pub mod config;
 pub mod config_bundle;
 pub mod db;
 pub mod docker_actions;
-pub mod eol;
 pub mod files;
-pub mod gpu;
 pub mod history;
 pub mod hostsync;
+mod json;
 pub mod local;
 pub mod local_keys;
 pub mod login_log;
-pub mod macos;
-pub mod model;
 pub mod parse;
 pub mod platform;
 pub mod portainer;
 pub mod prefs;
-pub mod rdp;
-pub mod seclog;
-pub mod secret;
 pub mod security;
 pub mod store;
 pub mod strategy;
 pub mod table_export;
 pub mod update;
+
+pub use telepad_domain::{certs, eol, gpu, macos, model, rdp, seclog, secret};
 
 use std::path::{Path, PathBuf};
 
@@ -105,20 +100,12 @@ pub fn dotenv_value(dir: &Path, key: &str) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
+/// `~` is this user's home folder.
 pub fn expand_home(p: &str) -> PathBuf {
-    let rest = if p == "~" {
-        Some("")
-    } else {
-        p.strip_prefix("~/").or_else(|| p.strip_prefix("~\\"))
-    };
-    if let Some(rest) = rest {
-        let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
-        if let Some(h) = home {
-            let h = PathBuf::from(h);
-            return if rest.is_empty() { h } else { h.join(rest) };
-        }
+    match std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+        Some(home) => local_keys::expand_home(p, Path::new(&home)),
+        None => PathBuf::from(p),
     }
-    PathBuf::from(p)
 }
 
 /// Private keys in `~/.ssh`, as `~/.ssh/<name>`, sorted. Only the first line

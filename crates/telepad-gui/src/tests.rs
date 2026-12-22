@@ -22,7 +22,7 @@ fn host(id: i64, alias: &str, cpu: f32) -> HostState {
     let mut h = HostState::new(HostEntry {
         id: Some(id),
         hostname: format!("192.0.2.{id}"),
-        ..HostEntry::new(alias)
+        ..HostEntry::new(alias.parse().unwrap())
     });
     h.report = Some(HostReport {
         os_pretty: "Ubuntu 24.04 LTS".into(),
@@ -167,7 +167,7 @@ fn cells_say_what_the_model_knows() {
     assert_eq!(t(SortKey::Cpu), "12%");
     assert_eq!(t(SortKey::Os), "Ubuntu 24.04 LTS");
     assert_eq!(t(SortKey::Updated), "0s ago");
-    let mut down = HostState::new(HostEntry::new("db-01"));
+    let mut down = HostState::new(HostEntry::new("db-01".parse().unwrap()));
     down.error = Some(ReadError::new(
         ReadErrorKind::KeyRefused,
         "authentication failed",
@@ -429,7 +429,7 @@ fn a_table_is_copied_as_json(cx: &mut TestAppContext) {
     let text = cx.read(|cx| {
         let fx = &core.read(cx).effects;
         fx.iter().find_map(|e| match e {
-            Effect::CopyText { text, .. } => Some(text.clone()),
+            Effect::CopyJson { data, .. } => Some(telepad_core::table_export::to_json(data)),
             _ => None,
         })
     });

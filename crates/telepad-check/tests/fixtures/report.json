@@ -1,0 +1,477 @@
+{
+  "empty": {
+    "hostname": "",
+    "os_name": "",
+    "os_pretty": "",
+    "os_id": "",
+    "os_version_id": "",
+    "maintenance": {
+      "today": null,
+      "reboot_required": null,
+      "reboot_packages": [],
+      "updates": null,
+      "security_updates": null,
+      "last_update": null,
+      "end_of_support": null
+    },
+    "cluster": {
+      "swarm": null,
+      "kube": null,
+      "kube_error": null
+    },
+    "kernel": "",
+    "os_type": "",
+    "arch": "",
+    "uptime_secs": null,
+    "load_avg": null,
+    "cpu_model": "",
+    "cpu_cores": null,
+    "cpu_core_kinds": [],
+    "cpu_usage_pct": null,
+    "memory": null,
+    "disks": [],
+    "addresses": [],
+    "sensors": [],
+    "sensors_note": null,
+    "has_bmc": false,
+    "bmc_error": null,
+    "docker": {
+      "unavailable": null,
+      "runtime": "",
+      "containers": []
+    },
+    "listeners": [],
+    "rdp_only": false,
+    "ping_ms": null,
+    "rdp_open": false,
+    "security": null,
+    "apps": null,
+    "gpus": [],
+    "gpu_live": [],
+    "sec_live": null,
+    "sec_slow": null
+  },
+  "full": {
+    "hostname": "hostname 2",
+    "os_name": "os_name 3",
+    "os_pretty": "os_pretty 4",
+    "os_id": "os_id 5",
+    "os_version_id": "os_version_id 6",
+    "maintenance": {
+      "today": "today 9",
+      "reboot_required": true,
+      "reboot_packages": [
+        "reboot_packages 13"
+      ],
+      "updates": 7015,
+      "security_updates": 7017,
+      "last_update": "last_update 19",
+      "end_of_support": "end_of_support 21"
+    },
+    "cluster": {
+      "swarm": {
+        "manager": true,
+        "cluster_id": "cluster_id 26",
+        "node_id": "node_id 27",
+        "nodes": [
+          {
+            "id": "id 30",
+            "hostname": "hostname 31",
+            "status": "status 32",
+            "availability": "availability 33",
+            "manager_status": "manager_status 34",
+            "engine": "engine 35",
+            "is_self": false
+          }
+        ],
+        "stacks": [
+          [
+            "stacks 39",
+            7040
+          ]
+        ],
+        "services": [
+          {
+            "id": "id 43",
+            "name": "name 44",
+            "stack": "stack 45",
+            "mode": "mode 46",
+            "image": "image 47",
+            "ports": "ports 48",
+            "running": 7049,
+            "desired": 7050
+          }
+        ],
+        "failing_tasks": [
+          {
+            "name": "name 53",
+            "node": "node 54",
+            "state": "state 55",
+            "error": "error 56"
+          }
+        ]
+      },
+      "kube": {
+        "tool": "tool 59",
+        "cluster_id": "cluster_id 60",
+        "nodes": [
+          {
+            "name": "name 63",
+            "ready": false,
+            "version": "version 65"
+          }
+        ],
+        "workloads": [
+          {
+            "kind": "StatefulSet",
+            "namespace": "namespace 69",
+            "name": "name 70",
+            "ready": 7071,
+            "desired": 7072
+          }
+        ],
+        "pods_total": 7073,
+        "problem_pods": [
+          {
+            "namespace": "namespace 76",
+            "name": "name 77",
+            "phase": "phase 78",
+            "restarts": 7079,
+            "reason": "reason 80"
+          }
+        ]
+      },
+      "kube_error": "kube_error 82"
+    },
+    "kernel": "kernel 83",
+    "os_type": "os_type 84",
+    "arch": "arch 85",
+    "uptime_secs": 7087,
+    "load_avg": [
+      0.25,
+      1.5,
+      2.0
+    ],
+    "cpu_model": "cpu_model 90",
+    "cpu_cores": 7092,
+    "cpu_core_kinds": [
+      {
+        "name": "name 95",
+        "count": 7096
+      }
+    ],
+    "cpu_usage_pct": 98.5,
+    "memory": {
+      "total_kb": 7101,
+      "available_kb": 7102,
+      "swap_total_kb": 7103,
+      "swap_free_kb": 7104
+    },
+    "disks": [
+      {
+        "filesystem": "filesystem 107",
+        "mount": "mount 108",
+        "total_kb": 7109,
+        "used_kb": 7110,
+        "available_kb": 7111
+      }
+    ],
+    "addresses": [
+      {
+        "interface": "interface 114",
+        "family": "family 115",
+        "address": "address 116"
+      }
+    ],
+    "sensors": [
+      {
+        "kind": "Fan",
+        "chip": "chip 120",
+        "label": "label 121",
+        "value": 122.5
+      }
+    ],
+    "sensors_note": "sensors_note 124",
+    "has_bmc": true,
+    "bmc_error": "bmc_error 127",
+    "docker": {
+      "unavailable": "unavailable 130",
+      "runtime": "runtime 131",
+      "containers": [
+        {
+          "id": "id 134",
+          "name": "name 135",
+          "image": "image 136",
+          "state": "state 137",
+          "status": "status 138",
+          "ports": "ports 139",
+          "stack": "stack 140",
+          "working_dir": "working_dir 141",
+          "config_files": "config_files 142",
+          "mounts_socket": true,
+          "published": [
+            {
+              "host_ip": "host_ip 146",
+              "host_port": 247,
+              "container_port": 248,
+              "proto": "proto 149"
+            }
+          ],
+          "networks": [
+            [
+              "networks 152",
+              "networks 153"
+            ]
+          ]
+        }
+      ]
+    },
+    "listeners": [
+      {
+        "proto": "proto 156",
+        "address": "address 157",
+        "port": 258,
+        "process": "process 159"
+      }
+    ],
+    "rdp_only": false,
+    "ping_ms": 162.5,
+    "rdp_open": true,
+    "security": {
+      "antivirus": [
+        {
+          "name": "name 168",
+          "on": true,
+          "up_to_date": true,
+          "version": "version 173",
+          "updated": "updated 175",
+          "age_days": 7177
+        }
+      ],
+      "firewall_profiles": [
+        {
+          "name": "name 180",
+          "on": true
+        }
+      ],
+      "firewall_products": [
+        "firewall_products 183"
+      ],
+      "app_control": true
+    },
+    "apps": [
+      {
+        "name": "name 189",
+        "version": "version 190",
+        "publisher": "publisher 191",
+        "installed": "installed 193",
+        "size_kb": 7195
+      }
+    ],
+    "gpus": [
+      {
+        "name": "name 198",
+        "pci": "pci 199",
+        "vendor": "vendor 200",
+        "driver": "driver 201",
+        "vram_bytes": 7203,
+        "shared": false,
+        "vram_used_bytes": 7206,
+        "load_pct": 208.5,
+        "power_w": 210.5,
+        "power_limit_w": 212.5
+      }
+    ],
+    "gpu_live": [
+      {
+        "name": "name 215",
+        "pci": "pci 216",
+        "vendor": "vendor 217",
+        "driver": "driver 218",
+        "vram_bytes": 7220,
+        "shared": true,
+        "vram_used_bytes": 7223,
+        "load_pct": 225.5,
+        "power_w": 227.5,
+        "power_limit_w": 229.5
+      }
+    ],
+    "sec_live": {
+      "meta": {
+        "version": 7233,
+        "mode": "mode 234",
+        "uid": 7236,
+        "user": "user 237",
+        "now": 7239,
+        "via": "via 240",
+        "sha": "sha 241",
+        "self_stat": "self_stat 242",
+        "sudoers_stat": "sudoers_stat 243",
+        "sudoers_lines": [
+          "sudoers_lines 245"
+        ],
+        "helper": "helper 246"
+      },
+      "procs": [
+        {
+          "pid": 7249,
+          "user": "user 250",
+          "cpu": 252.5,
+          "why": "why 253",
+          "exe": "exe 254",
+          "args": "args 255"
+        }
+      ],
+      "conns": [
+        {
+          "outbound": false,
+          "local": "local 259",
+          "remote_ip": "remote_ip 260",
+          "remote_port": 361,
+          "process": "process 262",
+          "pid": 7264
+        }
+      ],
+      "mailq": {
+        "tool": "tool 267",
+        "count": 7268,
+        "senders": [
+          [
+            "senders 271",
+            7272
+          ]
+        ]
+      },
+      "noaccess": [
+        "noaccess 274"
+      ]
+    },
+    "sec_slow": {
+      "meta": {
+        "version": 7278,
+        "mode": "mode 279",
+        "uid": 7281,
+        "user": "user 282",
+        "now": 7284,
+        "via": "via 285",
+        "sha": "sha 286",
+        "self_stat": "self_stat 287",
+        "sudoers_stat": "sudoers_stat 288",
+        "sudoers_lines": [
+          "sudoers_lines 290"
+        ],
+        "helper": "helper 291"
+      },
+      "startup": [
+        {
+          "kind": "kind 294",
+          "path": "path 295",
+          "line": "line 296",
+          "meta": "meta 297",
+          "sha": "sha 298"
+        }
+      ],
+      "keys": [
+        {
+          "user": "user 301",
+          "shell": "shell 302",
+          "path": "path 303",
+          "kind": "kind 304",
+          "fingerprint": "fingerprint 305",
+          "comment": "comment 306",
+          "options": "options 307"
+        }
+      ],
+      "mounts": [
+        [
+          "mounts 310",
+          "mounts 311"
+        ]
+      ],
+      "sudo": [
+        [
+          "sudo 314",
+          "sudo 315"
+        ]
+      ],
+      "writable": [
+        [
+          "writable 318",
+          "writable 319"
+        ]
+      ],
+      "firewall": [
+        {
+          "kind": "kind 322",
+          "running": "running 323",
+          "saved": "saved 324",
+          "file": "file 325"
+        }
+      ],
+      "audits": [
+        {
+          "path": "path 328",
+          "name": "name 329",
+          "status": "status 330",
+          "time": 7332,
+          "lines": [
+            "lines 334"
+          ],
+          "lynis": [
+            7338,
+            7339,
+            7340
+          ]
+        }
+      ],
+      "apps": [
+        {
+          "profile": "profile 343",
+          "version": "version 344",
+          "detail": "detail 345"
+        }
+      ],
+      "noaccess": [
+        "noaccess 347"
+      ]
+    }
+  },
+  "hits": [
+    {
+      "kind": "kind 381",
+      "value": "value 382",
+      "place": "place 383",
+      "evidence": "evidence 384"
+    }
+  ],
+  "snapshot": {
+    "version": "version 349",
+    "environments": [
+      {
+        "id": 7352,
+        "name": "name 353",
+        "kind": 7354,
+        "url": "url 355",
+        "up": true,
+        "stacks": 7359,
+        "running": 7361,
+        "total": 7363
+      }
+    ],
+    "stacks": [
+      {
+        "id": 7366,
+        "name": "name 367",
+        "kind": 7368,
+        "env": 7369,
+        "active": true,
+        "deploying": false,
+        "failed": true,
+        "created": 7375,
+        "updated": 7377,
+        "created_by": "created_by 378",
+        "updated_by": "updated_by 379"
+      }
+    ]
+  }
+}

@@ -5,8 +5,8 @@
 use std::cmp::Ordering;
 use std::time::Instant;
 
-use telepad_core::config::HostEntry;
-use telepad_core::login_log::{Login, LoginLog};
+use telepad_domain::config::HostEntry;
+use telepad_domain::login_log::{Login, LoginLog};
 
 pub type LogId = u64;
 
@@ -21,7 +21,7 @@ pub struct LoginSession {
     pub log: Option<Result<LoginLog, String>>,
     pub read_at: Option<Instant>,
     /// Security events of the logs (#239): read with the logins.
-    pub events: Option<Result<telepad_core::seclog::LogRead, String>>,
+    pub events: Option<Result<telepad_domain::seclog::LogRead, String>>,
     pub events_loading: bool,
     pub events_at: Option<Instant>,
 }

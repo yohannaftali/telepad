@@ -3,11 +3,11 @@
 
 use std::time::Instant;
 
-use telepad_core::authorized_keys::{AuthKey, HostKeys, PublicKey};
-use telepad_core::config::{Access, HostEntry};
-use telepad_core::login_log::{JournalAccess, Login, LoginLog};
-use telepad_core::store::UiPrefs;
-use telepad_core::update::UpdateConfig;
+use telepad_domain::authorized_keys::{AuthKey, HostKeys, PublicKey};
+use telepad_domain::config::{Access, HostEntry};
+use telepad_domain::login_log::{JournalAccess, Login, LoginLog};
+use telepad_domain::store::UiPrefs;
+use telepad_domain::update::UpdateConfig;
 
 use crate::logins::{Col, Dir, LgEffect, LgMsg, LoginDraft, Who, filter_match, page_range, rows};
 use crate::workspace::Win;
@@ -20,7 +20,7 @@ fn host(id: i64, alias: &str) -> HostEntry {
     HostEntry {
         id: Some(id),
         hostname: format!("192.0.2.{id}"),
-        ..HostEntry::new(alias)
+        ..HostEntry::new(alias.parse().unwrap())
     }
 }
 
@@ -45,6 +45,7 @@ fn started(hosts: Vec<HostEntry>, now: Instant) -> State {
     update(
         &mut s,
         Msg::HostsLoaded {
+            refused: vec![],
             hosts: Ok(hosts),
             ssh_config_error: None,
         },
@@ -120,7 +121,7 @@ fn log_info_opens_one_page_per_host_and_reads_it() {
     let reads: Vec<_> = fx
         .iter()
         .filter_map(|e| match e {
-            Effect::Logins(LgEffect::Read { id, host }) => Some((*id, host.alias.clone())),
+            Effect::Logins(LgEffect::Read { id, host }) => Some((*id, host.alias.to_string())),
             _ => None,
         })
         .collect();
@@ -189,7 +190,7 @@ fn register_and_unregister_open_a_terminal_only() {
             .iter()
             .filter_map(|e| match e {
                 Effect::Logins(LgEffect::Terminal { host, register }) => {
-                    Some((host.alias.clone(), *register))
+                    Some((host.alias.to_string(), *register))
                 }
                 Effect::Logins(LgEffect::Read { .. }) => panic!("no read"),
                 _ => None,
@@ -347,6 +348,7 @@ fn log_info_pages_come_back_with_the_workspace() {
     let fx = update(
         &mut s2,
         Msg::HostsLoaded {
+            refused: vec![],
             hosts: Ok(vec![host(1, "web1")]),
             ssh_config_error: None,
         },

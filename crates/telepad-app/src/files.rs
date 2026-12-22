@@ -8,27 +8,27 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use telepad_core::config::{HostEntry, LOCAL_ALIAS};
-use telepad_core::db::human_size;
-use telepad_core::files::batch;
-use telepad_core::files::between::{Job, Outcome};
-use telepad_core::files::compare::{Gone, SyncPlan, SyncRequest};
-use telepad_core::files::edit::Stamp;
-use telepad_core::files::error::FileError;
-use telepad_core::files::ops::{Measure, Report, check_name};
-use telepad_core::files::places::{Favorite, Places};
-use telepad_core::files::preview::{self, Shown};
-use telepad_core::files::search::{self, Hit, Stats};
-use telepad_core::files::transfer::{
+use telepad_domain::config::{HostEntry, LOCAL_ALIAS};
+use telepad_domain::db::human_size;
+use telepad_domain::files::batch;
+use telepad_domain::files::between::{Job, Outcome};
+use telepad_domain::files::compare::{Gone, SyncPlan, SyncRequest};
+use telepad_domain::files::edit::Stamp;
+use telepad_domain::files::error::FileError;
+use telepad_domain::files::ops::{Measure, Report, check_name};
+use telepad_domain::files::places::{Favorite, Places};
+use telepad_domain::files::preview::{self, Shown};
+use telepad_domain::files::search::{self, Hit, Stats};
+use telepad_domain::files::transfer::{
     Decision, Direction, Event, Item, Options, Source, TransferMode,
 };
-use telepad_core::files::undo::Change;
-use telepad_core::files::view::{self, Look, Thumb};
-use telepad_core::files::{Entry, Kind, Space, local_join, local_parent, sftp, trash};
-use telepad_core::files::{archive, checksum, usage};
-use telepad_core::secret::Secret;
+use telepad_domain::files::undo::Change;
+use telepad_domain::files::view::{self, Look, Thumb};
+use telepad_domain::files::{Entry, Kind, Space, local_join, local_parent, sftp, trash};
+use telepad_domain::files::{archive, checksum, usage};
+use telepad_domain::secret::Secret;
 
-use telepad_core::history::{Entry as LogEntry, Kind as LogKind, Outcome as LogOutcome};
+use telepad_domain::history::{Entry as LogEntry, Kind as LogKind, Outcome as LogOutcome};
 
 use crate::editor::{EdDraft, EdMsg, FileEditor, Load, TabId, Unsaved, has_unsaved};
 
@@ -53,7 +53,7 @@ pub enum Mode {
 }
 
 /// What a pane is sorted by: one of its columns.
-pub use telepad_core::files::view::Column as SortCol;
+pub use telepad_domain::files::view::Column as SortCol;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum Nav {
@@ -804,6 +804,8 @@ pub struct FileSession {
     pub local: Pane,
     pub remote: Pane,
     pub remote_home: String,
+    /// This computer's home folder, known once connected.
+    pub local_home: String,
     pub transfers: Vec<Transfer>,
     pub ask: Option<Ask>,
     /// rsync usable on both sides (else why not); `None` while checking.
@@ -829,7 +831,7 @@ pub struct FileSession {
     pub notice: Option<String>,
     /// History of this host's transfers and file operations (#100),
     /// oldest first.
-    pub history: Vec<telepad_core::history::Entry>,
+    pub history: Vec<telepad_domain::history::Entry>,
     /// Transfer settings of this host (#131): mode, new and updated only,
     /// excluded folders.
     pub opts: Options,
@@ -1977,7 +1979,7 @@ pub enum FmMsg {
     DismissErrors(FmId),
     HistoryLoaded {
         id: FmId,
-        result: Result<Vec<telepad_core::history::Entry>, String>,
+        result: Result<Vec<telepad_domain::history::Entry>, String>,
     },
     /// Clear this host's history (asked first in the window).
     HistoryClear(FmId),
@@ -2225,7 +2227,7 @@ pub enum FmEffect {
     },
     CopyText(String),
     /// Write one history entry to `history.db` (#100).
-    Log(telepad_core::history::Entry),
+    Log(telepad_domain::history::Entry),
     /// This host's history → [`FmMsg::HistoryLoaded`].
     LoadHistory {
         id: FmId,
@@ -2235,7 +2237,7 @@ pub enum FmEffect {
         alias: String,
     },
     /// Save entries as CSV (native save dialog).
-    ExportHistory(Vec<telepad_core::history::Entry>),
+    ExportHistory(Vec<telepad_domain::history::Entry>),
     /// Show a local folder in the system's file manager.
     OpenFolder(String),
     /// Read and decode a file for the editor → [`EdMsg::Loaded`].
@@ -2246,7 +2248,7 @@ pub enum FmEffect {
         path: String,
         load: Load,
         /// Read as this encoding (Reopen with Encoding, #203); `None` = detect.
-        charset: Option<telepad_core::files::text::Charset>,
+        charset: Option<telepad_domain::files::text::Charset>,
     },
     /// Plan Synchronize of `left` (this computer) with `right` (#131) →
     /// [`FmMsg::SyncPlanned`].
@@ -2630,7 +2632,7 @@ pub fn update(
         drafts.insert(id, FileDraft::default());
         fx.push(FmEffect::LoadHistory {
             id,
-            alias: host.alias.clone(),
+            alias: host.alias.to_string(),
         });
         fx.push(FmEffect::Connect { id, host });
         return fx;
@@ -2676,7 +2678,7 @@ pub fn update(
         drafts.insert(id, FileDraft::default());
         fx.push(FmEffect::LoadHistory {
             id,
-            alias: host.alias.clone(),
+            alias: host.alias.to_string(),
         });
         fx.push(FmEffect::Connect { id, host });
         return fx;
@@ -2699,7 +2701,7 @@ pub fn update(
         drafts.insert(id, FileDraft::default());
         fx.push(FmEffect::LoadHistory {
             id,
-            alias: host.alias.clone(),
+            alias: host.alias.to_string(),
         });
         fx.push(FmEffect::Connect { id, host });
         return fx;
@@ -2816,6 +2818,7 @@ pub fn update(
                 s.mode = mode;
                 s.error = None;
                 s.remote_home = home.clone();
+                s.local_home = local_home.clone();
                 // The keys work from the start (#250).
                 d.active.get_or_insert(Side::Local);
                 let (l, r) = s
@@ -2879,7 +2882,7 @@ pub fn update(
         }
         FmMsg::Home { side, .. } => {
             let p = match side {
-                Side::Local => telepad_core::files::local_home(),
+                Side::Local => s.local_home.clone(),
                 Side::Remote => s.remote_home.clone(),
             };
             d.clear_selection(side);
@@ -2994,7 +2997,7 @@ pub fn update(
                     // A folder saved in the workspace is gone (#99): the home
                     // folder instead, with a note.
                     let home = match side {
-                        Side::Local => telepad_core::files::local_home(),
+                        Side::Local => s.local_home.clone(),
                         Side::Remote => s.remote_home.clone(),
                     };
                     let gone = d.path_mut(side).clone();
@@ -4091,7 +4094,7 @@ pub fn update(
             }
             if let Some(e) = entry {
                 let e = LogEntry {
-                    host: s.host.alias.clone(),
+                    host: s.host.alias.to_string(),
                     ..e
                 };
                 moved = s
@@ -4350,7 +4353,7 @@ pub fn update(
             d.history_clear = false;
             s.history.clear();
             fx.push(FmEffect::ClearHistory {
-                alias: s.host.alias.clone(),
+                alias: s.host.alias.to_string(),
             });
         }
         FmMsg::HistoryExport(_) => {
@@ -4391,7 +4394,7 @@ pub fn update(
             if opts != s.opts {
                 s.opts = opts.clone();
                 fx.push(FmEffect::SaveOptions {
-                    alias: s.host.alias.clone(),
+                    alias: s.host.alias.to_string(),
                     opts,
                 });
             }
@@ -4684,7 +4687,7 @@ fn relocate(
         return;
     }
     let to = place_key(s, r.to).to_string();
-    if s.mode == Mode::Fallback && [&r.from, &to].contains(&&s.host.alias) {
+    if s.mode == Mode::Fallback && (r.from == s.host.alias || to == s.host.alias) {
         let what = if r.mv { "Moving" } else { "Pasting" };
         s.notice = Some(format!(
             "{what} needs SFTP on the host; Upload / Download work without it"
@@ -5051,7 +5054,7 @@ fn close_session(
     drafts.remove(&id);
     if s.status == Status::Ready {
         fx.push(FmEffect::SavePaths {
-            alias: s.host.alias.clone(),
+            alias: s.host.alias.to_string(),
             local: s.local.path.clone(),
             remote: s.remote.path.clone(),
         });
@@ -5536,7 +5539,7 @@ fn file_entry(
 ) -> LogEntry {
     LogEntry {
         kind,
-        host: s.host.alias.clone(),
+        host: s.host.alias.to_string(),
         title,
         detail,
         outcome,

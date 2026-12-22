@@ -2,11 +2,11 @@
 
 use std::time::Instant;
 
-use telepad_core::config::HostEntry;
-use telepad_core::files::edit::{SaveError, Stamp};
-use telepad_core::files::syntax::Lang;
-use telepad_core::files::text::{Doc, MAX_EDIT};
-use telepad_core::files::{Entry, Kind};
+use telepad_domain::config::HostEntry;
+use telepad_domain::files::edit::{SaveError, Stamp};
+use telepad_domain::files::syntax::Lang;
+use telepad_domain::files::text::{Doc, MAX_EDIT};
+use telepad_domain::files::{Entry, Kind};
 
 use crate::editor::*;
 use crate::files::*;
@@ -50,10 +50,11 @@ fn window(mode: Mode) -> (State, FmId) {
     update(
         &mut s,
         Msg::HostsLoaded {
+            refused: vec![],
             hosts: Ok(vec![HostEntry {
                 id: Some(1),
                 hostname: "192.0.2.10".into(),
-                ..HostEntry::new("web1")
+                ..HostEntry::new("web1".parse().unwrap())
             }]),
             ssh_config_error: None,
         },
@@ -517,7 +518,7 @@ fn a_failed_save_keeps_the_window_open() {
 #[test]
 fn indentation_is_detected_set_and_converted_without_saving() {
     // #182
-    use telepad_core::files::text::Indent;
+    use telepad_domain::files::text::Indent;
     let sp = |size| Indent { tabs: false, size };
     let (mut s, id) = window(Mode::Sftp);
     let tab = open_compose(&mut s, id, "a:\n    b: 1\n    c:\n        d: 2\n");
@@ -589,7 +590,7 @@ fn indentation_is_detected_set_and_converted_without_saving() {
 #[test]
 fn a_typed_indent_size_is_set_only_in_range() {
     // #201
-    use telepad_core::files::text::Indent;
+    use telepad_domain::files::text::Indent;
     let sp = |size| Indent { tabs: false, size };
     let (mut s, id) = window(Mode::Sftp);
     let text = "a:
@@ -627,7 +628,7 @@ fn a_typed_indent_size_is_set_only_in_range() {
 
 #[test]
 fn line_ending_and_encoding_are_chosen_and_saved() {
-    use telepad_core::files::text::{Charset, GUESS};
+    use telepad_domain::files::text::{Charset, GUESS};
     let (mut s, id) = window(Mode::Sftp);
     let tab = open_compose(&mut s, id, "name: café\n");
     let dirty = |s: &mut State| {

@@ -249,8 +249,13 @@ impl Runtime {
                 let _ = self.tx.send(Msg::RdpLoaded(
                     ws.store.rdp_all().map_err(|e| e.to_string()),
                 ));
+                let (hosts, refused) = match ws.store.checked_hosts() {
+                    Ok((hosts, refused)) => (Ok(hosts), refused),
+                    Err(e) => (Err(e.to_string()), Vec::new()),
+                };
                 Some(Msg::HostsLoaded {
-                    hosts: ws.store.hosts().map_err(|e| e.to_string()),
+                    hosts,
+                    refused,
                     ssh_config_error,
                 })
             }
@@ -265,7 +270,7 @@ impl Runtime {
                 Some(Msg::HostSaved(
                     ws.store
                         .save_host(&entry)
-                        .map(|id| (id, entry.alias.clone()))
+                        .map(|id| (id, entry.alias.to_string()))
                         .map_err(|e| e.to_string()),
                 ))
             }
@@ -315,6 +320,13 @@ impl Runtime {
                     .and_then(|mut c| c.get_text())
                     .map_err(|e| e.to_string()),
             )),
+            Effect::ReadPasted(text) => {
+                let (inventory, problems) = store::parse_pasted(&text);
+                Some(Msg::PasteRead {
+                    inventory,
+                    problems,
+                })
+            }
             Effect::ReadUserSshConfig => {
                 Some(read_import(telepad_core::expand_home("~/.ssh/config")))
             }
@@ -363,9 +375,9 @@ impl Runtime {
             }
             Effect::OpenRdp(h) => {
                 let host = if h.hostname.is_empty() {
-                    &h.alias
+                    h.alias.as_str()
                 } else {
-                    &h.hostname
+                    h.hostname.as_str()
                 };
                 // RDP-only hosts keep their RDP port in `port`.
                 let port = if h.access == telepad_core::config::Access::Rdp {
@@ -377,7 +389,7 @@ impl Runtime {
                     .ws
                     .as_ref()
                     .and_then(|ws| ws.store.rdp_all().ok())
-                    .and_then(|mut m| m.remove(&h.alias));
+                    .and_then(|mut m| m.remove(h.alias.as_str()));
                 let text = match saved {
                     Some(r) => match platform::open_rdp_with(&r, host, port, &h.alias) {
                         Ok(not) if not.is_empty() => {
@@ -607,6 +619,11 @@ impl Runtime {
             }
             Effect::CopyText { text, notice } => {
                 self.win.copy_text(text);
+                Some(Msg::Notice(notice))
+            }
+            Effect::CopyJson { data, notice } => {
+                self.win
+                    .copy_text(telepad_core::table_export::to_json(&data));
                 Some(Msg::Notice(notice))
             }
             Effect::ExportTable { data, format } => {

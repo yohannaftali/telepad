@@ -112,7 +112,7 @@ fn findings_tab(p: &P<'_>) -> Vec<AnyElement> {
         d.security.host = None;
     })];
     hosts.extend(m.hosts.iter().map(|h| {
-        let a = h.entry.alias.clone();
+        let a = h.entry.alias.to_string();
         Item::edit(p, &a.clone(), d.host.as_ref() == Some(&a), move |d| {
             d.security.host = Some(a.clone());
         })
@@ -466,8 +466,8 @@ fn hosts_tab(p: &P<'_>) -> Table {
             let a = &h.entry.alias;
             let (sm, hs) = (s.summary(a), s.host(a));
             vec![
-                a.clone(),
-                sm.worst.title().into(),
+                a.to_string(),
+                sm.worst.title().to_string(),
                 sm.fail.to_string(),
                 sm.warn.to_string(),
                 sm.needs_access.to_string(),
@@ -483,7 +483,7 @@ fn hosts_tab(p: &P<'_>) -> Table {
         .iter()
         .map(|h| s.summary(&h.entry.alias).worst)
         .collect();
-    let names: Rc<Vec<String>> = Rc::new(list.iter().map(|h| h.entry.alias.clone()).collect());
+    let names: Rc<Vec<String>> = Rc::new(list.iter().map(|h| h.entry.alias.to_string()).collect());
     let (menu, open) = (names.clone(), names.clone());
     Table::new(
         p,
@@ -768,15 +768,15 @@ fn hunt_tab(p: &P<'_>) -> Vec<AnyElement> {
             .filter(|h| h.entry.access == Access::Ssh)
             .enumerate()
             .map(|(n, h)| {
-                let a = h.entry.alias.clone();
+                let a = h.entry.alias.to_string();
                 Checkbox::new(("hunt-host", n))
                     .label(a.clone())
                     .checked(s.hunt_hosts.contains(&a))
                     .on_click(p.edit(move |d, on: &bool| {
                         if *on {
-                            d.security.hunt_hosts.insert(a.clone());
+                            d.security.hunt_hosts.insert(a.to_string());
                         } else {
-                            d.security.hunt_hosts.remove(&a);
+                            d.security.hunt_hosts.remove(a.as_str());
                         }
                     }))
             });

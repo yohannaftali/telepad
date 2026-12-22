@@ -7,7 +7,7 @@
 //! from the model, so they follow their session; Overview and Docker are
 //! opened and closed only here.
 
-use telepad_core::config::SetKind;
+use telepad_domain::config::SetKind;
 
 use crate::state::Model;
 
@@ -116,7 +116,7 @@ impl Win {
 /// The named workspaces (#94): pick, add, save, delete.
 #[derive(Debug, Clone, PartialEq)]
 pub enum WkMsg {
-    Switch(telepad_core::prefs::Current),
+    Switch(telepad_domain::prefs::Current),
     /// Save the current layout now (autosave does it too).
     Save,
     /// Open the "Add workspace" dialog.

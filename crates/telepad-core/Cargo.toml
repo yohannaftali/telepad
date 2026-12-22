@@ -1,12 +1,13 @@
 [package]
 name = "telepad-core"
-description = "Telepad core: host inventory, OpenSSH collection, parsers and self-update (no GUI)."
+description = "Telepad core: the I/O of the domain - host inventory in SQLite, OpenSSH, files, databases, Portainer, self-update (no GUI)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
 [dependencies]
+telepad-domain.workspace = true
 # Free space in the file windows (#250); more of it on Windows, below.
 sysinfo = { version = "0.40.4", default-features = false, features = ["disk"] }
 aes = "0.8"
@@ -14,7 +15,6 @@ argon2 = "0.5"
 base64 = "0.22"
 calamine = "0.38.0"
 csv = "1.4.0"
-encoding_rs = "0.8.44"
 cbc = "0.1"
 ed25519-dalek = { version = "2", features = ["pkcs8", "pem"] }
 # gzip of SQL / CSV exports and dumps (#244).

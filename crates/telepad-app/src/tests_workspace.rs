@@ -2,11 +2,11 @@
 
 use std::time::Instant;
 
-use telepad_core::config::HostEntry;
-use telepad_core::store::UiPrefs;
-use telepad_core::update::UpdateConfig;
+use telepad_domain::config::HostEntry;
+use telepad_domain::store::UiPrefs;
+use telepad_domain::update::UpdateConfig;
 
-use telepad_core::prefs::{Current, WorkspacePrefs};
+use telepad_domain::prefs::{Current, WorkspacePrefs};
 
 use crate::workspace::{
     SNAP_LAYOUTS, Win, WkMsg, Workspace, WsMsg, ZONE_MAX, edge_zone, stack_rects, tile_rects,
@@ -35,10 +35,11 @@ fn started(layout: &str) -> (State, Vec<Effect>) {
     update(
         &mut s,
         Msg::HostsLoaded {
+            refused: vec![],
             hosts: Ok(vec![HostEntry {
                 id: Some(1),
                 hostname: "192.0.2.10".into(),
-                ..HostEntry::new("web1")
+                ..HostEntry::new("web1".parse().unwrap())
             }]),
             ssh_config_error: None,
         },
@@ -538,7 +539,7 @@ fn asking_for_an_open_page_restores_and_raises_it() {
     // #136: Edit / Open files / Open database / Log info / host page.
     use crate::editor::EdMsg;
     use crate::files::{FmMsg, Mode, Side};
-    use telepad_core::files::{Entry, Kind};
+    use telepad_domain::files::{Entry, Kind};
     let (mut s, _) = started("");
     let now = Instant::now();
     update(&mut s, Msg::Files(FmMsg::Open("web1".into())), now);
@@ -613,7 +614,7 @@ fn asking_for_an_open_page_restores_and_raises_it() {
 
 #[test]
 fn opening_an_open_database_or_log_info_raises_it() {
-    use telepad_core::db::{DbTarget, Engine};
+    use telepad_domain::db::{DbTarget, Engine};
     let (mut s, _) = started("");
     let now = Instant::now();
     let t = DbTarget {

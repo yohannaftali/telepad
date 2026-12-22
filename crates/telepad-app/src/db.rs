@@ -5,15 +5,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use telepad_core::config::HostEntry;
-use telepad_core::db::ddl::{self, TableEdit};
-use telepad_core::db::{
+use telepad_domain::config::HostEntry;
+use telepad_domain::db::ddl::{self, TableEdit};
+use telepad_domain::db::{
     Cell, DatabaseInfo, DbTarget, Engine, Grid, Login, Profile, ResultSet, ServerInfo, Statement,
     TableInfo, TableKind, TableRef, TableSummary, detect, sql,
 };
-use telepad_core::history::{Entry as LogEntry, Kind as LogKind, Outcome};
-use telepad_core::model::HostReport;
-use telepad_core::secret::Secret;
+use telepad_domain::history::{Entry as LogEntry, Kind as LogKind, Outcome};
+use telepad_domain::model::HostReport;
+use telepad_domain::secret::Secret;
 
 pub type DbId = u64;
 
@@ -224,7 +224,7 @@ pub struct DbSession {
     pub auto_connect: bool,
     /// SQL log (#100): this connection's history, oldest first (earlier
     /// sessions from `history.db`, then what ran now).
-    pub log: Vec<telepad_core::history::Entry>,
+    pub log: Vec<telepad_domain::history::Entry>,
     /// Statements sent and not answered yet, logged when they are.
     pub running_log: Option<RunningLog>,
     /// An export running (#139): rows written so far.
@@ -232,7 +232,7 @@ pub struct DbSession {
     /// The Import dialog (#139): the file read, waiting for Import.
     pub import: Option<ImportView>,
     /// Export database running (#244): where it is.
-    pub dumping: Option<telepad_core::db::dump::DumpProgress>,
+    pub dumping: Option<telepad_domain::db::dump::DumpProgress>,
     /// Run SQL file (#244): the file read, its preview, the run.
     pub run_file: Option<crate::db_dump::RunFileView>,
     /// A zip with several files: which one (#244).
@@ -242,22 +242,22 @@ pub struct DbSession {
 /// The Export dialog (#139).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ExportForm {
-    pub format: telepad_core::db::io::Format,
-    pub scope: telepad_core::db::io::Scope,
+    pub format: telepad_domain::db::io::Format,
+    pub scope: telepad_domain::db::io::Scope,
     pub semicolon: bool,
     /// SQL: CREATE TABLE first.
     pub create: bool,
     /// Also the hidden columns.
     pub all_columns: bool,
     /// CSV / SQL: gzip or zip (#244).
-    pub compression: telepad_core::db::compress::Compression,
+    pub compression: telepad_domain::db::compress::Compression,
 }
 
 /// A file read for import (#139).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImportView {
     pub name: String,
-    pub file: telepad_core::db::io::ImportFile,
+    pub file: telepad_domain::db::io::ImportFile,
     pub running: bool,
 }
 
@@ -413,7 +413,7 @@ pub struct DbDraft {
     pub dump: Option<crate::db_dump::DumpForm>,
     /// Run SQL file (#244): the database name typed to confirm, and how.
     pub run_typed: String,
-    pub run_opts: telepad_core::db::restore::RunOpts,
+    pub run_opts: telepad_domain::db::restore::RunOpts,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -469,13 +469,13 @@ pub enum DbJob {
         cols: Vec<sql::ColFilter>,
         sort: sql::Sort,
         page: Option<(u64, u64)>,
-        spec: telepad_core::db::io::ExportSpec,
+        spec: telepad_domain::db::io::ExportSpec,
         path: std::path::PathBuf,
     },
     /// Whole-database dump into `path` (#244) → [`DbMsg::DumpProgress`]
     /// …, [`DbMsg::Dumped`].
     Dump {
-        spec: telepad_core::db::dump::DumpSpec,
+        spec: telepad_domain::db::dump::DumpSpec,
         path: std::path::PathBuf,
     },
     /// Run SQL file (#244) → [`DbMsg::RunFileProgress`] …,
@@ -484,8 +484,8 @@ pub enum DbJob {
         database: String,
         schema: String,
         text: crate::db_dump::SqlText,
-        plan: std::sync::Arc<telepad_core::db::restore::Plan>,
-        opts: telepad_core::db::restore::RunOpts,
+        plan: std::sync::Arc<telepad_domain::db::restore::Plan>,
+        opts: telepad_domain::db::restore::RunOpts,
     },
     /// Rows of a file in one transaction (#139) → [`DbMsg::Imported`].
     Import {
@@ -542,7 +542,7 @@ pub enum DbEffect {
         name: String,
         engine: Engine,
         grid: Grid,
-        spec: telepad_core::db::io::ExportSpec,
+        spec: telepad_domain::db::io::ExportSpec,
     },
     /// Open dialog and read the file (#139) → [`DbMsg::ImportLoaded`], or
     /// [`DbMsg::ZipChoose`] for a zip with several files. `path` / `entry`:
@@ -586,7 +586,7 @@ pub enum DbEffect {
         key: String,
     },
     /// Write one SQL log entry to `history.db` (#100).
-    Log(telepad_core::history::Entry),
+    Log(telepad_domain::history::Entry),
     /// This connection's history → [`DbMsg::LogLoaded`].
     LoadLog {
         id: DbId,
@@ -596,7 +596,7 @@ pub enum DbEffect {
         key: String,
     },
     /// Save the entries as CSV (native save dialog).
-    ExportLog(Vec<telepad_core::history::Entry>),
+    ExportLog(Vec<telepad_domain::history::Entry>),
 }
 
 #[derive(Debug, Clone)]
@@ -722,13 +722,13 @@ pub enum DbMsg {
     },
     Exported {
         id: DbId,
-        result: Result<telepad_core::db::io::ExportDone, telepad_core::db::JobError>,
+        result: Result<telepad_domain::db::io::ExportDone, telepad_domain::db::JobError>,
     },
     /// Export the shown result of the Query tab (#139).
     ExportResult {
         id: DbId,
-        format: telepad_core::db::io::Format,
-        compression: telepad_core::db::compress::Compression,
+        format: telepad_domain::db::io::Format,
+        compression: telepad_domain::db::compress::Compression,
     },
     /// Export database… on a database (PostgreSQL: schema) of the tree (#244).
     DumpOpen {
@@ -741,12 +741,12 @@ pub enum DbMsg {
     DumpRun(DbId),
     DumpProgress {
         id: DbId,
-        progress: telepad_core::db::dump::DumpProgress,
+        progress: telepad_domain::db::dump::DumpProgress,
     },
     Dumped {
         id: DbId,
         database: String,
-        result: Result<telepad_core::db::dump::DumpDone, telepad_core::db::JobError>,
+        result: Result<telepad_domain::db::dump::DumpDone, telepad_domain::db::JobError>,
     },
     /// Run SQL file… into a database (PostgreSQL: schema) (#244).
     RunFileOpen {
@@ -764,11 +764,11 @@ pub enum DbMsg {
     RunFileRun(DbId),
     RunFileProgress {
         id: DbId,
-        progress: telepad_core::db::restore::RunProgress,
+        progress: telepad_domain::db::restore::RunProgress,
     },
     RunFileDone {
         id: DbId,
-        result: Result<telepad_core::db::restore::RunDone, String>,
+        result: Result<telepad_domain::db::restore::RunDone, String>,
     },
     RunFileClose(DbId),
     /// A zip holds several files (#244): ask which.
@@ -787,7 +787,7 @@ pub enum DbMsg {
     ImportOpen(DbId),
     ImportLoaded {
         id: DbId,
-        result: Result<(String, telepad_core::db::io::ImportFile), String>,
+        result: Result<(String, telepad_domain::db::io::ImportFile), String>,
     },
     ImportClose(DbId),
     /// Import the file with the map (one transaction).
@@ -876,7 +876,7 @@ pub enum DbMsg {
     },
     LogLoaded {
         id: DbId,
-        result: Result<Vec<telepad_core::history::Entry>, String>,
+        result: Result<Vec<telepad_domain::history::Entry>, String>,
     },
     /// Clear the SQL log of this connection (asked first in the window).
     LogClear(DbId),
@@ -909,7 +909,7 @@ pub fn import_statements(
     v: &ImportView,
     map: &[Option<String>],
 ) -> Vec<Statement> {
-    use telepad_core::db::io::Format;
+    use telepad_domain::db::io::Format;
     if v.file.format == Format::Sql {
         return v
             .file
@@ -924,7 +924,7 @@ pub fn import_statements(
     if map.iter().all(Option::is_none) {
         return Vec::new();
     }
-    telepad_core::db::io::import_statements(engine, t, &info.columns, map, &v.file.rows)
+    telepad_domain::db::io::import_statements(engine, t, &info.columns, map, &v.file.rows)
 }
 
 /// The pager of the shown page (back to the model after a refused change);
@@ -1553,7 +1553,7 @@ pub fn update(
             if s.exporting.is_some() {
                 return fx;
             }
-            use telepad_core::db::io::{ExportSpec, Format, Scope};
+            use telepad_domain::db::io::{ExportSpec, Format, Scope};
             let columns: Vec<String> = g
                 .columns
                 .iter()
@@ -1608,7 +1608,7 @@ pub fn update(
                 return fx;
             }
             s.exporting = Some(0);
-            let spec = telepad_core::db::io::ExportSpec {
+            let spec = telepad_domain::db::io::ExportSpec {
                 format,
                 columns: grid.columns.clone(),
                 compression,
@@ -1650,8 +1650,8 @@ pub fn update(
                     if done.stored < done.raw {
                         note.push_str(&format!(
                             " — {}, {} on disk",
-                            telepad_core::db::human_size(done.raw),
-                            telepad_core::db::human_size(done.stored)
+                            telepad_domain::db::human_size(done.raw),
+                            telepad_domain::db::human_size(done.stored)
                         ));
                     }
                     s.notice = Some(format!("Exported {rows} row(s) to {file}{note}"));
@@ -1670,7 +1670,7 @@ pub fn update(
                         None,
                     );
                 }
-                Err(telepad_core::db::JobError::NoFile) => {}
+                Err(telepad_domain::db::JobError::NoFile) => {}
                 Err(e) => {
                     s.error = Some(format!("Export failed: {e}"));
                     log_sql(
@@ -1709,7 +1709,7 @@ pub fn update(
                     .as_ref()
                     .map(|i| i.columns.clone())
                     .unwrap_or_default();
-                d.import_map = telepad_core::db::io::auto_map(&file.headers, &cols);
+                d.import_map = telepad_domain::db::io::auto_map(&file.headers, &cols);
                 s.import = Some(ImportView {
                     name,
                     file,
@@ -2626,8 +2626,8 @@ pub(crate) fn log_sql(
         kind: LogKind::Sql,
         host: s.target.host.clone(),
         target: s.target.key(),
-        title: telepad_core::history::mask_secrets(&run.title),
-        detail: telepad_core::history::mask_secrets(&run.statements.join(";\n")),
+        title: telepad_domain::history::mask_secrets(&run.title),
+        detail: telepad_domain::history::mask_secrets(&run.statements.join(";\n")),
         outcome,
         error,
         rows,

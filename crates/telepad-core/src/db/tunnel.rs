@@ -206,7 +206,7 @@ mod tests {
     fn forward_options_come_before_the_alias() {
         let s = SshSettings::new(PathBuf::from("/tmp/telepad.ssh_config"));
         let h = HostEntry {
-            alias: "db1".into(),
+            alias: "db1".parse().unwrap(),
             ..Default::default()
         };
         let a = tunnel_args(&s, &h, 40001, "172.18.0.5", 3306);
