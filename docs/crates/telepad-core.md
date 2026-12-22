@@ -56,11 +56,12 @@ outside libraries: [DEPENDENCIES.md](../DEPENDENCIES.md)
 | Module | What it does |
 |---|---|
 | `collector.rs` | Runs `ssh -F <config> -T -o BatchMode=yes … <alias> sh -s` with `script.sh` on stdin, bounded worker pool, timeouts, `Scope` (which tiers), `carry_over` of skipped facts, ping / TCP `reach` checks; results go back as `Update`s over a channel |
-| `script.sh` | The remote, read-only POSIX `sh` script, embedded with `include_str!`; one `===SECTION===` per metric (sensors: `THERMAL`, `HWMON`, `NVIDIA` via `nvidia-smi`, `IPMI`); `TP_STATIC` / `TP_SLOW` switch the slower tiers |
+| `script.sh` | The remote, read-only POSIX `sh` script, embedded with `include_str!`; one `===SECTION===` per metric (sensors: `THERMAL`, `HWMON`, `NVIDIA` via `nvidia-smi`, `IPMI`); on a Mac also `MACOS` (#306), printed in the daily and in the live part; `TP_STATIC` / `TP_SLOW` switch the slower tiers |
 | `parse.rs` | Pure parsers for every section → `model` types; tested against `tests/fixtures/*.txt` |
 | `model.rs` | Report types (`HostReport`, disks, sensors, containers, …; `serde::Serialize` for `--json`) and formatting helpers (`human_kb`, `human_uptime`) |
 | `cluster.rs` | Docker Swarm and Kubernetes model and parsers |
 | `eol.rs` | End-of-support dates per distribution release |
+| `macos.rs` | The `MACOS` section (#306): processor, cores by kind, macOS version, uptime, load, memory as Activity Monitor counts it, swap, CPU use |
 | `local.rs` | My Computer: collect this PC without SSH (Windows via `sysinfo` and `netstat`; Linux / macOS by running `script.sh` locally) |
 | `local/security.rs` | My Computer on Windows (#211): Windows Security (`antivirus`: Defender's `MSFT_MpComputerStatus` + Security Center `productState`, `firewall_profiles` with Group Policy first, `smartscreen`), Windows Update from the local cache (`UPDATE_SCRIPT`, offline search, `parse_update`), installed programs from the Uninstall keys (`parse_reg`, `apps`: no system components / updates, one row per name + version); slow facts kept between reads by `local::keep_slow` |
 | `local/sensors.rs` | My Computer sensors on Windows (#193; drives #196: `drive_name` / `drive_temperatures` parse the storage descriptors from `platform::storage_property`, chip `Disk <n>`, LibreHardwareMonitor drive rows dropped when present): `nvidia-smi`, LibreHardwareMonitor's WMI namespace only if it happens to run (never suggested), the ACPI thermal zone as fallback; `merge` (no duplicates) and the note that says why readings are missing (`HostReport::sensors_note`) |

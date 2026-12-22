@@ -28,6 +28,25 @@ echo "===CPUINFO==="
 grep -m1 -E '^(model name|Hardware|Processor|cpu model)' /proc/cpuinfo 2>/dev/null
 echo "cores: $(grep -c '^processor' /proc/cpuinfo 2>/dev/null)"
 
+# macOS has no /proc and no os-release (#306): key=value lines, here the daily
+# facts, below the live ones (the parser joins both parts).
+if [ "$(uname -s 2>/dev/null)" = Darwin ]; then
+  echo "===MACOS==="
+  if command -v sw_vers >/dev/null 2>&1; then
+    echo "osname=$(sw_vers -productName 2>/dev/null)"
+    echo "osversion=$(sw_vers -productVersion 2>/dev/null)"
+  fi
+  if command -v sysctl >/dev/null 2>&1; then
+    echo "cpu=$(sysctl -n machdep.cpu.brand_string 2>/dev/null)"
+    echo "cores=$(sysctl -n hw.ncpu 2>/dev/null)"
+    # Kinds of cores (Apple Silicon): "Performance", "Efficiency", ...
+    for l in 0 1 2; do
+      n=$(sysctl -n "hw.perflevel$l.physicalcpu" 2>/dev/null)
+      [ -n "$n" ] && echo "corekind=$n|$(sysctl -n "hw.perflevel$l.name" 2>/dev/null)"
+    done
+  fi
+fi
+
 echo "===GPUINFO==="
 # Graphics adapters (#216): slot|vendor|device|driver|vram bytes|lspci name.
 for c in /sys/class/drm/card[0-9]*; do
@@ -64,6 +83,20 @@ grep -E '^(MemTotal|MemFree|MemAvailable|Buffers|Cached|SReclaimable|SwapTotal|S
 
 echo "===DF==="
 df -P -k 2>/dev/null
+
+if [ "$(uname -s 2>/dev/null)" = Darwin ]; then
+  echo "===MACOS==="
+  echo "now=$(date +%s 2>/dev/null)"
+  if command -v sysctl >/dev/null 2>&1; then
+    echo "boot=$(sysctl -n kern.boottime 2>/dev/null)"
+    echo "load=$(sysctl -n vm.loadavg 2>/dev/null)"
+    echo "memsize=$(sysctl -n hw.memsize 2>/dev/null)"
+    echo "swap=$(sysctl -n vm.swapusage 2>/dev/null)"
+  fi
+  command -v vm_stat >/dev/null 2>&1 && vm_stat 2>/dev/null
+  # Two samples: the first one is the average since the start.
+  command -v top >/dev/null 2>&1 && top -l 2 -n 0 -s 1 2>/dev/null | grep '^CPU usage' | tail -n 1
+fi
 
 echo "===THERMAL==="
 for z in /sys/class/thermal/thermal_zone*; do

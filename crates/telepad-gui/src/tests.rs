@@ -1522,3 +1522,39 @@ fn a_small_window_keeps_the_file_lists(cx: &mut TestAppContext) {
         crate::files::PANEL_MIN
     );
 }
+
+/// #306: the System section says which processor a Mac has, and why a value is
+/// missing; never a bare question mark.
+#[gpui_kit::test]
+fn the_host_page_names_the_processor(cx: &mut TestAppContext) {
+    use telepad_core::model::CoreKind;
+    let (w, core, _) = window(cx);
+    core.update(cx, |c, cx| {
+        let r = c.state.model.hosts[0].report.as_mut().expect("reported");
+        r.cpu_model = "Apple M2 Pro".into();
+        r.cpu_cores = Some(12);
+        r.cpu_core_kinds = [("performance", 8), ("efficiency", 4)]
+            .map(|(name, count)| CoreKind {
+                name: name.into(),
+                count,
+            })
+            .to_vec();
+        c.send(Msg::Select(Some(0)), cx);
+    });
+    cx.run_until_parked();
+    let shows = |label: &str, cx: &mut TestAppContext| {
+        cx.update_window(w, |_, w, cx| {
+            w.render_frame(cx);
+            w.try_find_by_label(label).is_some()
+        })
+        .expect("open")
+    };
+    assert!(shows(
+        "Apple M2 Pro (12 cores: 8 performance + 4 efficiency)",
+        cx
+    ));
+    assert!(shows("Uptime: not reported by this host", cx));
+    core.update(cx, |c, cx| c.send(Msg::Select(Some(1)), cx));
+    cx.run_until_parked();
+    assert!(shows("CPU: not reported by this host", cx));
+}

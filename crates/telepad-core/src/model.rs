@@ -19,6 +19,9 @@ pub struct HostReport {
     pub load_avg: Option<[f32; 3]>,
     pub cpu_model: String,
     pub cpu_cores: Option<u32>,
+    /// Kinds of cores with their number, fastest first (#306, Apple Silicon);
+    /// empty when all are alike or the host does not say.
+    pub cpu_core_kinds: Vec<CoreKind>,
     pub cpu_usage_pct: Option<f32>,
     pub memory: Option<Memory>,
     pub disks: Vec<Disk>,
@@ -55,7 +58,37 @@ pub struct HostReport {
     pub sec_slow: Option<crate::security::SlowSec>,
 }
 
+/// Cores of one kind (#306): `performance` / `efficiency`, as macOS names them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CoreKind {
+    pub name: String,
+    pub count: u32,
+}
+
 impl HostReport {
+    /// "Apple M2 Pro (12 cores: 8 performance + 4 efficiency)"; only what the
+    /// host reported, `None` when that is nothing.
+    pub fn cpu_text(&self) -> Option<String> {
+        let cores = self.cpu_cores.map(|n| {
+            let kinds: Vec<String> = self
+                .cpu_core_kinds
+                .iter()
+                .map(|k| format!("{} {}", k.count, k.name))
+                .collect();
+            let s = if n == 1 { "" } else { "s" };
+            if kinds.is_empty() {
+                format!("{n} core{s}")
+            } else {
+                format!("{n} core{s}: {}", kinds.join(" + "))
+            }
+        });
+        match (self.cpu_model.is_empty(), cores) {
+            (false, Some(c)) => Some(format!("{} ({c})", self.cpu_model)),
+            (false, None) => Some(self.cpu_model.clone()),
+            (true, c) => c,
+        }
+    }
+
     /// The Graphics section (#216): adapters joined with this round's readings.
     pub fn graphics(&self) -> Vec<crate::gpu::Gpu> {
         crate::gpu::graphics(&self.gpus, &self.gpu_live)

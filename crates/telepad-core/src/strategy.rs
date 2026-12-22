@@ -9,7 +9,7 @@ use std::time::Duration;
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
-use crate::model::{HostReport, Listener, Maintenance, NetAddr};
+use crate::model::{CoreKind, HostReport, Listener, Maintenance, NetAddr};
 use crate::store::StoreError;
 
 pub const STRATEGY_FILE: &str = "update.db";
@@ -170,6 +170,8 @@ pub struct StaticFacts {
     pub arch: String,
     pub cpu_model: String,
     pub cpu_cores: Option<u32>,
+    /// Kinds of cores (#306).
+    pub cpu_core_kinds: Vec<CoreKind>,
     /// Graphics adapters (#216).
     pub gpus: Vec<crate::gpu::Gpu>,
 }
@@ -187,6 +189,7 @@ impl StaticFacts {
             arch: r.arch.clone(),
             cpu_model: r.cpu_model.clone(),
             cpu_cores: r.cpu_cores,
+            cpu_core_kinds: r.cpu_core_kinds.clone(),
             gpus: r.gpus.clone(),
         }
     }
@@ -202,6 +205,7 @@ impl StaticFacts {
         r.arch.clone_from(&self.arch);
         r.cpu_model.clone_from(&self.cpu_model);
         r.cpu_cores = self.cpu_cores;
+        r.cpu_core_kinds.clone_from(&self.cpu_core_kinds);
         r.gpus.clone_from(&self.gpus);
     }
 }
@@ -650,6 +654,10 @@ mod tests {
             os_version_id: "24.04".into(),
             kernel: "6.8.0-45-generic".into(),
             cpu_cores: Some(8),
+            cpu_core_kinds: vec![CoreKind {
+                name: "performance".into(),
+                count: 8,
+            }],
             addresses: vec![NetAddr {
                 interface: "eth0".into(),
                 family: "inet".into(),
@@ -775,6 +783,7 @@ mod tests {
         let (st, age) = web.static_info.as_ref().unwrap();
         assert_eq!(st.os_pretty, "Ubuntu 24.04.1 LTS");
         assert_eq!(st.cpu_cores, Some(8));
+        assert_eq!(st.cpu_core_kinds, report().cpu_core_kinds, "kept (#306)");
         assert_eq!(*age, Duration::from_secs(4_600));
         let (sl, age) = web.slow.as_ref().unwrap();
         assert_eq!(*sl, SlowFacts::default());

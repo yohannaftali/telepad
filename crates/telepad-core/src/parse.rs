@@ -77,6 +77,9 @@ pub fn parse_report(output: &str) -> HostReport {
     }
     r.cpu_usage_pct = cpu_usage(get("STAT1").first(), get("STAT2").first());
     r.memory = parse_meminfo(get("MEMINFO"));
+    if let Some(m) = s.get("MACOS") {
+        crate::macos::apply(m, &mut r);
+    }
     r.disks = parse_df(get("DF"));
     r.addresses = parse_ip(get("IPADDR"));
     r.sensors = parse_sensors(get("THERMAL"), get("HWMON"));

@@ -14,6 +14,7 @@ pub mod hostsync;
 pub mod local;
 pub mod local_keys;
 pub mod login_log;
+pub mod macos;
 pub mod model;
 pub mod parse;
 pub mod platform;

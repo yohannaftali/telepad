@@ -1,0 +1,35 @@
+===TELEPAD===
+===HOSTNAME===
+mac02
+===OSRELEASE===
+===UNAME===
+Darwin
+22.6.0
+x86_64
+===CPUINFO===
+cores: 
+===MACOS===
+osname=macOS
+osversion=13.6.1
+cpu=Intel(R) Core(TM) i7-9750H CPU @ 2.60GHz
+cores=12
+===DF===
+Filesystem   1024-blocks      Used Available Capacity  Mounted on
+/dev/disk1s5   488245288  10959092 212000000     5%    /
+===MACOS===
+now=1734922800
+boot={ sec = 1734915600, usec = 0 } Mon Dec 23 01:00:00 2024
+load={ 2.10 1.98 1.90 }
+memsize=17179869184
+swap=total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
+Mach Virtual Memory Statistics: (page size of 4096 bytes)
+Pages free:                              200000.
+Pages wired down:                        700000.
+Pages purgeable:                          50000.
+Anonymous pages:                        1500000.
+Pages occupied by compressor:            100000.
+CPU usage: 12.5% user, 7.50% sys, 80.0% idle 
+===THERMAL===
+===HWMON===
+===NVIDIA===
+===IPMI===
