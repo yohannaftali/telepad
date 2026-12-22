@@ -453,15 +453,9 @@ pub fn docker_text(r: &HostReport) -> Option<String> {
 }
 
 pub fn ago(t: Option<Instant>) -> String {
-    let Some(s) = t.map(|t| crate::clock::since(t).as_secs()) else {
-        return "never".into();
-    };
-    match s {
-        0..60 => format!("{s}s ago"),
-        60..3600 => format!("{}m ago", s / 60),
-        3600..172_800 => format!("{}h {}m ago", s / 3600, s % 3600 / 60),
-        _ => format!("{}d {}h ago", s / 86400, s % 86400 / 3600),
-    }
+    t.map_or("never".into(), |t| {
+        format!("{} ago", crate::clock::short(crate::clock::since(t)))
+    })
 }
 
 /// A usage bar with its text.

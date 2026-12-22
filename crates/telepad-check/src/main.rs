@@ -504,7 +504,7 @@ fn run_portainer_stack(
     ws: &telepad_core::Workspace,
     host: &telepad_core::config::HostEntry,
     p: &telepad_core::portainer::Portainer,
-    token: &telepad_core::db::Secret,
+    token: &telepad_core::secret::Secret,
     sname: &str,
 ) -> ExitCode {
     use telepad_core::portainer as pc;

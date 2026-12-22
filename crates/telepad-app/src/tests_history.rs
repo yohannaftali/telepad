@@ -337,7 +337,7 @@ fn db_connected(s: &mut State) -> u64 {
             saved_password: false,
         },
     );
-    s.drafts.db.get_mut(&id).unwrap().password = "pw".into();
+    s.drafts.db.get_mut(&id).unwrap().password = telepad_core::secret::Secret::new("pw");
     db(s, DbMsg::Connect(id));
     db(
         s,

@@ -4,7 +4,8 @@
 //! made from a worker thread: on Linux the Secret Service goes over D-Bus and
 //! may wait for an unlock prompt.
 
-use telepad_core::db::{Secret, secret};
+use telepad_core::db::secret;
+use telepad_core::secret::Secret;
 use telepad_core::{platform, portainer};
 
 pub trait Vault: Send + Sync {

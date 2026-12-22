@@ -230,8 +230,8 @@ impl Browser {
                     ))
                     .child(row(
                         "Password",
-                        p.field("db-pass", &d.password, move |d, t| {
-                            on(d, id, |d| d.password = t);
+                        p.field("db-pass", d.password.expose(), move |d, t| {
+                            on(d, id, |d| d.password.set(t));
                         })
                         .masked()
                         .focused()

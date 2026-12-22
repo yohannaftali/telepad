@@ -492,7 +492,7 @@ fn rdp_password(p: &P<'_>, ed: &Editor) -> Vec<Div> {
             .child(sized(
                 160.,
                 p.ed_field("rdp-pass", ed.rdp_cred_pass.expose(), |e, t| {
-                    *e.rdp_cred_pass.expose_mut() = t;
+                    e.rdp_cred_pass.set(t);
                 })
                 .placeholder("password")
                 .masked(),
@@ -500,7 +500,7 @@ fn rdp_password(p: &P<'_>, ed: &Editor) -> Vec<Div> {
             .child(sized(
                 160.,
                 p.ed_field("rdp-pass2", ed.rdp_cred_pass2.expose(), |e, t| {
-                    *e.rdp_cred_pass2.expose_mut() = t;
+                    e.rdp_cred_pass2.set(t);
                 })
                 .placeholder("repeat")
                 .masked(),

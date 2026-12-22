@@ -9,7 +9,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use telepad_core::config::{HostEntry, LOCAL_ALIAS};
-use telepad_core::db::Secret;
 use telepad_core::db::human_size;
 use telepad_core::files::batch;
 use telepad_core::files::between::{Job, Outcome};
@@ -27,6 +26,7 @@ use telepad_core::files::undo::Change;
 use telepad_core::files::view::{self, Look, Thumb};
 use telepad_core::files::{Entry, Kind, Space, local_join, local_parent, sftp, trash};
 use telepad_core::files::{archive, checksum, usage};
+use telepad_core::secret::Secret;
 
 use telepad_core::history::{Entry as LogEntry, Kind as LogKind, Outcome as LogOutcome};
 

@@ -3413,7 +3413,7 @@ fn an_encrypted_archive_asks_for_a_password_that_is_not_kept() {
         DialogKind::ArchivePassword { .. }
     ));
     assert!(send(&mut s, FmMsg::Confirm(id)).is_empty(), "nothing typed");
-    *draft(&mut s).archive_password.expose_mut() = "s3cret".into();
+    draft(&mut s).archive_password.set("s3cret".into());
     let fx = send(&mut s, FmMsg::Confirm(id));
     assert!(
         matches!(&fx[..], [FmEffect::ArchiveExtract { password: Some(p), .. }] if p.expose() == "s3cret")

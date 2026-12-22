@@ -85,7 +85,7 @@ fn connected(s: &mut State, engine: Engine, databases: &[&str]) -> DbId {
             saved_password: false,
         },
     );
-    draft(s).password = "pw".into();
+    draft(s).password = telepad_core::secret::Secret::new("pw");
     send(s, DbMsg::Connect(id));
     send(
         s,
@@ -265,7 +265,7 @@ fn open_loads_the_saved_connection_and_connect_sends_the_login_once() {
     assert_eq!(session(&s).status, DbStatus::Login);
     assert!(session(&s).error.as_deref().unwrap().contains("1045"));
 
-    draft(&mut s).password = "secret".into();
+    draft(&mut s).password = telepad_core::secret::Secret::new("secret");
     let fx = send(&mut s, DbMsg::Connect(id));
     match &fx[..] {
         [

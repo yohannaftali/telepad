@@ -311,7 +311,7 @@ fn operation(p: &P<'_>, s: &FileSession, d: &FileDraft, a: &Asked) -> Dialog {
                     ))
                     .into_any_element(),
                 p.field("archive-pass", d.archive_password.expose(), move |d, t| {
-                    on(d, id, |d| *d.archive_password.expose_mut() = t);
+                    on(d, id, |d| d.archive_password.set(t));
                 })
                 .masked()
                 .focused()

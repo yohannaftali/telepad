@@ -22,6 +22,7 @@ pub mod portainer;
 pub mod prefs;
 pub mod rdp;
 pub mod seclog;
+pub mod secret;
 pub mod security;
 pub mod store;
 pub mod strategy;

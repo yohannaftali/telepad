@@ -1413,7 +1413,7 @@ fn form(p: &P<'_>, f: &PtForm) -> Dialog {
         .child(row(
             "API token",
             p.field("pt-token", f.token.expose(), |d, t| {
-                on_form(d, |f| *f.token.expose_mut() = t);
+                on_form(d, |f| f.token.set(t));
             })
             .placeholder(if f.original.is_some() {
                 "leave empty to keep the saved token"

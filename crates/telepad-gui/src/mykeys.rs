@@ -396,7 +396,7 @@ fn generate(p: &P<'_>, g: &GenForm) -> Dialog {
     .child(row(
         "Passphrase",
         gen_field(p, "gen-pass", g.pass.expose(), |g, t| {
-            *g.pass.expose_mut() = t;
+            g.pass.set(t);
         })
         .placeholder("recommended")
         .masked(),
@@ -404,7 +404,7 @@ fn generate(p: &P<'_>, g: &GenForm) -> Dialog {
     .child(row(
         "Repeat",
         gen_field(p, "gen-pass2", g.pass2.expose(), |g, t| {
-            *g.pass2.expose_mut() = t;
+            g.pass2.set(t);
         })
         .masked(),
     ))
@@ -502,7 +502,7 @@ fn convert(p: &P<'_>, c: &ConvertForm) -> Dialog {
             c.pass_in.expose(),
             "",
             |c, t| {
-                *c.pass_in.expose_mut() = t;
+                c.pass_in.set(t);
             },
         )))
     })
@@ -531,10 +531,10 @@ fn convert(p: &P<'_>, c: &ConvertForm) -> Dialog {
                         "conv-out",
                         c.pass_out.expose(),
                         "new passphrase",
-                        |c, t| *c.pass_out.expose_mut() = t,
+                        |c, t| c.pass_out.set(t),
                     ))
                     .child(pass("conv-out2", c.pass_out2.expose(), "repeat", |c, t| {
-                        *c.pass_out2.expose_mut() = t
+                        c.pass_out2.set(t)
                     })),
             );
         }

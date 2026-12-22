@@ -135,8 +135,8 @@ fn generate_defaults_to_ed25519_in_ssh_and_checks_the_form() {
             .generate
             .as_mut()
             .unwrap();
-        *g.pass.expose_mut() = "one".into();
-        *g.pass2.expose_mut() = "two".into();
+        g.pass.set("one".into());
+        g.pass2.set("two".into());
     }
     assert!(mk(&mut s, MkMsg::Generate).is_empty());
     let g = s
@@ -159,7 +159,7 @@ fn generate_defaults_to_ed25519_in_ssh_and_checks_the_form() {
             .generate
             .as_mut()
             .unwrap();
-        *g.pass2.expose_mut() = "one".into();
+        g.pass2.set("one".into());
     }
     let fx = mk(&mut s, MkMsg::Generate);
     match &fx[..] {
@@ -240,7 +240,7 @@ fn convert_asks_for_the_passphrase_and_pkcs12_needs_one() {
             .convert
             .as_mut()
             .unwrap();
-        *c.pass_in.expose_mut() = "pw".into();
+        c.pass_in.set("pw".into());
         c.target = Target::Pkcs12;
         c.mode = PassMode::Remove;
     }

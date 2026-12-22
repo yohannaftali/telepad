@@ -4227,11 +4227,11 @@ mod tests {
             self.wait();
             Ok(())
         }
-        fn db_load(&self, _: &str) -> Result<Option<telepad_core::db::Secret>, String> {
+        fn db_load(&self, _: &str) -> Result<Option<telepad_core::secret::Secret>, String> {
             self.wait();
             Ok(None)
         }
-        fn db_save(&self, _: &str, _: &telepad_core::db::Secret) -> Result<(), String> {
+        fn db_save(&self, _: &str, _: &telepad_core::secret::Secret) -> Result<(), String> {
             self.wait();
             Ok(())
         }
@@ -4239,11 +4239,11 @@ mod tests {
             self.wait();
             Ok(())
         }
-        fn token_load(&self, _: &str) -> Result<Option<telepad_core::db::Secret>, String> {
+        fn token_load(&self, _: &str) -> Result<Option<telepad_core::secret::Secret>, String> {
             self.wait();
             Ok(None)
         }
-        fn token_save(&self, _: &str, _: &telepad_core::db::Secret) -> Result<(), String> {
+        fn token_save(&self, _: &str, _: &telepad_core::secret::Secret) -> Result<(), String> {
             self.wait();
             Ok(())
         }
@@ -4284,7 +4284,7 @@ mod tests {
             Effect::RdpCredSave {
                 address: "192.0.2.10".into(),
                 user: "admin".into(),
-                password: telepad_core::db::Secret::new("x"),
+                password: telepad_core::secret::Secret::new("x"),
             },
             Effect::RdpCredForget {
                 address: "192.0.2.10".into(),

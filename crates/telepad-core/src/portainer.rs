@@ -21,8 +21,8 @@ use serde_json::Value;
 
 use crate::collector::SshSettings;
 use crate::config::HostEntry;
-use crate::db::Secret;
 use crate::db::tunnel::Tunnel;
+use crate::secret::Secret;
 
 /// Oldest Portainer whose API takes an access token (`X-API-Key`).
 pub const MIN_VERSION: &str = "2.11.0";
