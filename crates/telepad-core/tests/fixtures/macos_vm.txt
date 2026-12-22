@@ -1,0 +1,41 @@
+===TELEPAD===
+===UNAME===
+Darwin
+25.6.0
+arm64
+===MACOS===
+osname=macOS
+osversion=26.7.3
+cpu=Apple M1 (Virtual)
+cores=3
+corekind=3|Standard
+===MACOS===
+now=1797926600
+boot={ sec = 1797926364, usec = 0 } Tue Dec 22 07:59:24 2026
+load={ 21.69 21.63 11.06 }
+memsize=7516192768
+swap=total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
+Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                                    57679.
+Pages active:                                 148323.
+Pages inactive:                               118694.
+Pages speculative:                             39598.
+Pages throttled:                                   0.
+Pages wired down:                              57626.
+Pages purgeable:                                 403.
+"Translation faults":                        4730857.
+Pages copy-on-write:                          298505.
+Pages zero filled:                           1950570.
+Pages reactivated:                            261465.
+Pages purged:                                   4427.
+File-backed pages:                            239402.
+Anonymous pages:                               67213.
+Pages stored in compressor:                   118510.
+Pages occupied by compressor:                  35807.
+Decompressions:                                52898.
+Compressions:                                 203504.
+Pageins:                                      601347.
+Pageouts:                                       2087.
+Swapins:                                           0.
+Swapouts:                                          0.
+CPU usage: 20.43% user, 16.9% sys, 63.46% idle 

@@ -2,6 +2,13 @@
 
 Newest first.
 
+## [2026-12-22] — fix(collector): read the processor and system facts of a Mac (#306)
+- `script.sh` prints `===MACOS===` on Darwin only, in the daily part (`sw_vers`, processor, cores by kind) and in the live part (boot time, load, `vm_stat`, swap, `top`); `telepad-core/src/macos.rs` parses it; `HostReport::cpu_core_kinds` (kept in `update.db`) and `cpu_text`. Memory as Activity Monitor counts it.
+- Host page: "Apple M2 Pro (12 cores: 8 performance + 4 efficiency)", other hosts "<model> (4 cores)"; a value not reported is a dash with the reason in its tooltip. `telepad-check` prints the same text.
+- CI's macOS job reads the Apple Silicon runner and checks the values.
+- Reviews: architects diff OK with notes (`top -l 2` makes a Mac's read a second or two longer), gpui-ux diff OK.
+- Verified: script output old / new identical in Debian and BusyBox containers (live numbers masked); fixtures Apple Silicon, Intel (documented formats) and a real virtual M1 (CI); 779 tests, clippy, fmt. Not verified: a physical Mac with two kinds of cores, an Intel Mac.
+
 ## [2026-12-22] — #300 tested and merged
 - Pull request #307; every criterion passed (tester found two more text checks in the runtime, fixed with `SftpError` / `Sftp::alive`); CI green on Windows, Ubuntu, macOS, db-live, files-live.
 

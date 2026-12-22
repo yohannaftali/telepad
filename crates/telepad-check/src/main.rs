@@ -226,9 +226,8 @@ fn report(results: &[Collected], json: bool) -> ExitCode {
                         println!("   Uptime  : {}", human_uptime(u));
                     }
                     println!(
-                        "   CPU     : {} x{}  usage {}  load {}",
-                        r.cpu_model,
-                        r.cpu_cores.map_or("?".into(), |c| c.to_string()),
+                        "   CPU     : {}  usage {}  load {}",
+                        r.cpu_text().unwrap_or_else(|| "not reported".into()),
                         r.cpu_usage_pct.map_or("?".into(), |c| format!("{c:.1}%")),
                         r.load_avg
                             .map_or("?".into(), |l| format!("{} {} {}", l[0], l[1], l[2]))

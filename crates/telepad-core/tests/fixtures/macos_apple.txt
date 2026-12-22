@@ -1,0 +1,53 @@
+===TELEPAD===
+===HOSTNAME===
+mac01
+===OSRELEASE===
+===UNAME===
+Darwin
+24.1.0
+arm64
+===CPUINFO===
+cores: 
+===MACOS===
+osname=macOS
+osversion=15.1
+cpu=Apple M2 Pro
+cores=12
+corekind=8|Performance
+corekind=4|Efficiency
+===GPUINFO===
+===UPTIME===
+===LOADAVG===
+===STAT1===
+===STAT2===
+===MEMINFO===
+===DF===
+Filesystem     1024-blocks      Used Available Capacity  Mounted on
+/dev/disk3s1s1   971350180  10959092 512000000     3%    /
+devfs                  206       206         0   100%    /dev
+map auto_home            0         0         0   100%    /System/Volumes/Data/home
+===MACOS===
+now=1734922800
+boot={ sec = 1734660000, usec = 123456 } Fri Dec 20 02:00:00 2024
+load={ 1.84 1.62 1.55 }
+memsize=34359738368
+swap=total = 2048.00M  used = 1024.50M  free = 1023.50M  (encrypted)
+Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                              100000.
+Pages active:                            500000.
+Pages inactive:                          480000.
+Pages speculative:                        20000.
+Pages throttled:                              0.
+Pages wired down:                        150000.
+Pages purgeable:                          20000.
+"Translation faults":                 987654321.
+Pages copy-on-write:                   12345678.
+File-backed pages:                       400000.
+Anonymous pages:                         600000.
+Pages stored in compressor:              210000.
+Pages occupied by compressor:             70000.
+CPU usage: 6.12% user, 3.40% sys, 90.47% idle 
+===THERMAL===
+===HWMON===
+===NVIDIA===
+===IPMI===

@@ -31,6 +31,18 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      # A real Mac (#306): the script's own section, then what Telepad makes of it.
+      - name: Read this Mac
+        if: runner.os == 'macOS'
+        run: |
+          sh crates/telepad-core/src/script.sh 2>/dev/null |
+            awk '/^===/ { on = ($0 == "===MACOS===") } on'
+          cargo run --locked --quiet --bin telepad-check -- --local --json > local.json
+          jq '.[0].report | {cpu_model, cpu_cores, cpu_core_kinds, cpu_usage_pct, os_pretty, uptime_secs, load_avg, memory}' local.json
+          jq -e '.[0].report | (.cpu_model | startswith("Apple M")) and .cpu_cores > 0
+            and (.os_pretty | startswith("macOS ")) and .uptime_secs > 0 and (.load_avg | length) == 3
+            and .cpu_usage_pct != null and .memory.total_kb > .memory.available_kb
+            and .memory.available_kb > 0' local.json
       # The window itself, on machines without a graphics card.
       - name: Start the window
         shell: bash

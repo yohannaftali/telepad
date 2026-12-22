@@ -833,7 +833,10 @@ of being cut off. Below that:
 
 ![Further down: Docker stacks and the ports in use with the container behind each port](images/host-docker.png)
 
-- **System**: OS, kernel, architecture, uptime, CPU model and cores, load average.
+- **System**: OS, kernel, architecture, uptime, CPU model and cores, load average. A Mac with an
+  Apple processor also says which cores it has, e.g. *Apple M2 Pro (12 cores: 8 performance +
+  4 efficiency)*. **—** means the host did not report the value (the tooltip says so); a long
+  value that is cut is whole in its tooltip.
 - **Usage**: CPU, Memory and Swap bars.
 - **Disks**: every mount with size, used and free space.
 - **Network**: interfaces and their IP addresses.
@@ -2744,7 +2747,7 @@ what the computer publishes to a normal user:
 | Windows (My Computer), CPU and board | the ACPI thermal zone, if the board publishes one; many desktop boards do not | Windows (WMI) |
 | Windows (My Computer), drives | each NVMe / SATA drive's temperature as *Disk 0*, *Disk 1*, … with its model, **when Windows gives it to a normal user**; many drives and drivers answer only to administrators, and then no row appears | Windows' storage temperature query (the drive is opened without read or write access) |
 | Windows (My Computer), AMD graphics | *not read*: AMD's ADLX library is not used, its licence does not allow it in an open-source program; LibreHardwareMonitor's readings appear if it happens to run | — |
-| macOS | *not available on macOS* | macOS needs administrator rights for its sensors |
+| macOS | *not available on macOS* | macOS needs administrator rights for its sensors (its processor, memory, load and uptime are read without them) |
 | Virtual machine | usually nothing | VMs have no sensors |
 
 On Windows, CPU and board temperatures and fan speeds are read by the hardware's sensor

@@ -462,31 +462,45 @@ fn body(p: &P<'_>, h: &HostState, r: &HostReport, host: Option<usize>) -> Vec<An
 
 fn system(r: &HostReport) -> Div {
     let mut rows = vec![
-        ("Hostname", r.hostname.clone()),
-        ("OS", r.os_pretty.clone()),
-        ("Type", format!("{} {} ({})", r.os_type, r.kernel, r.arch)),
-        ("Uptime", r.uptime_secs.map_or("?".into(), human_uptime)),
+        ("Hostname", Some(r.hostname.clone())),
+        ("OS", Some(r.os_pretty.clone())),
         (
-            "CPU",
-            format!(
-                "{} · {} cores",
-                if r.cpu_model.is_empty() {
-                    "?"
-                } else {
-                    &r.cpu_model
-                },
-                r.cpu_cores.map_or("?".into(), |c| c.to_string())
-            ),
+            "Type",
+            Some(format!("{} {} ({})", r.os_type, r.kernel, r.arch)),
         ),
+        ("Uptime", r.uptime_secs.map(human_uptime)),
+        ("CPU", r.cpu_text()),
     ];
     if let Some(l) = r.load_avg {
-        rows.push(("Load avg", format!("{:.2}  {:.2}  {:.2}", l[0], l[1], l[2])));
+        rows.push((
+            "Load avg",
+            Some(format!("{:.2}  {:.2}  {:.2}", l[0], l[1], l[2])),
+        ));
     }
     facts(
         rows.into_iter()
-            .map(|(k, v)| (k.into(), v.into_any_element()))
+            .map(|(k, v)| (k.into(), fact(k, v)))
             .collect(),
     )
+}
+
+/// One value of the System section on one line, whole in its tooltip; a dash
+/// that says why when the host did not report it (#306).
+fn fact(name: &'static str, value: Option<String>) -> AnyElement {
+    let value = value.filter(|v| !v.trim().is_empty());
+    let tip: SharedString = match &value {
+        Some(v) => v.clone().into(),
+        None => format!("{name}: not reported by this host").into(),
+    };
+    div()
+        .id(name)
+        .role(Role::Label)
+        .test_support()
+        .aria_label(tip.clone())
+        .truncate()
+        .child(value.unwrap_or_else(|| "—".into()))
+        .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+        .into_any_element()
 }
 
 /// Reboot, pending updates and end of vendor support, with what to do; on My
