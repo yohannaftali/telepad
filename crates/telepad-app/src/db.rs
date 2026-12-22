@@ -8,11 +8,12 @@ use std::fmt;
 use telepad_core::config::HostEntry;
 use telepad_core::db::ddl::{self, TableEdit};
 use telepad_core::db::{
-    Cell, DatabaseInfo, DbTarget, Engine, Grid, Login, Profile, ResultSet, Secret, ServerInfo,
-    Statement, TableInfo, TableKind, TableRef, TableSummary, detect, sql,
+    Cell, DatabaseInfo, DbTarget, Engine, Grid, Login, Profile, ResultSet, ServerInfo, Statement,
+    TableInfo, TableKind, TableRef, TableSummary, detect, sql,
 };
 use telepad_core::history::{Entry as LogEntry, Kind as LogKind, Outcome};
 use telepad_core::model::HostReport;
+use telepad_core::secret::Secret;
 
 pub type DbId = u64;
 
@@ -374,7 +375,7 @@ impl DbSession {
 #[derive(Clone, Default)]
 pub struct DbDraft {
     pub user: String,
-    pub password: String,
+    pub password: Secret,
     pub database: String,
     pub save_password: bool,
     pub tree_filter: String,
@@ -427,7 +428,7 @@ impl fmt::Debug for DbDraft {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DbDraft")
             .field("user", &self.user)
-            .field("password", &Secret::new(self.password.clone()))
+            .field("password", &self.password)
             .field("database", &self.database)
             .field("save_password", &self.save_password)
             .finish_non_exhaustive()
@@ -1217,7 +1218,7 @@ pub fn update(
                 use_saved_password: password.is_empty() && s.saved_password && save,
                 login: Login {
                     user: d.user.trim().to_string(),
-                    password: Secret::new(password),
+                    password,
                     database: d.database.trim().to_string(),
                 },
                 profile: Profile {

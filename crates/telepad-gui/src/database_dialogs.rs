@@ -20,7 +20,7 @@ use crate::database::{columns_open, cut, db, on, place};
 use crate::files::progress;
 use crate::icons::{self, label};
 use crate::menu::Item;
-use crate::theme::pal;
+use crate::theme::{Ink, pal};
 use crate::turn::Spinner;
 use crate::ui::{Act, Dialog, P, copies, wrap};
 
@@ -52,7 +52,7 @@ fn small(p: &P<'_>, t: impl Into<SharedString>) -> Div {
 }
 
 /// Lines of text in a box of their own.
-fn lines(p: &P<'_>, id: &'static str, h: f32, list: Vec<String>, color: Option<u32>) -> AnyElement {
+fn lines(p: &P<'_>, id: &'static str, h: f32, list: Vec<String>, color: Option<Ink>) -> AnyElement {
     let more = list.len().saturating_sub(500);
     div()
         .id(id)
@@ -62,7 +62,7 @@ fn lines(p: &P<'_>, id: &'static str, h: f32, list: Vec<String>, color: Option<u
         .children(list.into_iter().take(500).map(|l| {
             p.mono(l)
                 .text_size(px(12.))
-                .when_some(color, |d, c| d.text_color(rgb(c)))
+                .when_some(color, |d, c| d.text_color(c))
         }))
         .when(more > 0, |d| d.child(small(p, format!("… {more} more"))))
         .into_any_element()
@@ -368,7 +368,7 @@ fn import(p: &P<'_>, s: &DbSession, d: &DbDraft) -> Option<Dialog> {
         );
         if !v.file.refused.is_empty() {
             body.push(
-                p.red(format!(
+                p.danger(format!(
                     "{} statement(s) are not INSERTs into this table and are left out:",
                     v.file.refused.len()
                 ))
@@ -715,31 +715,31 @@ fn run_file(p: &P<'_>, s: &DbSession, d: &DbDraft) -> Option<Dialog> {
         bold(format!("{} statement(s)", plan.statements.len())).into_any_element(),
         small(p, kinds.join("  |  ")).into_any_element(),
     ];
-    let mut warn = |id, list: &[String], text: &str, color: u32| {
+    let mut warn = |id, list: &[String], text: &str, color: Ink| {
         if !list.is_empty() {
             let text = format!("{} {text}", list.len());
             body.push(p.color(color, text).into_any_element());
-            let red = (color == c.red).then_some(color);
-            body.push(lines(p, id, 90., list.to_vec(), red));
+            let color = (color == c.danger).then_some(color);
+            body.push(lines(p, id, 90., list.to_vec(), color));
         }
     };
     warn(
         "run-danger",
         &plan.dangers,
         "statement(s) drop, empty or change every row:",
-        c.red,
+        c.danger,
     );
     warn(
         "run-switch",
         &plan.switches,
         "line(s) switch to or create another database:",
-        c.amber,
+        c.warning,
     );
     warn(
         "run-client",
         &plan.unsupported,
         "line(s) are client commands the server does not take; they are not sent:",
-        c.amber,
+        c.warning,
     );
     let text = &v.file.text.0;
     let first = plan
@@ -819,7 +819,7 @@ fn run_file(p: &P<'_>, s: &DbSession, d: &DbDraft) -> Option<Dialog> {
         body.push(progress(p, part, text).into_any_element());
     }
     if let Some(r) = &v.done {
-        let color = if r.ok() { c.green } else { c.red };
+        let color = if r.ok() { c.success } else { c.danger };
         body.push(
             p.color(color, format!("{} ({} ms)", r.summary(), r.millis))
                 .into_any_element(),
@@ -829,7 +829,7 @@ fn run_file(p: &P<'_>, s: &DbSession, d: &DbDraft) -> Option<Dialog> {
             .iter()
             .map(|f| format!("#{} line {}: {} — {}", f.number, f.line, f.head, f.error))
             .collect();
-        body.push(lines(p, "run-failed", 110., list, Some(c.red)));
+        body.push(lines(p, "run-failed", 110., list, Some(c.danger)));
     }
     let total = plan.to_run(o.skip_switches);
     let ok = !v.running && d.run_typed.trim() == v.database && total > 0 && !s.read_only;

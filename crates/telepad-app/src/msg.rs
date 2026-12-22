@@ -327,7 +327,7 @@ pub enum Effect {
     RdpCredSave {
         address: String,
         user: String,
-        password: telepad_core::db::Secret,
+        password: telepad_core::secret::Secret,
     },
     RdpCredForget {
         address: String,

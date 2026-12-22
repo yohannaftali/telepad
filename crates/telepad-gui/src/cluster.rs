@@ -14,7 +14,7 @@ use crate::icons::{self, label};
 use crate::menu::Item;
 use crate::table::{Col, Table};
 use crate::theme::pal;
-use crate::ui::{Fold, P, wrap};
+use crate::ui::{Fold, Framed, P, wrap};
 
 const TERMINAL_HINT: &str = "Opens a terminal that shows the command, runs it once confirmed";
 
@@ -57,13 +57,13 @@ pub fn section(
 }
 
 fn problems(p: &P<'_>, r: &HostReport) -> Vec<AnyElement> {
-    let red: Hsla = rgb(pal(p.cx).red).into();
+    let danger: Hsla = pal(p.cx).danger.into();
     r.cluster
         .degraded()
         .into_iter()
         .map(|t| {
             label(icons::WARNING, t.to_string())
-                .text_color(red)
+                .text_color(danger)
                 .into_any_element()
         })
         .collect()
@@ -113,9 +113,7 @@ pub fn page(p: &P<'_>, kind: ClusterKind) -> AnyElement {
                 .flex_col()
                 .gap_1()
                 .p_2()
-                .rounded(px(6.))
-                .border_1()
-                .border_color(p.cx.theme().border)
+                .framed(6., p.cx.theme())
                 .child(
                     wrap()
                         .child(p.note("Reached from"))
@@ -176,7 +174,7 @@ fn stack_items(p: &P<'_>, stack: &str, host: usize) -> Vec<Item> {
         host,
         stack: stack.to_string(),
     };
-    vec![Item::new(p, icons::TRASH, "Remove stack…", msg).color(pal(p.cx).red)]
+    vec![Item::new(p, icons::TRASH, "Remove stack…", msg).color(pal(p.cx).danger)]
 }
 
 fn workload_items(p: &P<'_>, w: &Workload, host: usize) -> Vec<Item> {
@@ -197,12 +195,12 @@ fn workload_items(p: &P<'_>, w: &Workload, host: usize) -> Vec<Item> {
 
 /// How a column of the tables below is drawn.
 #[derive(Clone, Copy)]
-enum Ink {
+enum Mark {
     Weak(usize),
     /// Green when the row is in order, else red.
     Ok(usize),
-    Amber(usize),
-    Red(usize),
+    Warn(usize),
+    Bad(usize),
 }
 
 /// A table with coloured columns, and the actions of a row in its last
@@ -214,7 +212,7 @@ fn table(
     title: String,
     cols: Vec<Col>,
     cells: Vec<Vec<String>>,
-    ink: &[Ink],
+    ink: &[Mark],
     ok: Vec<bool>,
     actions: Option<Rc<dyn Fn(&P<'_>, usize) -> Vec<Item>>>,
 ) -> AnyElement {
@@ -233,13 +231,13 @@ fn table(
             }
             let c = pal(p.cx);
             let color: Hsla = ink.iter().find_map(|i| match *i {
-                Ink::Weak(n) if n == col => Some(p.weak()),
-                Ink::Ok(n) if n == col => {
+                Mark::Weak(n) if n == col => Some(p.weak()),
+                Mark::Ok(n) if n == col => {
                     let good = ok.get(row).copied().unwrap_or(true);
-                    Some(rgb(if good { c.green } else { c.red }).into())
+                    Some((if good { c.success } else { c.danger }).into())
                 }
-                Ink::Amber(n) if n == col => Some(rgb(c.amber).into()),
-                Ink::Red(n) if n == col => Some(rgb(c.red).into()),
+                Mark::Warn(n) if n == col => Some(c.warning.into()),
+                Mark::Bad(n) if n == col => Some(c.danger.into()),
                 _ => None,
             })?;
             let t = text.get(row)?.get(col)?.clone();
@@ -312,7 +310,7 @@ fn swarm(p: &P<'_>, sw: &Swarm, host: usize, key: &str) -> Vec<AnyElement> {
                 ]
             })
             .collect(),
-        &[Ink::Ok(1), Ink::Weak(4)],
+        &[Mark::Ok(1), Mark::Weak(4)],
         sw.nodes.iter().map(|n| n.status == "Ready").collect(),
         Some(Rc::new(move |p, row| node_items(p, &nodes[row], host))),
     ));
@@ -337,7 +335,7 @@ fn swarm(p: &P<'_>, sw: &Swarm, host: usize, key: &str) -> Vec<AnyElement> {
                 ]
             })
             .collect(),
-        &[Ink::Weak(1), Ink::Weak(4), Ink::Ok(3)],
+        &[Mark::Weak(1), Mark::Weak(4), Mark::Ok(3)],
         sw.services.iter().map(|s| !s.degraded()).collect(),
         Some(Rc::new(move |p, row| service_items(p, &names[row], host))),
     ));
@@ -353,7 +351,7 @@ fn swarm(p: &P<'_>, sw: &Swarm, host: usize, key: &str) -> Vec<AnyElement> {
                 .iter()
                 .map(|(name, n)| vec![name.clone(), n.to_string(), String::new()])
                 .collect(),
-            &[Ink::Weak(1)],
+            &[Mark::Weak(1)],
             Vec::new(),
             Some(Rc::new(move |p, row| stack_items(p, &names[row], host))),
         ));
@@ -376,7 +374,7 @@ fn swarm(p: &P<'_>, sw: &Swarm, host: usize, key: &str) -> Vec<AnyElement> {
                     ]
                 })
                 .collect(),
-            &[Ink::Amber(2), Ink::Weak(3)],
+            &[Mark::Warn(2), Mark::Weak(3)],
             Vec::new(),
             None,
         ));
@@ -412,7 +410,7 @@ fn kube(p: &P<'_>, k: &Kube, host: usize, key: &str) -> Vec<AnyElement> {
                     ]
                 })
                 .collect(),
-            &[Ink::Ok(1), Ink::Weak(2)],
+            &[Mark::Ok(1), Mark::Weak(2)],
             k.nodes.iter().map(|n| n.ready).collect(),
             None,
         ),
@@ -436,7 +434,7 @@ fn kube(p: &P<'_>, k: &Kube, host: usize, key: &str) -> Vec<AnyElement> {
                 ]
             })
             .collect(),
-        &[Ink::Weak(0), Ink::Ok(3)],
+        &[Mark::Weak(0), Mark::Ok(3)],
         k.workloads.iter().map(|w| !w.degraded()).collect(),
         Some(Rc::new(move |p, row| {
             workload_items(p, &workloads[row], host)
@@ -475,7 +473,7 @@ fn kube(p: &P<'_>, k: &Kube, host: usize, key: &str) -> Vec<AnyElement> {
                     ]
                 })
                 .collect(),
-            &[Ink::Weak(0), Ink::Red(3)],
+            &[Mark::Weak(0), Mark::Bad(3)],
             Vec::new(),
             None,
         ));

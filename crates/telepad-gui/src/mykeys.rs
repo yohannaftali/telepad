@@ -78,7 +78,7 @@ pub fn tab(p: &P<'_>, d: &MyKeysDraft) -> Vec<AnyElement> {
             return v;
         }
         Some(Err(e)) => {
-            v.push(p.red(e.clone()).into_any_element());
+            v.push(p.danger(e.clone()).into_any_element());
             return v;
         }
         Some(Ok(all)) => all,
@@ -189,7 +189,7 @@ fn list(p: &P<'_>, keys: &[&LocalKey], shown: Option<usize>) -> Table {
                 .child(icon(icons::KEY))
                 .child(div().truncate().child(name.clone()))
                 .when(*warn, |d| {
-                    d.child(icon(icons::WARNING).text_color(rgb(pal(p.cx).amber)))
+                    d.child(icon(icons::WARNING).text_color(pal(p.cx).warning))
                 })
                 .into_any_element()
         })
@@ -270,12 +270,12 @@ fn detail(p: &P<'_>, k: &LocalKey) -> Vec<AnyElement> {
     v.extend(
         k.permission_warning
             .as_ref()
-            .map(|w| p.amber(w.clone()).into_any_element()),
+            .map(|w| p.warning(w.clone()).into_any_element()),
     );
     v.extend(
         k.error
             .as_ref()
-            .map(|e| p.red(e.clone()).into_any_element()),
+            .map(|e| p.danger(e.clone()).into_any_element()),
     );
     v.push(
         wrap()
@@ -396,7 +396,7 @@ fn generate(p: &P<'_>, g: &GenForm) -> Dialog {
     .child(row(
         "Passphrase",
         gen_field(p, "gen-pass", g.pass.expose(), |g, t| {
-            *g.pass.expose_mut() = t;
+            g.pass.set(t);
         })
         .placeholder("recommended")
         .masked(),
@@ -404,12 +404,12 @@ fn generate(p: &P<'_>, g: &GenForm) -> Dialog {
     .child(row(
         "Repeat",
         gen_field(p, "gen-pass2", g.pass2.expose(), |g, t| {
-            *g.pass2.expose_mut() = t;
+            g.pass2.set(t);
         })
         .masked(),
     ))
     .when(g.pass.is_empty(), |d| {
-        d.child(p.amber("Without a passphrase anyone who gets the file can log in with it."))
+        d.child(p.warning("Without a passphrase anyone who gets the file can log in with it."))
     })
     .child(
         p.note(
@@ -418,7 +418,7 @@ fn generate(p: &P<'_>, g: &GenForm) -> Dialog {
         )
         .text_size(px(12.)),
     )
-    .children(g.error.as_ref().map(|e| p.red(e.clone())))
+    .children(g.error.as_ref().map(|e| p.danger(e.clone())))
     .child(
         wrap()
             .child(
@@ -502,7 +502,7 @@ fn convert(p: &P<'_>, c: &ConvertForm) -> Dialog {
             c.pass_in.expose(),
             "",
             |c, t| {
-                *c.pass_in.expose_mut() = t;
+                c.pass_in.set(t);
             },
         )))
     })
@@ -531,18 +531,20 @@ fn convert(p: &P<'_>, c: &ConvertForm) -> Dialog {
                         "conv-out",
                         c.pass_out.expose(),
                         "new passphrase",
-                        |c, t| *c.pass_out.expose_mut() = t,
+                        |c, t| c.pass_out.set(t),
                     ))
                     .child(pass("conv-out2", c.pass_out2.expose(), "repeat", |c, t| {
-                        *c.pass_out2.expose_mut() = t
+                        c.pass_out2.set(t)
                     })),
             );
         }
         if c.mode == PassMode::Remove || c.mode == PassMode::Keep && !c.encrypted {
-            d = d.child(p.amber("The new file will have no passphrase."));
+            d = d.child(p.warning("The new file will have no passphrase."));
         }
     } else if !c.target.is_public() {
-        d = d.child(p.amber("This format has no passphrase: the private key is written in clear."));
+        d = d.child(
+            p.warning("This format has no passphrase: the private key is written in clear."),
+        );
     }
     d.child(
         p.note(
@@ -551,11 +553,11 @@ fn convert(p: &P<'_>, c: &ConvertForm) -> Dialog {
         )
         .text_size(px(12.)),
     )
-    .children(c.error.as_ref().map(|e| p.red(e.clone())))
+    .children(c.error.as_ref().map(|e| p.danger(e.clone())))
     .children(
         c.done
             .as_ref()
-            .map(|t| label(icons::CHECK_CIRCLE, t.clone()).text_color(rgb(pal(p.cx).green))),
+            .map(|t| label(icons::CHECK_CIRCLE, t.clone()).text_color(pal(p.cx).success)),
     )
     .child(
         wrap()

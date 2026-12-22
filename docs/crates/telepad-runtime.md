@@ -12,10 +12,10 @@
 
 | | |
 |---|---|
-| Kind | library (`telepad_runtime`: `src/lib.rs`, `src/vault.rs`) |
+| Kind | library (`telepad_runtime`) |
 | Used by | [`telepad-gui`](telepad-gui.md) |
 | Depends on | `telepad-core`, `telepad-app`, `rfd`, `arboard` — **never GPUI or another GUI toolkit** |
-| Size | ~4 500 lines |
+| Size | ~5 000 lines |
 | Tests | `cargo test -p telepad-runtime`; the live ones (`live_*`: undo, move, preview, thumbnails, transfer queue) need `TELEPAD_TEST_SSH` and run in CI's `files-live` job |
 
 ## Rules
@@ -25,6 +25,24 @@
   network**. Native file dialogs (`rfd`) are the one allowed blocking call: they are modal by nature.
 - **It changes no state**: results go back as `Msg`s through `update()`.
 - **What it needs from a window goes into the `Window` trait**, nothing else.
+
+## Modules
+
+| Path | What it runs |
+|---|---|
+| `src/lib.rs` | `Window`, `Runtime` (start, `frame`, `dispatch`, `run`: the quick effects and the way to the others), `background` |
+| `src/files.rs` | File windows: `run_files` (listings, transfers, search, archives, editor files) |
+| `src/file_workers.rs` | Threads of a file window: browse worker (`FileJob`), thumbnails, previews, extra logins of a transfer, verify, disk use |
+| `src/db.rs` | Database windows: `DbWorker`, `run_db`, one job after the other (`db_job`), exports, dumps, SQL files |
+| `src/portainer.rs` | Portainer reads and changes, their log entries |
+| `src/security.rs` | Security jobs, helper terminals, Hunts, certificates |
+| `src/schedule.rs` | `update.db` (strategy, last known facts) and the ping rounds |
+| `src/history_log.rs`, `src/workspaces.rs` | The writer threads of `history.db` and `preference.db` |
+| `src/keys.rs`, `src/hostsync.rs`, `src/config_page.rs` | My keys and Log info; Host Management; Config page and host export |
+| `src/vault.rs` | The OS password store (`Vault`, #299) |
+| `src/tests.rs` | Tests, the live ones with `Rig` |
+
+Each area is an `impl Runtime` block with its `run_…` function; `lib.rs` only sends an effect there.
 
 ## The window
 
@@ -78,6 +96,6 @@ frame N+k: runtime.frame ◄── channel ◄── worker done        (win.rep
 
 1. Add the variant to the `Effect` (or `FmEffect`, `DbEffect`, …) in `telepad-app` and return it
    from `update()`, with a test there.
-2. Run it here: inline when it is quick, else on a thread that sends a `Msg` and calls
+2. Run it here, in the module of its area: inline when it is quick, else on a thread that sends a `Msg` and calls
    `win.repaint()` (`Runtime::background` does both).
 3. The compiler names every place that is missing: the matches have no catch-all arm.

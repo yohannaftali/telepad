@@ -28,6 +28,17 @@ pub fn since(t: Instant) -> Duration {
     now().saturating_duration_since(t)
 }
 
+/// "12s", "5m", "3h 10m", "4d 2h": every age and duration on screen.
+pub fn short(d: Duration) -> String {
+    let s = d.as_secs();
+    match s {
+        0..60 => format!("{s}s"),
+        60..3600 => format!("{}m", s / 60),
+        3600..172_800 => format!("{}h {}m", s / 3600, s % 3600 / 60),
+        _ => format!("{}d {}h", s / 86400, s % 86400 / 3600),
+    }
+}
+
 /// Runs `f` with `flag` as the page being built.
 pub fn reading<R>(flag: &Rc<Cell<bool>>, f: impl FnOnce() -> R) -> R {
     let before = READER.with(|r| r.replace(Some(flag.clone())));
@@ -99,5 +110,22 @@ impl Element for Watch {
         cx: &mut App,
     ) {
         self.step(|e| e.paint(window, cx));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::short;
+
+    #[test]
+    fn ages_are_short() {
+        let t = |s| short(Duration::from_secs(s));
+        assert_eq!(t(0), "0s");
+        assert_eq!(t(59), "59s");
+        assert_eq!(t(3599), "59m");
+        assert_eq!(t(11_400), "3h 10m");
+        assert_eq!(t(172_800), "2d 0h");
     }
 }

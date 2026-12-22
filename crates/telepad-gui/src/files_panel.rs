@@ -24,7 +24,7 @@ use crate::files::{Fm, fm, progress, where_text};
 use crate::icons::{self, icon, label};
 use crate::menu::Item;
 use crate::table::{Col, Kind, Table};
-use crate::theme::pal;
+use crate::theme::{Ink, pal};
 use crate::turn::Spinner;
 use crate::ui::{Act, Fold, P, tool, wrap};
 
@@ -266,9 +266,9 @@ fn transfer(p: &P<'_>, s: &FileSession, t: &Transfer, now: Instant) -> Div {
             let mv = t.between.as_ref().is_some_and(|b| b.job.mv);
             let did = if mv { "moved" } else { "copied" };
             let text = format!("done: {copied} {did}, {skipped} skipped, {failed} failed");
-            (text, Some(if *failed > 0 { c.red } else { c.green }))
+            (text, Some(if *failed > 0 { c.danger } else { c.success }))
         }
-        TState::Failed(e) => (format!("failed: {e}"), Some(c.red)),
+        TState::Failed(e) => (format!("failed: {e}"), Some(c.danger)),
         TState::Cancelled => ("cancelled".into(), None),
     };
     let small = |key: &'static str, glyph, text: &str| p.button((key, n), glyph, text).small();
@@ -379,7 +379,7 @@ fn transfer(p: &P<'_>, s: &FileSession, t: &Transfer, now: Instant) -> Div {
         _ => None,
     };
     let errors = (!t.errors.is_empty()).then(|| {
-        let red = c.red;
+        let danger = c.danger;
         let text = format!("{} error(s)", t.errors.len());
         let lines: Vec<_> = t
             .errors
@@ -388,7 +388,7 @@ fn transfer(p: &P<'_>, s: &FileSession, t: &Transfer, now: Instant) -> Div {
             .collect();
         Fold::new(("transfer-errors", n), false, move |_| {
             div()
-                .text_color(rgb(red))
+                .text_color(danger)
                 .child(text.clone())
                 .into_any_element()
         })
@@ -562,7 +562,7 @@ fn search(p: &P<'_>, f: &Fm, s: &FileSession) -> Vec<AnyElement> {
     out.extend(
         v.error
             .as_ref()
-            .map(|e| p.red(e.to_string()).into_any_element()),
+            .map(|e| p.danger(e.to_string()).into_any_element()),
     );
     if !local && v.hits.is_empty() && !v.running && v.stats.is_none() && v.error.is_none() {
         out.push(
@@ -732,7 +732,7 @@ fn usage(p: &P<'_>, s: &FileSession) -> Vec<AnyElement> {
     out.extend(
         v.error
             .as_ref()
-            .map(|e| p.red(e.to_string()).into_any_element()),
+            .map(|e| p.danger(e.to_string()).into_any_element()),
     );
     let (Some(sc), Some(node)) = (&v.scan, v.shown()) else {
         if !v.running && v.error.is_none() {
@@ -770,7 +770,7 @@ fn usage(p: &P<'_>, s: &FileSession) -> Vec<AnyElement> {
     let text = notes.join(" · ");
     out.push(
         if notes.len() > 1 {
-            p.amber(text)
+            p.warning(text)
         } else {
             p.note(text)
         }
@@ -887,13 +887,13 @@ pub fn when(at: Option<i64>) -> String {
     )
 }
 
-pub fn outcome(p: &P<'_>, o: Outcome) -> (&'static str, u32) {
+pub fn outcome(p: &P<'_>, o: Outcome) -> (&'static str, Ink) {
     let c = pal(p.cx);
     match o {
-        Outcome::Done => ("done", c.green),
-        Outcome::Failed => ("failed", c.red),
-        Outcome::Cancelled => ("cancelled", c.amber),
-        Outcome::RolledBack => ("rolled back", c.red),
+        Outcome::Done => ("done", c.success),
+        Outcome::Failed => ("failed", c.danger),
+        Outcome::Cancelled => ("cancelled", c.warning),
+        Outcome::RolledBack => ("rolled back", c.danger),
     }
 }
 
@@ -1048,7 +1048,7 @@ fn history(p: &P<'_>, s: &FileSession, d: &FileDraft) -> Vec<AnyElement> {
             }
             6 if !e.error.is_empty() => {
                 let line = e.error.lines().next().unwrap_or("").to_string();
-                tip(p.red(line).truncate().id(("hist-e", row)), &e.error).into_any_element()
+                tip(p.danger(line).truncate().id(("hist-e", row)), &e.error).into_any_element()
             }
             7 => {
                 let path = local_folder(e)?;
@@ -1071,15 +1071,15 @@ fn history(p: &P<'_>, s: &FileSession, d: &FileDraft) -> Vec<AnyElement> {
 pub fn check(p: &P<'_>, ok: bool) -> Div {
     let c = pal(p.cx);
     let (glyph, text, color) = if ok {
-        (icons::CHECK_CIRCLE, "Match", c.green)
+        (icons::CHECK_CIRCLE, "Match", c.success)
     } else {
-        (icons::X_CIRCLE, "No match", c.red)
+        (icons::X_CIRCLE, "No match", c.danger)
     };
     div()
         .flex()
         .items_center()
         .gap_1()
-        .text_color(rgb(color))
+        .text_color(color)
         .child(icon(glyph))
         .child(text)
 }

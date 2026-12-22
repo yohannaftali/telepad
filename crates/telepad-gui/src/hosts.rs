@@ -8,7 +8,6 @@ use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
-use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -25,7 +24,7 @@ use crate::icons::{self, icon, label};
 use crate::menu::{self, Item};
 use crate::table::{Col, Controlled, Kind, Table};
 use crate::theme::pal;
-use crate::ui::{P, Part};
+use crate::ui::{self, Framed, P, Part};
 
 /// Columns before Group / Cluster and Updated.
 const COLUMNS: [SortKey; 11] = [
@@ -453,15 +452,9 @@ pub fn docker_text(r: &HostReport) -> Option<String> {
 }
 
 pub fn ago(t: Option<Instant>) -> String {
-    let Some(s) = t.map(|t| crate::clock::since(t).as_secs()) else {
-        return "never".into();
-    };
-    match s {
-        0..60 => format!("{s}s ago"),
-        60..3600 => format!("{}m ago", s / 60),
-        3600..172_800 => format!("{}h {}m ago", s / 3600, s % 3600 / 60),
-        _ => format!("{}d {}h ago", s / 86400, s % 86400 / 3600),
-    }
+    t.map_or("never".into(), |t| {
+        format!("{} ago", crate::clock::short(crate::clock::since(t)))
+    })
 }
 
 /// A usage bar with its text.
@@ -530,12 +523,12 @@ pub fn status_dot(p: &P<'_>, h: &HostState) -> Div {
         .flex_none()
         .size(px(9.))
         .rounded_full()
-        .bg(rgb(match (h.loading, h.online()) {
-            (_, Some(false)) => c.red,
-            (_, Some(true)) => c.green,
-            (true, None) => c.blue,
-            (false, None) => c.grey,
-        }))
+        .bg(match (h.loading, h.online()) {
+            (_, Some(false)) => c.danger,
+            (_, Some(true)) => c.success,
+            (true, None) => c.info,
+            (false, None) => c.muted,
+        })
 }
 
 /// Logo of a host's system, an empty slot when it is not known.
@@ -552,7 +545,7 @@ pub fn os_logo(p: &P<'_>, h: &HostState, size: f32) -> AnyElement {
             .flex_none()
             .size(px(size))
             .path(path)
-            .text_color(c.map_or(p.cx.theme().foreground, |c| rgb(c).into()))
+            .text_color(c.map_or(p.cx.theme().foreground, |c| c.into()))
             .into_any_element(),
         None if format!("{}{}", r.os_type, r.os_name)
             .to_lowercase()
@@ -567,7 +560,7 @@ pub fn os_logo(p: &P<'_>, h: &HostState, size: f32) -> AnyElement {
 fn windows_logo(size: f32) -> AnyElement {
     icon(icons::WINDOWS)
         .text_size(px(size))
-        .text_color(rgb(0x0078d4))
+        .text_color(crate::theme::brand::WINDOWS)
         .into_any_element()
 }
 
@@ -599,7 +592,7 @@ fn cell(p: &P<'_>, h: &HostState, i: usize, key: SortKey, grip: bool) -> Option<
                 // The kind of failure fits a narrow column (#303); the tooltip,
                 // and the host page have the whole message.
                 Some(e) => line
-                    .text_color(rgb(c.red))
+                    .text_color(c.danger)
                     .child(icon(icons::WARNING))
                     .child(
                         div()
@@ -657,11 +650,7 @@ fn cell(p: &P<'_>, h: &HostState, i: usize, key: SortKey, grip: bool) -> Option<
                 .flex()
                 .items_center()
                 .gap_1()
-                .text_color(if paused {
-                    rgb(c.amber).into()
-                } else {
-                    p.weak()
-                })
+                .text_color(if paused { c.warning.into() } else { p.weak() })
                 .children(paused.then(|| icon(icons::PAUSE)))
                 .child(text())
                 .into_any_element()
@@ -717,42 +706,15 @@ struct Cards {
     shape: Rc<Vec<(usize, u64)>>,
 }
 
-struct CardList {
-    list: ListState,
-    room: f32,
-    seen: u64,
-}
-
 impl RenderOnce for Cards {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let st = window.use_keyed_state("cards", cx, |_, _| CardList {
-            list: ListState::new(0, ListAlignment::Top, px(800.)),
-            room: 0.0,
-            seen: 0,
-        });
-        let room = st.read(cx).room;
-        let per_line = (((room + CARD_GAP) / (CARD_W + CARD_GAP)).floor() as usize).max(1);
-        let lines = self.shape.len().div_ceil(per_line);
-        let sig = {
-            use std::hash::{Hash, Hasher};
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            (per_line, &*self.shape).hash(&mut h);
-            h.finish()
-        };
-        let state = st.update(cx, |s, _| {
-            if s.seen != sig {
-                s.seen = sig;
-                if s.list.item_count() == lines {
-                    s.list.remeasure_items(0..lines);
-                } else {
-                    s.list.splice(0..s.list.item_count(), lines);
-                }
-            }
-            s.list.clone()
-        });
-        let (core, shape) = (self.core, self.shape);
-        let items = gpui_kit::list(state.clone(), move |n: usize, _, cx| {
-            let p = P::new(&core, cx);
+        let room = window.use_keyed_state("cards-room", cx, |_, _| 0.0f32);
+        let per_line =
+            (((*room.read(cx) + CARD_GAP) / (CARD_W + CARD_GAP)).floor() as usize).max(1);
+        let count = self.shape.len().div_ceil(per_line);
+        let shape = self.shape;
+        let sig = (per_line, shape.clone());
+        ui::lines("cards", sig, count, &self.core, window, cx, move |p, n| {
             let from = n * per_line;
             let to = (from + per_line).min(shape.len());
             div()
@@ -765,35 +727,28 @@ impl RenderOnce for Cards {
                         .unwrap_or_default()
                         .iter()
                         .filter(|(i, _)| *i < p.m.hosts.len())
-                        .map(|&(i, _)| card(&p, i)),
+                        .map(|&(i, _)| card(p, i)),
                 )
                 .into_any_element()
-        });
-        let track = st.clone();
-        div()
-            .id("cards")
-            .relative()
-            .size_full()
-            .child(items.size_full())
-            .vertical_scrollbar(&state)
-            .child(
-                canvas(
-                    move |b, _, cx| {
-                        track.update(cx, |s, cx| {
-                            let w: f32 = b.size.width.into();
-                            // Room for the scroll bar.
-                            let w = w - 12.0;
-                            if (s.room - w).abs() > 0.5 {
-                                s.room = w;
-                                cx.notify();
-                            }
-                        });
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .size_full(),
+        })
+        .relative()
+        .child(
+            canvas(
+                move |b, _, cx| {
+                    room.update(cx, |room, cx| {
+                        // Room for the scroll bar.
+                        let w = f32::from(b.size.width) - 12.0;
+                        if (*room - w).abs() > 0.5 {
+                            *room = w;
+                            cx.notify();
+                        }
+                    });
+                },
+                |_, _, _, _| {},
             )
+            .absolute()
+            .size_full(),
+        )
     }
 }
 
@@ -873,7 +828,7 @@ fn card(p: &P<'_>, i: usize) -> AnyElement {
                 )
         }
         None => match &h.error {
-            Some(e) => p.red(e.to_string()),
+            Some(e) => p.danger(e.to_string()),
             None if h.loading => p.note("loading…"),
             None => p.note("queued"),
         },
@@ -890,9 +845,7 @@ fn card(p: &P<'_>, i: usize) -> AnyElement {
         .flex_col()
         .gap_1()
         .p_2p5()
-        .rounded(px(6.))
-        .border_1()
-        .border_color(t.border)
+        .framed(6., t)
         .bg(t.background)
         .cursor_pointer()
         .hover(|s| s.border_color(t.ring))
@@ -947,14 +900,14 @@ pub fn host_menu(p: &P<'_>, i: usize) -> Vec<Item> {
     } else {
         (icons::MONITOR, "Open RDP")
     };
-    items.push(Item::new(p, glyph, text, Msg::Ssh(i)).color(c.amber));
+    items.push(Item::new(p, glyph, text, Msg::Ssh(i)).color(c.warning));
     if ssh {
         // An SSH host with saved Remote Desktop settings (#102).
         if m.rdp.contains_key(alias) {
-            items.push(Item::new(p, icons::MONITOR, "Open RDP", Msg::OpenRdp(i)).color(c.amber));
+            items.push(Item::new(p, icons::MONITOR, "Open RDP", Msg::OpenRdp(i)).color(c.warning));
         }
         let files = Msg::Files(telepad_app::files::FmMsg::Open(alias.clone()));
-        items.push(Item::new(p, icons::FOLDER, "Files", files).color(c.amber));
+        items.push(Item::new(p, icons::FOLDER, "Files", files).color(c.warning));
     }
     if let Some(r) = &h.report {
         let mut dbs = detect::host_targets(alias, r);
@@ -1028,13 +981,13 @@ pub fn host_menu(p: &P<'_>, i: usize) -> Vec<Item> {
         "Open host window",
         Msg::Select(Some(i)),
     ));
-    items.push(Item::new(p, icons::EDIT, "Edit", Msg::Edit(i)).color(c.amber));
+    items.push(Item::new(p, icons::EDIT, "Edit", Msg::Edit(i)).color(c.warning));
     items.push(Item::new(
         p,
         icons::CLONE,
         "Clone (User, Port, IdentityFile)",
         Msg::Clone(i),
     ));
-    items.push(Item::new(p, icons::TRASH, "Delete…", Msg::Delete(i)).color(c.red));
+    items.push(Item::new(p, icons::TRASH, "Delete…", Msg::Delete(i)).color(c.danger));
     items
 }

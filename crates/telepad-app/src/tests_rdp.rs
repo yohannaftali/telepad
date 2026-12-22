@@ -166,8 +166,8 @@ fn the_rdp_password_goes_to_the_credential_manager_never_into_telepad() {
     {
         let ed = s.drafts.editor.as_mut().unwrap();
         ed.rdp.domain = "LAB".into();
-        *ed.rdp_cred_pass.expose_mut() = "one".into();
-        *ed.rdp_cred_pass2.expose_mut() = "two".into();
+        ed.rdp_cred_pass.set("one".into());
+        ed.rdp_cred_pass2.set("two".into());
     }
     assert!(send(&mut s, Msg::EditorRdpCredSave).is_empty());
     assert!(
@@ -180,12 +180,8 @@ fn the_rdp_password_goes_to_the_credential_manager_never_into_telepad() {
             .unwrap()
             .is_err()
     );
-    *s.drafts
-        .editor
-        .as_mut()
-        .unwrap()
-        .rdp_cred_pass2
-        .expose_mut() = "one".into();
+    let ed = s.drafts.editor.as_mut().unwrap();
+    ed.rdp_cred_pass2.set("one".into());
     let fx = send(&mut s, Msg::EditorRdpCredSave);
     match &fx[..] {
         [

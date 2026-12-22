@@ -2,6 +2,14 @@
 
 Newest first.
 
+## [2026-12-22] — refactor(gui): runtime by area, colours by role, one virtual list (#301)
+- `telepad-runtime`: `lib.rs` (4 773 lines) keeps `Runtime`, `frame`, `dispatch` and the routing; everything else moved unchanged into one module per area.
+- `theme::Palette` by role (`danger`, `warning`, `success`, `info`, `link`, `accent`, `special`, `highlight`, `muted`, `usage_*`, …); its values are `Ink`s that only `theme.rs` can make. No colour value outside `theme.rs` / `schemes.rs` (fan, logos, titles, tabs, comparison lines included). `P::danger` / `warning` / `color` take roles.
+- `ui::lines` (Docker / Podman page and host cards), `ui::Framed::framed` (the repeated rounded border), `clock::short` (one age formatter; a pause of two days or more now reads "2d 0h").
+- `Secret` in `telepad-core/src/secret.rs`, wiped on drop; the database password field is one.
+- Reviews: architects diff OK with notes (`run_files` is still one long function, moved as it was), gpui-ux audit OK.
+- Verified: all tests, clippy, fmt; the moved runtime code compared line by line; old and new window side by side on the demo lab, dark and light. Not seen in the real window: the Docker page with containers, the comparison view.
+
 ## [2026-12-22] — #303 tested and merged
 - Pull request #309; CI green on Windows, Ubuntu, macOS, db-live, files-live.
 

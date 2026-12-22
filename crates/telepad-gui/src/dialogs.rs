@@ -138,7 +138,7 @@ fn add_workspace(p: &P<'_>) -> Option<Dialog> {
         .width(360.)
         .child("A new workspace with the windows that are open now.")
         .child(name)
-        .children(add.error.as_ref().map(|e| p.red(e.clone())))
+        .children(add.error.as_ref().map(|e| p.danger(e.clone())))
         .child(
             buttons()
                 .child(
@@ -254,7 +254,7 @@ fn update_window(p: &P<'_>) -> Option<Dialog> {
     if !u.window {
         return None;
     }
-    let amber = |s: String| div().text_color(rgb(pal(p.cx).amber)).child(s);
+    let warning = |s: String| div().text_color(pal(p.cx).warning).child(s);
     let busy = |s: &'static str| {
         div()
             .flex()
@@ -289,7 +289,7 @@ fn update_window(p: &P<'_>) -> Option<Dialog> {
                     )
                 })
                 .when(c.newer && c.asset.is_none(), |d| {
-                    d.child(amber(format!(
+                    d.child(warning(format!(
                         "This release has no {} download.",
                         update::asset_name(&c.version)
                     )))
@@ -297,7 +297,7 @@ fn update_window(p: &P<'_>) -> Option<Dialog> {
         }
         None => d.child(p.note("Not checked yet")),
     };
-    d = d.children(u.error.as_ref().map(|e| p.red(e.clone())));
+    d = d.children(u.error.as_ref().map(|e| p.danger(e.clone())));
     d = d.child(match &u.phase {
         UpdatePhase::Checking => busy("Checking…"),
         UpdatePhase::Installing => busy("Downloading and installing…"),
@@ -375,7 +375,7 @@ fn update_window(p: &P<'_>) -> Option<Dialog> {
             )
             .text_size(px(12.)),
         )
-        .children(p.d.update_form_error.as_ref().map(|e| p.red(e.clone())))
+        .children(p.d.update_form_error.as_ref().map(|e| p.danger(e.clone())))
         .child(
             buttons().child(
                 p.button("save", icons::SAVE, "Save")
@@ -401,7 +401,7 @@ pub fn newer_database(p: &P<'_>, n: &telepad_core::store::NewerSchema) -> Div {
         UpdatePhase::Checking => Some(busy("Checking GitHub for the latest Telepad…")),
         UpdatePhase::Installing => Some(busy("Downloading, verifying SHA-256 and installing…")),
         UpdatePhase::Installed(v) => Some(p.color(
-            pal(p.cx).green,
+            pal(p.cx).success,
             format!("Telepad {v} is installed. Restart to open the database."),
         )),
         UpdatePhase::Idle => None,
@@ -436,14 +436,14 @@ pub fn newer_database(p: &P<'_>, n: &telepad_core::store::NewerSchema) -> Div {
             .flex_col()
             .gap_3()
             .child(
-                p.amber("Database from a newer Telepad")
+                p.warning("Database from a newer Telepad")
                     .text_size(px(20.))
                     .font_weight(FontWeight::SEMIBOLD),
             )
             .child(why)
             .children(state)
             .children(page)
-            .children(u.error.as_ref().map(|e| p.red(e.clone())))
+            .children(u.error.as_ref().map(|e| p.danger(e.clone())))
             .child(
                 buttons().child(go).children(folder).child(
                     p.button("copy", icons::COPY, "Copy the message")

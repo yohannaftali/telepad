@@ -29,14 +29,14 @@ fn sc(m: ScMsg) -> Msg {
 /// Text colour of a severity.
 pub fn color(p: &P<'_>, s: Severity) -> Hsla {
     let c = pal(p.cx);
-    rgb(match s {
-        Severity::Fail => c.red,
-        Severity::Warn => c.amber,
-        Severity::NeedsAccess => c.purple,
-        Severity::Info => c.blue,
-        Severity::Ok => c.green,
-        Severity::NotApplicable => c.grey,
-    })
+    match s {
+        Severity::Fail => c.danger,
+        Severity::Warn => c.warning,
+        Severity::NeedsAccess => c.highlight,
+        Severity::Info => c.info,
+        Severity::Ok => c.success,
+        Severity::NotApplicable => c.muted,
+    }
     .into()
 }
 
@@ -241,7 +241,7 @@ fn findings_tab(p: &P<'_>) -> Vec<AnyElement> {
     let mut v = vec![bar.into_any_element()];
     if let Some(e) = &m.security.rules_error {
         v.push(
-            p.amber(format!("Application rules: {e}"))
+            p.warning(format!("Application rules: {e}"))
                 .into_any_element(),
         );
     }
@@ -537,7 +537,7 @@ fn host_items(p: &P<'_>, alias: &str) -> Vec<Item> {
             "Approve all",
             sc(ScMsg::ApproveAll(alias.into())),
         )
-        .color(c.green),
+        .color(c.success),
     ];
     v.extend(JOBS.map(|(job, text, _)| {
         let msg = sc(ScMsg::RunJob {
@@ -555,7 +555,7 @@ fn host_items(p: &P<'_>, alias: &str) -> Vec<Item> {
             "Set up security read access…",
             helper_msg(alias, true),
         )
-        .color(c.amber)
+        .color(c.warning)
         .enabled(ssh),
         Item::new(
             p,
@@ -695,7 +695,7 @@ fn iocs_tab(p: &P<'_>) -> Vec<AnyElement> {
     v.extend(
         s.ioc_error
             .as_ref()
-            .map(|e| p.red(e.clone()).into_any_element()),
+            .map(|e| p.danger(e.clone()).into_any_element()),
     );
     v.push(files.into_any_element());
     v.extend(
@@ -965,7 +965,7 @@ fn settings_tab(p: &P<'_>) -> AnyElement {
             p.d.security
                 .form_error
                 .as_ref()
-                .map(|e| label(icons::WARNING, e.clone()).text_color(rgb(pal(p.cx).red))),
+                .map(|e| label(icons::WARNING, e.clone()).text_color(pal(p.cx).danger)),
         )
         .child(
             wrap().child(save).child(
@@ -984,7 +984,7 @@ fn settings_tab(p: &P<'_>) -> AnyElement {
             p.m.security
                 .rules_error
                 .as_ref()
-                .map(|e| p.amber(e.clone())),
+                .map(|e| p.warning(e.clone())),
         )
         .children(p.m.security.rules.iter().map(|r| {
             wrap()

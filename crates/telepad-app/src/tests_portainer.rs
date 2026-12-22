@@ -3,8 +3,8 @@
 use std::time::Instant;
 
 use telepad_core::config::HostEntry;
-use telepad_core::db::Secret;
 use telepad_core::portainer::{Environment, Portainer, ReadError, Snapshot};
+use telepad_core::secret::Secret;
 use telepad_core::store::UiPrefs;
 use telepad_core::update::UpdateConfig;
 

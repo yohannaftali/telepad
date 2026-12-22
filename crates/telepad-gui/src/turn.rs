@@ -9,6 +9,8 @@ use std::time::Duration;
 use gpui_kit::component::{IconName, IconNamed};
 use gpui_kit::*;
 
+use crate::theme::pal;
+
 /// Steps a second.
 fn steps() -> f32 {
     static STEPS: OnceLock<f32> = OnceLock::new();
@@ -58,13 +60,10 @@ pub struct Fan {
 }
 
 impl RenderOnce for Fan {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let period = Duration::from_secs_f32(1.0 / self.turns.max(0.05));
         turning(
-            svg()
-                .path("fan.svg")
-                .size(px(18.))
-                .text_color(rgb(0x2b8ad6)),
+            svg().path("fan.svg").size(px(18.)).text_color(pal(cx).fan),
             period,
         )
     }

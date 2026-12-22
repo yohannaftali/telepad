@@ -17,7 +17,7 @@ pub mod secret;
 pub mod sql;
 pub mod tunnel;
 
-use std::fmt;
+use crate::secret::Secret;
 
 pub use detect::DbTarget;
 
@@ -95,32 +95,6 @@ impl JobError {
 impl From<String> for JobError {
     fn from(e: String) -> Self {
         JobError::Other(e)
-    }
-}
-
-/// A password that never shows up in `Debug` output or logs.
-#[derive(Clone, Default, PartialEq, Eq)]
-pub struct Secret(String);
-
-impl Secret {
-    pub fn new(s: impl Into<String>) -> Self {
-        Self(s.into())
-    }
-    pub fn expose(&self) -> &str {
-        &self.0
-    }
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-    /// For a password field to edit in place.
-    pub fn expose_mut(&mut self) -> &mut String {
-        &mut self.0
-    }
-}
-
-impl fmt::Debug for Secret {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(if self.0.is_empty() { "\"\"" } else { "\"***\"" })
     }
 }
 

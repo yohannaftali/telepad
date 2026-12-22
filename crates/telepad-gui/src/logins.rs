@@ -141,7 +141,7 @@ fn access_buttons(p: &P<'_>, id: LogId, log: &LoginLog) -> Vec<AnyElement> {
 fn logins_tab(p: &P<'_>, s: &LoginSession, id: LogId, d: &LoginDraft) -> Vec<AnyElement> {
     let log = match &s.log {
         None => return Vec::new(),
-        Some(Err(e)) => return vec![p.red(e.clone()).into_any_element()],
+        Some(Err(e)) => return vec![p.danger(e.clone()).into_any_element()],
         Some(Ok(log)) => log,
     };
     let mut v = summary(p, log);
@@ -156,7 +156,7 @@ fn logins_tab(p: &P<'_>, s: &LoginSession, id: LogId, d: &LoginDraft) -> Vec<Any
         JournalAccess::Denied => {
             let user = &log.user;
             v.push(
-                p.amber(format!(
+                p.warning(format!(
                     "{user} cannot read the system journal, so SSH logins are not visible. \
                      Register Systemd Journal opens a terminal on the host that runs sudo usermod \
                      -aG systemd-journal {user} after you press Enter (sudo asks for your \
@@ -410,7 +410,7 @@ fn events_tab(p: &P<'_>, s: &LoginSession, id: LogId, d: &LoginDraft) -> Vec<Any
     let read = match &s.events {
         None => return v,
         Some(Err(e)) => {
-            v.push(p.red(e.clone()).into_any_element());
+            v.push(p.danger(e.clone()).into_any_element());
             return v;
         }
         Some(Ok(r)) => r,
@@ -429,7 +429,7 @@ fn events_tab(p: &P<'_>, s: &LoginSession, id: LogId, d: &LoginDraft) -> Vec<Any
                 icons::LOCK,
                 format!("Not readable: {}", read.noaccess.join(", ")),
             )
-            .text_color(rgb(pal(p.cx).amber))
+            .text_color(pal(p.cx).warning)
             .into_any_element(),
         );
     }

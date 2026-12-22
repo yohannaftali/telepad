@@ -412,7 +412,7 @@ fn ask_password(s: &mut FileSession, d: &mut FileDraft, error: Option<String>) {
     let Some(x) = &s.extraction else {
         return;
     };
-    *d.archive_password.expose_mut() = String::new();
+    d.archive_password.set(String::new());
     s.dialog = Some(Dialog {
         side: x.job.to,
         dir: x.job.dest.clone(),

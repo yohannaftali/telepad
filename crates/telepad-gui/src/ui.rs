@@ -2,13 +2,15 @@
 //! draft, buttons by risk, dialogs. A page is a plain function of the model
 //! that returns an element and sends `Msg`s.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme, Sizable};
+use gpui_kit::component::{ActiveTheme, Sizable, Theme};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use telepad_app::{Drafts, Model, Msg};
@@ -16,7 +18,7 @@ use telepad_app::{Drafts, Model, Msg};
 use crate::core::Core;
 use crate::icons::{self, icon, label};
 use crate::menu::{self, Item};
-use crate::theme::pal;
+use crate::theme::{HOVER, Ink, pal};
 
 /// What a page reads while it is drawn, and how it answers.
 #[derive(Clone, Copy)]
@@ -73,7 +75,7 @@ impl<'a> P<'a> {
             .test_support()
             .aria_label(text.clone())
             .cursor_pointer()
-            .text_color(rgb(pal(self.cx).blue))
+            .text_color(pal(self.cx).link)
             .hover(|s| s.underline())
             .child(text)
     }
@@ -93,12 +95,12 @@ impl<'a> P<'a> {
         })
     }
 
-    pub fn color(&self, c: u32, text: impl Into<SharedString>) -> Div {
-        div().text_color(rgb(c)).child(text.into())
+    pub fn color(&self, c: Ink, text: impl Into<SharedString>) -> Div {
+        div().text_color(c).child(text.into())
     }
 
-    pub fn amber(&self, text: impl Into<SharedString>) -> Div {
-        self.color(pal(self.cx).amber, text)
+    pub fn warning(&self, text: impl Into<SharedString>) -> Div {
+        self.color(pal(self.cx).warning, text)
     }
 
     pub fn mono(&self, text: impl Into<SharedString>) -> Div {
@@ -116,8 +118,8 @@ impl<'a> P<'a> {
         div().text_color(self.weak()).child(text.into())
     }
 
-    pub fn red(&self, text: impl Into<SharedString>) -> Div {
-        div().text_color(rgb(pal(self.cx).red)).child(text.into())
+    pub fn danger(&self, text: impl Into<SharedString>) -> Div {
+        div().text_color(pal(self.cx).danger).child(text.into())
     }
 
     /// A text field that shows `value` and writes what is typed with `set`.
@@ -168,11 +170,8 @@ impl<'a> P<'a> {
         on: bool,
     ) -> impl Part + use<N> {
         let name: SharedString = name.into();
-        let (bg, fg) = if self.cx.theme().is_dark() {
-            (0x1a2a4c, 0xdbe6fb)
-        } else {
-            (0xd6e4fb, 0x1a3366)
-        };
+        let (t, c) = (self.cx.theme(), pal(self.cx));
+        let (on_bg, on_fg) = (t.primary, t.primary_foreground);
         label(glyph, name.clone())
             .id(name.clone())
             .role(Role::Tab)
@@ -183,11 +182,13 @@ impl<'a> P<'a> {
             .cursor_pointer()
             .map(|d| {
                 if on {
-                    d.bg(rgb(0x1e3f8a))
-                        .text_color(rgb(0xf1f5ff))
+                    d.bg(on_bg)
+                        .text_color(on_fg)
                         .font_weight(FontWeight::SEMIBOLD)
                 } else {
-                    d.bg(rgb(bg)).text_color(rgb(fg)).hover(|s| s.opacity(0.85))
+                    d.bg(c.tab)
+                        .text_color(c.tab_text)
+                        .hover(|s| s.opacity(0.85))
                 }
             })
             .test_support()
@@ -243,6 +244,57 @@ impl<'a> P<'a> {
     }
 }
 
+/// The frame around a panel, a field or a window: rounded, with the theme's
+/// border.
+pub trait Framed: Styled + Sized {
+    fn framed(self, radius: f32, t: &Theme) -> Self {
+        self.rounded(px(radius)).border_1().border_color(t.border)
+    }
+}
+
+impl<T: Styled> Framed for T {}
+
+/// A long page as `count` lines of any height, of which only those on screen
+/// are built (#296). `sig` is what the lines' heights depend on: they are
+/// measured again only when it changes, because measuring asks for another
+/// frame and doing it every time would never stop.
+pub fn lines(
+    key: &'static str,
+    sig: impl Hash,
+    count: usize,
+    core: &Entity<Core>,
+    window: &mut Window,
+    cx: &mut App,
+    draw: impl Fn(&P<'_>, usize) -> AnyElement + 'static,
+) -> Stateful<Div> {
+    let state = window.use_keyed_state(key, cx, |_, _| {
+        (ListState::new(0, ListAlignment::Top, px(800.)), 0u64)
+    });
+    let sig = {
+        let mut h = DefaultHasher::new();
+        (count, sig).hash(&mut h);
+        h.finish()
+    };
+    let state = state.update(cx, |(list, seen), _| {
+        if *seen != sig {
+            *seen = sig;
+            if list.item_count() == count {
+                list.remeasure_items(0..count);
+            } else {
+                list.splice(0..list.item_count(), count);
+            }
+        }
+        list.clone()
+    });
+    let core = core.clone();
+    let items = list(state.clone(), move |n, _, cx| draw(&P::new(&core, cx), n));
+    div()
+        .id(key)
+        .size_full()
+        .child(items.size_full())
+        .vertical_scrollbar(&state)
+}
+
 /// An element that takes styles, children and clicks. Test builds wrap what
 /// has a name for the tests, so functions return this and not `Stateful<Div>`.
 pub trait Part:
@@ -262,22 +314,6 @@ pub enum Act {
     Edit,
     Add,
     Caution,
-}
-
-impl Act {
-    /// Rest, hover, pressed, text.
-    pub fn colors(self, dark: bool) -> [u32; 4] {
-        match (self, dark) {
-            (Act::Danger, true) => [0x8f1d1d, 0xa82424, 0x731616, 0xffe4e4],
-            (Act::Danger, false) => [0xdc2626, 0xc81e1e, 0xb21a1a, 0xffffff],
-            (Act::Edit, true) => [0xca8a04, 0xdb9a10, 0xa87203, 0x1a1000],
-            (Act::Edit, false) => [0xfacc15, 0xf0bf0a, 0xd9ab06, 0x422006],
-            (Act::Add, true) => [0x166534, 0x1b7a3f, 0x11522a, 0xe6ffee],
-            (Act::Caution, true) => [0xb45309, 0xbd5410, 0x92400e, 0xffffff],
-            (Act::Caution, false) => [0xc2410c, 0xb23c0b, 0x9a3412, 0xffffff],
-            (Act::Add, false) => [0x15803d, 0x13703a, 0x0f5e30, 0xffffff],
-        }
-    }
 }
 
 type Set = Rc<dyn Fn(String, &mut App)>;
@@ -688,7 +724,7 @@ pub fn quiet_tool(
         .size(px(22.))
         .rounded(px(4.))
         .cursor_pointer()
-        .hover(|s| s.bg(rgba(0x80a0d050)))
+        .hover(|s| s.bg(HOVER))
         // A press on it is not the start of dragging what lies below.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(icon(glyph).text_size(px(14.)))
@@ -799,8 +835,8 @@ impl RenderOnce for Dialog {
             .justify_between()
             .h(px(32.))
             .px_2()
-            .bg(rgb(0x223d75))
-            .text_color(gpui_kit::white())
+            .bg(pal(cx).title)
+            .text_color(pal(cx).title_text)
             .cursor_move()
             .child(label(self.glyph, self.title.clone()).font_weight(FontWeight::SEMIBOLD))
             .on_mouse_down(MouseButton::Left, move |e, _, cx| {
@@ -818,7 +854,7 @@ impl RenderOnce for Dialog {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(rgba(0x00000060))
+                .bg(pal(cx).scrim)
                 .occlude()
                 .track_focus(&focus)
                 .on_key_down(move |e, _, cx| {
@@ -852,10 +888,8 @@ impl RenderOnce for Dialog {
                         .max_h(relative(0.9))
                         .flex()
                         .flex_col()
-                        .rounded(px(8.))
+                        .framed(8., t)
                         .overflow_hidden()
-                        .border_1()
-                        .border_color(t.border)
                         .bg(t.background)
                         .shadow_lg()
                         .child(title)
@@ -920,6 +954,7 @@ impl RenderOnce for Edge {
         let (down, rows, size) = (st.clone(), self.rows, self.size);
         let along = move |p: Point<Pixels>| if rows { p.y } else { p.x };
         let on = st.read(cx).is_some();
+        let line = cx.theme().ring;
         let (set, range, sign) = (self.set, self.range, if self.before { 1.0 } else { -1.0 });
         div()
             .id(self.id)
@@ -931,8 +966,8 @@ impl RenderOnce for Edge {
                     d.w(px(5.)).h_full().cursor(CursorStyle::ResizeColumn)
                 }
             })
-            .when(on, |d| d.bg(rgb(0x4f86e8)))
-            .hover(|s| s.bg(rgb(0x4f86e8)))
+            .when(on, |d| d.bg(line))
+            .hover(|s| s.bg(line))
             .on_mouse_down(MouseButton::Left, move |e, _, cx| {
                 cx.stop_propagation();
                 down.update(cx, |s, cx| {

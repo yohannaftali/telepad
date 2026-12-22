@@ -21,7 +21,8 @@ use telepad_core::prefs::Current;
 use crate::core::Core;
 use crate::icons::{self, icon, label};
 use crate::pages::{close_msg, default_size, title};
-use crate::ui::{P, quiet_tool, tool};
+use crate::theme::{HOVER, pal};
+use crate::ui::{Framed, P, quiet_tool, tool};
 
 const TITLE_H: f32 = 28.0;
 const STRIP_H: f32 = 34.0;
@@ -479,10 +480,8 @@ impl Desk {
         let area = self.size();
         at([r[0], r[1], w, h])
             .occlude()
-            .rounded(px(8.))
+            .framed(8., t)
             .bg(t.popover)
-            .border_1()
-            .border_color(t.border)
             .shadow_lg()
             .children(picker_zones().into_iter().enumerate().map(|(n, (r, z))| {
                 at(r)
@@ -490,9 +489,7 @@ impl Desk {
                     .role(Role::Button)
                     .test_support()
                     .aria_label(format!("Snap layout {}", n + 1))
-                    .rounded(px(2.))
-                    .border_1()
-                    .border_color(t.border)
+                    .framed(2., t)
                     .bg(if lit == Some(z) {
                         t.primary
                     } else {
@@ -525,10 +522,11 @@ impl Desk {
     ) -> Stateful<Div> {
         let active = g.active_win();
         let t = cx.theme();
-        let (bg, fg) = match (focused, t.is_dark()) {
-            (true, _) => (0x223d75, gpui_kit::white()),
-            (false, true) => (0x242831, t.foreground),
-            (false, false) => (0xe3e9f1, t.foreground),
+        let c = pal(cx);
+        let (bg, fg) = if focused {
+            (c.title, c.title_text.into())
+        } else {
+            (c.title_idle, t.foreground)
         };
         let back = match active {
             Win::SetHosts(id) => telepad_app::sets::back_target(p.m, id).map(|w| (id, w)),
@@ -563,7 +561,7 @@ impl Desk {
             .h(px(TITLE_H))
             .px_1p5()
             .rounded(px(4.))
-            .bg(rgb(bg))
+            .bg(bg)
             .text_color(fg)
             .on_mouse_down(
                 MouseButton::Left,
@@ -647,7 +645,7 @@ impl Desk {
                             .text_color(cx.theme().sidebar_primary_foreground)
                             .font_weight(FontWeight::SEMIBOLD)
                     } else {
-                        d.hover(|s| s.bg(rgba(0x80a0d050)))
+                        d.hover(|s| s.bg(HOVER))
                     }
                 })
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -752,9 +750,7 @@ impl Desk {
             .flex_col()
             .gap_1()
             .p(px(6.))
-            .rounded(px(8.))
-            .border_1()
-            .border_color(t.border)
+            .framed(8., t)
             .bg(t.background)
             .when(focused, |d| d.shadow_lg())
             // Pressing anywhere in it makes it the window keys go to.

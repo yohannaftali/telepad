@@ -8,11 +8,11 @@
 
 use std::time::Instant;
 
-use telepad_core::db::Secret;
 use telepad_core::portainer::{
     Action, ContainerOp, EnvVar, Portainer, ReadError, Snapshot, StackContainer, StackDetail,
     StackUpdate, check_name,
 };
+use telepad_core::secret::Secret;
 
 use crate::msg::Effect;
 use crate::state::Model;

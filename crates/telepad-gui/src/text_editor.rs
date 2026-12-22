@@ -41,9 +41,9 @@ use crate::keymap::{self, Cmd, Press, Stroke};
 use crate::menu::{self, Item};
 use crate::schemes::{self, Scheme};
 use crate::table::{Col, Table};
-use crate::theme::pal;
+use crate::theme::{HOVER, Ink, pal, palette};
 use crate::turn::Spinner;
-use crate::ui::{Act, Dialog, P, tool, wrap};
+use crate::ui::{Act, Dialog, Framed, P, tool, wrap};
 
 /// Larger texts are shown without colours (fast enough to type in).
 const COLOUR_LIMIT: usize = 2 * 1024 * 1024;
@@ -291,12 +291,12 @@ struct Marks {
 struct LineMarks(Rc<RefCell<Marks>>);
 
 /// Line background and sign of an added or a deleted line.
-fn mark_colours(added: bool, dark: bool) -> (u32, u32) {
-    match (added, dark) {
-        (true, true) => (0x2ea04337, 0x57c86eff),
-        (true, false) => (0x2ea0433c, 0x1a7f37ff),
-        (false, true) => (0xf8514937, 0xff7b72ff),
-        (false, false) => (0xf8514937, 0xcf222eff),
+fn mark_colours(added: bool, dark: bool) -> (Ink, Ink) {
+    let c = palette(dark);
+    if added {
+        (c.added_line, c.added_sign)
+    } else {
+        (c.removed_line, c.removed_sign)
     }
 }
 
@@ -312,8 +312,8 @@ impl LineDecorationProvider for LineMarks {
         rows.filter(|r| m.lines.get(*r).copied().unwrap_or(false))
             .map(|r| {
                 LineDecoration::new(r)
-                    .with_background(rgba(bg).into())
-                    .with_gutter_icon(icon, rgba(sign).into())
+                    .with_background(bg.into())
+                    .with_gutter_icon(icon, sign.into())
             })
             .collect()
     }
@@ -1208,7 +1208,7 @@ impl Ed {
         };
         let at = self.counted.as_ref().and_then(|k| k.4);
         let count = match (&self.matches, at) {
-            (Err(e), _) => p.red(e.to_string()),
+            (Err(e), _) => p.danger(e.to_string()),
             _ if self.query.is_empty() => div(),
             (Ok(l), _) if l.is_empty() => p.note("No results"),
             (Ok(l), Some(i)) => p.note(format!("{} of {}", i + 1, l.len())),
@@ -1403,10 +1403,10 @@ impl Ed {
         };
         if !self.pending.is_empty() {
             let keys: Vec<String> = self.pending.iter().map(Stroke::label).collect();
-            left = left.child(p.amber(format!("{} –  (Esc cancels)", keys.join(" "))));
+            left = left.child(p.warning(format!("{} –  (Esc cancels)", keys.join(" "))));
         }
         if self.mark.is_some() {
-            left = left.child(p.amber("Mark set"));
+            left = left.child(p.warning("Mark set"));
         }
         if file.is_none() {
             left = left.child(
@@ -1551,7 +1551,7 @@ impl Ed {
         let v = v.when(
             t.side == Side::Remote && t.path.ends_with("/.ssh/authorized_keys"),
             |v| {
-                v.child(p.amber(
+                v.child(p.warning(
                     "authorized_keys: removing or breaking the key Telepad logs in with locks \
                      Telepad (and you) out of this host. Saved only when you click Save.",
                 ))
@@ -1604,9 +1604,9 @@ impl Ed {
                         .on_click(self.cmd(Cmd::Find)),
                 ),
         )
-        .children(t.error.as_ref().map(|e| p.red(e.to_string())))
+        .children(t.error.as_ref().map(|e| p.danger(e.to_string())))
         .when(t.guessed && ready, |v| {
-            v.child(p.amber(format!(
+            v.child(p.warning(format!(
                 "Not UTF-8: opened as {}. If characters look wrong, click the encoding in the \
                  status bar ▸ Reopen with Encoding.",
                 t.charset.name()
@@ -1633,7 +1633,7 @@ impl Ed {
             let failed = matches!(t.state, TabState::Failed(_));
             p.tab(glyph, t.name.clone(), on)
                 .flex_none()
-                .when(failed, |b| b.text_color(rgb(pal(p.cx).red)))
+                .when(failed, |b| b.text_color(pal(p.cx).danger))
                 .map(|b| {
                     if t.saving.is_some() {
                         b.child(Spinner::new())
@@ -1650,7 +1650,7 @@ impl Ed {
                         .aria_label(format!("Close {}", t.name))
                         .px_1()
                         .rounded(px(3.))
-                        .hover(|s| s.bg(rgba(0x80808050)))
+                        .hover(|s| s.bg(HOVER))
                         .child("×")
                         .on_click(move |e, w, cx| {
                             cx.stop_propagation();
@@ -1686,8 +1686,8 @@ impl Ed {
                 } else if deleted + added == 0 {
                     r.child("the files are the same")
                 } else {
-                    r.child(p.color(c.green, format!("{added} added")))
-                        .child(p.color(c.red, format!("{deleted} deleted")))
+                    r.child(p.color(c.success, format!("{added} added")))
+                        .child(p.color(c.danger, format!("{deleted} deleted")))
                 }
             })
             .child(
@@ -1732,7 +1732,7 @@ impl Ed {
                                 .child(p.mono(full).truncate().text_color(p.weak())),
                         ),
                 )
-                .children(t.error.as_ref().map(|e| p.red(e.to_string())))
+                .children(t.error.as_ref().map(|e| p.danger(e.to_string())))
                 .children(conflict(p, s, t))
                 .child(div().flex_1().min_h_0().child(self.body(p, id, t)))
         };
@@ -1768,7 +1768,7 @@ impl Ed {
                 .flex_col()
                 .items_center()
                 .gap_2()
-                .child(p.red(why.to_string()))
+                .child(p.danger(why.to_string()))
                 .child(
                     p.button("close-tab", icons::X, "Close tab")
                         .on_click(p.send(ed_msg(win, EdMsg::Close(t.id)))),
@@ -1994,9 +1994,7 @@ impl Render for Ed {
                     .size_full()
                     .flex()
                     .flex_col()
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .rounded(px(4.))
+                    .framed(4., cx.theme())
                     .children(self.bar(&p))
                     .child(div().flex_1().min_h_0().child(self.area(&p, 0)))
                     .child(self.status(&p, None))
@@ -2193,9 +2191,9 @@ fn conflict(p: &P<'_>, s: &FileSession, t: &EdTab) -> Option<Div> {
         ),
         None => "it was deleted".into(),
     };
-    let amber = pal(p.cx).amber;
+    let warning = pal(p.cx).warning;
     let diff = match &c.diff {
-        Some(Err(e)) => Some(p.red(e.to_string()).into_any_element()),
+        Some(Err(e)) => Some(p.danger(e.to_string()).into_any_element()),
         Some(Ok(lines)) => Some(diff_view(p, lines).into_any_element()),
         None => None,
     };
@@ -2206,9 +2204,9 @@ fn conflict(p: &P<'_>, s: &FileSession, t: &EdTab) -> Option<Div> {
             .gap_1()
             .p_2()
             .border_1()
-            .border_color(rgb(amber))
+            .border_color(warning)
             .rounded(px(6.))
-            .child(p.amber(format!(
+            .child(p.warning(format!(
                 "{} changed on {} after you opened it: {now}.",
                 t.name,
                 place(s, t.side)
@@ -2264,8 +2262,8 @@ fn diff_view(p: &P<'_>, lines: &[(char, String)]) -> Stateful<Div> {
         }
         let row = p.mono(format!("{k} {l}")).whitespace_nowrap();
         rows.push(match k {
-            '-' => row.text_color(rgb(c.red)),
-            '+' => row.text_color(rgb(c.green)),
+            '-' => row.text_color(c.danger),
+            '+' => row.text_color(c.success),
             _ => row.text_color(p.weak()),
         });
     }
@@ -2531,13 +2529,11 @@ fn open(p: &P<'_>, s: &FileSession, d: &EdDraft) -> Option<Dialog> {
                     .child(p.note("Reading the folder…")),
             )
         })
-        .children(o.error.as_ref().map(|e| p.red(e.to_string())))
+        .children(o.error.as_ref().map(|e| p.danger(e.to_string())))
         .child(
             div()
                 .h(px(340.))
-                .border_1()
-                .border_color(p.cx.theme().border)
-                .rounded(px(4.))
+                .framed(4., p.cx.theme())
                 .child(list.size_full()),
         )
         .when(save, |b| {
@@ -2561,7 +2557,7 @@ fn open(p: &P<'_>, s: &FileSession, d: &EdDraft) -> Option<Dialog> {
         .children(
             o.replace
                 .as_ref()
-                .map(|x| p.amber(format!("{x} exists. Replace it?"))),
+                .map(|x| p.warning(format!("{x} exists. Replace it?"))),
         )
         .child(
             wrap()

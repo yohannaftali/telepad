@@ -629,8 +629,8 @@ pub struct Editor {
     /// Windows Credential Manager (#108): a password is saved for the
     /// address (`None` while unknown), the two password fields, the result.
     pub rdp_cred_saved: Option<bool>,
-    pub rdp_cred_pass: telepad_core::db::Secret,
-    pub rdp_cred_pass2: telepad_core::db::Secret,
+    pub rdp_cred_pass: telepad_core::secret::Secret,
+    pub rdp_cred_pass2: telepad_core::secret::Secret,
     pub rdp_cred_note: Option<Result<String, String>>,
     /// Save / Forget is on its way to the password store (#299).
     pub rdp_cred_busy: bool,

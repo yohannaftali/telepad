@@ -311,7 +311,7 @@ fn operation(p: &P<'_>, s: &FileSession, d: &FileDraft, a: &Asked) -> Dialog {
                     ))
                     .into_any_element(),
                 p.field("archive-pass", d.archive_password.expose(), move |d, t| {
-                    on(d, id, |d| *d.archive_password.expose_mut() = t);
+                    on(d, id, |d| d.archive_password.set(t));
                 })
                 .masked()
                 .focused()
@@ -330,7 +330,7 @@ fn operation(p: &P<'_>, s: &FileSession, d: &FileDraft, a: &Asked) -> Dialog {
     Dialog::new(p, "files-dialog", glyph, title, fm(FmMsg::CloseDialog(id)))
         .width(500.)
         .children(body)
-        .children(a.error.as_ref().map(|e| p.red(e.to_string())))
+        .children(a.error.as_ref().map(|e| p.danger(e.to_string())))
 }
 
 type Body = (&'static str, String, Vec<AnyElement>);
@@ -398,7 +398,7 @@ fn delete(
             Some(Ok(m)) => p
                 .note(m.get(i).map(measure_text).unwrap_or_default())
                 .into_any_element(),
-            Some(Err(e)) => p.red(e.to_string()).into_any_element(),
+            Some(Err(e)) => p.danger(e.to_string()).into_any_element(),
             None => Spinner::new().into_any_element(),
         };
         div()
@@ -445,7 +445,7 @@ fn delete(
         } else {
             format!("There is no recycle bin on {place}: this cannot be undone.")
         };
-        v.push(p.red(why).into_any_element());
+        v.push(p.danger(why).into_any_element());
     } else if trash::CAN_RESTORE {
         v.push(p.note("Undo brings them back (Ctrl+Z).").into_any_element());
     }
@@ -483,7 +483,7 @@ fn properties(
             "Size".into(),
             match measure {
                 Some(Ok(m)) => text(measure_text(m)),
-                Some(Err(e)) => p.red(e.to_string()).into_any_element(),
+                Some(Err(e)) => p.danger(e.to_string()).into_any_element(),
                 None => Spinner::new().into_any_element(),
             },
         ),
@@ -545,7 +545,7 @@ fn checksums(
         ],
         Some(Err(e)) => vec![
             wrap()
-                .child(p.red(e.to_string()))
+                .child(p.danger(e.to_string()))
                 .child(
                     p.button("sums", icons::REFRESH, "Try again")
                         .on_click(run()),
@@ -917,8 +917,8 @@ fn batch(p: &P<'_>, s: &FileSession, d: &FileDraft, a: &Asked, items: &[Entry]) 
     let bad = list.iter().filter(|l| l.state.conflict()).count();
     let n = list.iter().filter(|l| l.state == State::Renamed).count();
     let say = match &lines {
-        Err(e) => p.red(format!("Find: {e}")),
-        Ok(_) if bad > 0 => p.red(format!("{bad} name(s) are not possible")),
+        Err(e) => p.danger(format!("Find: {e}")),
+        Ok(_) if bad > 0 => p.danger(format!("{bad} name(s) are not possible")),
         Ok(_) => p.note(format!("{n} of {} items get a new name", items.len())),
     };
     let cells = list
@@ -953,7 +953,7 @@ fn batch(p: &P<'_>, s: &FileSession, d: &FileDraft, a: &Asked, items: &[Entry]) 
             _ => return None,
         };
         match (bad, same) {
-            (true, _) => Some(p.red(text.clone()).into_any_element()),
+            (true, _) => Some(p.danger(text.clone()).into_any_element()),
             (_, true) => Some(p.note(text.clone()).into_any_element()),
             _ => None,
         }
@@ -974,7 +974,7 @@ fn batch(p: &P<'_>, s: &FileSession, d: &FileDraft, a: &Asked, items: &[Entry]) 
     .children(rules)
     .child(say)
     .child(div().h(px(260.)).child(table))
-    .children(a.error.as_ref().map(|e| p.red(e.to_string())))
+    .children(a.error.as_ref().map(|e| p.danger(e.to_string())))
     .child(
         wrap()
             .when(a.busy, |b| b.child(Spinner::new()))
@@ -1041,14 +1041,14 @@ fn sync(p: &P<'_>, s: &FileSession, d: &FileDraft) -> Option<Dialog> {
             .into_any_element(),
         (None, false) => info("Preview first: nothing changes until you click Synchronize.".into())
             .into_any_element(),
-        (Some(Err(e)), false) => p.red(e.to_string()).into_any_element(),
+        (Some(Err(e)), false) => p.danger(e.to_string()).into_any_element(),
         (Some(Ok(x)), false) if x.is_empty() => {
             label(icons::CHECK, "The folders are already in sync.").into_any_element()
         }
         (Some(Ok(x)), false) => {
             let files = |v: &[Copied]| v.iter().filter(|i| !i.is_dir).count();
             let gone = |label: &str, side: &str| {
-                p.red(format!("× delete on the {side}  {label}"))
+                p.danger(format!("× delete on the {side}  {label}"))
                     .text_size(px(12.))
                     .into_any_element()
             };

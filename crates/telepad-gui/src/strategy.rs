@@ -45,7 +45,7 @@ pub fn page(p: &P<'_>) -> AnyElement {
         ))
         .child(pause_row(p))
         .child(checks(p, &d.form))
-        .children(d.error.as_ref().map(|e| p.red(e.clone())))
+        .children(d.error.as_ref().map(|e| p.danger(e.clone())))
         .child(
             wrap()
                 .child(
@@ -71,7 +71,7 @@ pub fn page(p: &P<'_>) -> AnyElement {
                 ),
         )
         .when(!m.strategy_ok, |d| {
-            d.child(p.red("update.db could not be opened: changes last until Telepad closes."))
+            d.child(p.danger("update.db could not be opened: changes last until Telepad closes."))
         })
         .child(p.note(status_line(m)).text_size(px(12.)))
         .child(section(p, icons::DESKTOP, "Hosts"))
@@ -84,7 +84,7 @@ fn pause_row(p: &P<'_>) -> Div {
         return wrap()
             .child(
                 label(icons::PAUSE, paused_text(p.m))
-                    .text_color(rgb(pal(p.cx).amber))
+                    .text_color(pal(p.cx).warning)
                     .font_weight(FontWeight::SEMIBOLD),
             )
             .child(
@@ -104,12 +104,7 @@ fn pause_row(p: &P<'_>) -> Div {
 /// "Paused 12m — nothing runs by itself".
 pub fn paused_text(m: &Model) -> String {
     let since = m.paused_at.map_or(String::new(), |t| {
-        let s = crate::clock::since(t).as_secs();
-        match s {
-            0..60 => format!(" {s}s"),
-            60..3600 => format!(" {}m", s / 60),
-            _ => format!(" {}h {}m", s / 3600, s % 3600 / 60),
-        }
+        format!(" {}", crate::clock::short(crate::clock::since(t)))
     });
     format!("Paused{since} — nothing runs by itself")
 }
@@ -340,7 +335,7 @@ fn hosts(p: &P<'_>) -> Vec<AnyElement> {
                 .child(h.entry.alias.clone())
                 .into_any_element(),
             2 if paused => label(icons::PAUSE, format!("paused · {}", ago(h.updated)))
-                .text_color(rgb(pal(p.cx).amber))
+                .text_color(pal(p.cx).warning)
                 .into_any_element(),
             5 => {
                 let (glyph, text) = if paused {

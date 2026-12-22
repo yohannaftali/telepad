@@ -173,8 +173,8 @@ impl Shell {
             .child(self.windows.clone())
             .child(arrange(p))
             .child(line())
-            .child(label(icons::DOT, format!("{} up", m.online_count())).text_color(rgb(c.green)))
-            .child(label(icons::DOT, format!("{} down", m.offline_count())).text_color(rgb(c.red)))
+            .child(label(icons::DOT, format!("{} up", m.online_count())).text_color(c.success))
+            .child(label(icons::DOT, format!("{} down", m.offline_count())).text_color(c.danger))
             .child(format!("{} hosts", m.hosts.len()))
             .when(m.busy > 0, |d| {
                 d.child(Spinner::new()).child(format!("{} loading", m.busy))
@@ -289,7 +289,7 @@ impl Shell {
 
     fn status_bar(&self, p: &P<'_>) -> Div {
         let m = p.m;
-        let amber: Hsla = rgb(pal(p.cx).amber).into();
+        let warning: Hsla = pal(p.cx).warning.into();
         let paused = if m.strategy.paused {
             Some(strategy::paused_text(m))
         } else {
@@ -335,12 +335,12 @@ impl Shell {
             .children(paused.map(|text| {
                 label(icons::PAUSE, text)
                     .id("paused")
-                    .text_color(amber)
+                    .text_color(warning)
                     .cursor_pointer()
                     .on_click(p.send(Msg::StrategyOpen))
             }))
             .children(m.newer_db.map(|v| {
-                div().text_color(amber).child(format!(
+                div().text_color(warning).child(format!(
                     "database from a newer Telepad (schema {v}): some features need an update"
                 ))
             }))
@@ -595,7 +595,7 @@ impl Render for Shell {
         let root = match &p.m.fatal {
             Some(e) => root.child(match &p.m.fatal_newer {
                 Some(n) => dialogs::newer_database(&p, n),
-                None => div().flex_1().p_4().child(p.red(e.clone())),
+                None => div().flex_1().p_4().child(p.danger(e.clone())),
             }),
             None => root.child(
                 div()

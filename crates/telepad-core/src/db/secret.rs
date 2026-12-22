@@ -2,7 +2,7 @@
 //! Manager, macOS Keychain, Linux Secret Service (GNOME Keyring / KWallet).
 //! Passwords are never written to `telepad.db` or any other file.
 
-use super::Secret;
+use crate::secret::Secret;
 
 const SERVICE: &str = "Telepad database";
 

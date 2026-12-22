@@ -4,8 +4,8 @@
 
 use std::path::PathBuf;
 
-use telepad_core::db::Secret;
 use telepad_core::local_keys::{Format, GenType, LocalKey, Target};
+use telepad_core::secret::Secret;
 
 /// What the tab shows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

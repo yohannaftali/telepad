@@ -518,7 +518,7 @@ in `zeroize::Zeroizing` so they are wiped from memory when dropped.
 | `hmac`, `sha1` | HMAC, SHA-1 | PPK v2 (HMAC-SHA1) and v3 (HMAC-SHA256) MAC checks; PPK v2 key derivation |
 | `base64` | Base64 | PPK and JWK bodies, public key blobs |
 | `rand_core` (`getrandom`) | OS random numbers | salts and IVs when writing an encrypted key |
-| `zeroize` | memory wiping | `Zeroizing<Vec<u8>>` for private blobs and derived keys |
+| `zeroize` | memory wiping | `Zeroizing<Vec<u8>>` for private blobs and derived keys; `Zeroizing<String>` inside `secret::Secret` (#301) |
 
 The workspace `Cargo.toml` builds these with `opt-level = 3` even in debug builds, because key
 derivation (Argon2, bcrypt-pbkdf, scrypt) and big-number maths are very slow unoptimised.

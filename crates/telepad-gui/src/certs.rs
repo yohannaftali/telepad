@@ -208,8 +208,8 @@ fn table(p: &P<'_>, only: Option<&str>) -> (Option<Div>, Table) {
         let c = pal(p.cx);
         let color = match col {
             1 => color(p, status[row]),
-            8 if days[row] <= limits.fail_days.max(0) => rgb(c.red).into(),
-            8 if days[row] <= limits.warn_days => rgb(c.amber).into(),
+            8 if days[row] <= limits.fail_days.max(0) => c.danger.into(),
+            8 if days[row] <= limits.warn_days => c.warning.into(),
             _ => return None,
         };
         Some(
@@ -291,7 +291,7 @@ pub fn page(p: &P<'_>) -> AnyElement {
                         })
                 }),
         )
-        .children(s.cert_error.as_ref().map(|e| p.red(e.clone())))
+        .children(s.cert_error.as_ref().map(|e| p.danger(e.clone())))
         .children(empty)
         .child(div().flex_1().min_h_0().child(table))
         .into_any_element()
@@ -329,10 +329,10 @@ pub fn host_section(p: &P<'_>, h: &HostState) -> Vec<AnyElement> {
                 telepad_core::history::format_utc(*at)
             ))
             .when(r.no_openssl, |d| {
-                d.child(p.amber("openssl is not installed on this host"))
+                d.child(p.warning("openssl is not installed on this host"))
             })
             .when(!r.noaccess.is_empty(), |d| {
-                d.child(p.amber(format!(
+                d.child(p.warning(format!(
                     "not readable: {} (Set up security read access on the Security page reads \
                      them as root)",
                     r.noaccess.join(", ")
@@ -373,7 +373,7 @@ pub fn host_section(p: &P<'_>, h: &HostState) -> Vec<AnyElement> {
             .cert_host_error
             .as_ref()
             .filter(|(a, _)| a == alias)
-            .map(|(_, e)| p.red(e.clone()));
+            .map(|(_, e)| p.danger(e.clone()));
     let (core, first, name) = (p.core.clone(), now.clone(), alias.clone());
     v.push(
         Fold::new("cert-extra", false, |_| {

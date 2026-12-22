@@ -13,10 +13,12 @@ use postgres::types::ToSql;
 use postgres::{CancelToken, Client, NoTls, SimpleQueryMessage};
 
 use super::tunnel::Tunnel;
+use crate::secret::Secret;
+
 use super::{
     Cell, Column, ColumnDefault, DatabaseInfo, DbTarget, Engine, ForeignKey, Grid, Index,
-    IndexKind, Login, MAX_ROWS, ResultSet, Secret, ServerInfo, Statement, TableInfo, TableKind,
-    TableRef, TableSummary, sql,
+    IndexKind, Login, MAX_ROWS, ResultSet, ServerInfo, Statement, TableInfo, TableKind, TableRef,
+    TableSummary, sql,
 };
 use crate::collector::SshSettings;
 use crate::config::HostEntry;

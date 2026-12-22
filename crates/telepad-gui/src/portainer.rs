@@ -28,7 +28,7 @@ use crate::table::{Col, Kind, Table};
 use crate::text_editor::{self, Kind as Text};
 use crate::theme::pal;
 use crate::turn::Spinner;
-use crate::ui::{Act, Dialog, P, tool, wrap};
+use crate::ui::{Act, Dialog, Framed, P, tool, wrap};
 
 fn pt(m: PtMsg) -> Msg {
     Msg::Portainer(m)
@@ -46,9 +46,9 @@ fn unix_time(t: Option<i64>) -> String {
 fn state(p: &P<'_>, s: &str) -> Div {
     let c = pal(p.cx);
     match s {
-        "active" | "running" | "up" => p.color(c.green, s.to_string()),
-        "deploying" | "paused" | "restarting" => p.color(c.amber, s.to_string()),
-        "error" | "down" => p.red(s.to_string()),
+        "active" | "running" | "up" => p.color(c.success, s.to_string()),
+        "deploying" | "paused" | "restarting" => p.color(c.warning, s.to_string()),
+        "error" | "down" => p.danger(s.to_string()),
         "" => p.note("—"),
         s => p.note(s.to_string()),
     }
@@ -74,11 +74,11 @@ fn status(p: &P<'_>, r: &PtRow, row: usize) -> AnyElement {
     }
     let text = r.status.text();
     match &r.status {
-        PtStatus::Ok => p.color(pal(p.cx).green, text).into_any_element(),
+        PtStatus::Ok => p.color(pal(p.cx).success, text).into_any_element(),
         PtStatus::Unknown => p.note(text).into_any_element(),
         PtStatus::Error(e) => {
             let tip = SharedString::from(e.to_string());
-            p.red(text)
+            p.danger(text)
                 .id(("pt-status", row))
                 .truncate()
                 .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
@@ -204,8 +204,8 @@ pub fn page(p: &P<'_>) -> AnyElement {
             "Refresh",
             pt(PtMsg::Refresh(name())),
         ));
-        v.push(Item::new(p, icons::EDIT, "Edit…", pt(PtMsg::Edit(name()))).color(c.amber));
-        v.push(Item::new(p, icons::TRASH, "Delete…", pt(PtMsg::Delete(name()))).color(c.red));
+        v.push(Item::new(p, icons::EDIT, "Edit…", pt(PtMsg::Edit(name()))).color(c.warning));
+        v.push(Item::new(p, icons::TRASH, "Delete…", pt(PtMsg::Delete(name()))).color(c.danger));
         v
     })
     .on_click(|row, _, p| Some(pt(PtMsg::Open(p.m.portainers.get(row)?.p.name.clone()))));
@@ -268,7 +268,7 @@ pub fn server_page(p: &P<'_>, id: PtPageId) -> AnyElement {
     if let PtStatus::Error(e) = &row.status {
         v = v.child(
             wrap()
-                .child(p.red(e.to_string()))
+                .child(p.danger(e.to_string()))
                 .when(matches!(e, ReadError::CertChanged { .. }), |d| {
                     d.child(
                         p.act(
@@ -584,8 +584,8 @@ fn stacks_table(p: &P<'_>, of: StacksOf, stacks: Vec<Stack>) -> Table {
             let on = of.env.as_ref().map_or("", |e| &e.name);
             let edit = open_stack(&of.portainer, s.id, StackTab::Editor);
             let delete = delete_stack(s, Origin::Page(of.page), on);
-            v.push(Item::new(p, icons::EDIT, "Edit…", edit).color(c.amber));
-            v.push(Item::new(p, icons::TRASH, "Delete…", delete).color(c.red));
+            v.push(Item::new(p, icons::EDIT, "Edit…", edit).color(c.warning));
+            v.push(Item::new(p, icons::TRASH, "Delete…", delete).color(c.danger));
         }
         v
     })
@@ -699,7 +699,7 @@ pub fn stack_page(p: &P<'_>, id: EditorId) -> AnyElement {
                 set(StackTab::Editor),
             ),
         ])
-        .when(editor_dirty(e, d), |b| b.child(p.amber("● edited")));
+        .when(editor_dirty(e, d), |b| b.child(p.warning("● edited")));
     let page = div()
         .size_full()
         .flex()
@@ -797,7 +797,7 @@ fn containers(p: &P<'_>, e: &StackEditor) -> Vec<AnyElement> {
     let list = match &e.containers {
         Some(Ok(l)) => l,
         Some(Err(err)) => {
-            v.push(p.red(err.to_string()).into_any_element());
+            v.push(p.danger(err.to_string()).into_any_element());
             return v;
         }
         None => return v,
@@ -934,7 +934,7 @@ fn editor(p: &P<'_>, e: &StackEditor, d: &EditorDraft) -> Vec<AnyElement> {
     let mut v = vec![head.into_any_element()];
     if let Some(g) = &git {
         v.push(
-            p.amber(format!(
+            p.warning(format!(
                 "Git-based stack ({g}): its file comes from the repository. Edit and redeploy it \
                  in Portainer; Telepad shows it read-only."
             ))
@@ -944,7 +944,7 @@ fn editor(p: &P<'_>, e: &StackEditor, d: &EditorDraft) -> Vec<AnyElement> {
     if e.conflict {
         v.push(
             wrap()
-                .child(p.red(ReadError::Changed.to_string()))
+                .child(p.danger(ReadError::Changed.to_string()))
                 .child(
                     p.button("ed-reload2", icons::REFRESH, "Reload")
                         .on_click(p.send(pt(PtMsg::EditorReload(id)))),
@@ -963,7 +963,7 @@ fn editor(p: &P<'_>, e: &StackEditor, d: &EditorDraft) -> Vec<AnyElement> {
     v.extend(
         e.error
             .as_ref()
-            .map(|t| p.red(t.to_string()).into_any_element()),
+            .map(|t| p.danger(t.to_string()).into_any_element()),
     );
     if e.detail.is_none() {
         if e.loading {
@@ -1073,7 +1073,7 @@ fn review(p: &P<'_>, e: &StackEditor, d: &EditorDraft) -> Vec<AnyElement> {
         );
     }
     v.push(
-        p.amber(
+        p.warning(
             "Portainer redeploys the stack (docker compose up): containers whose settings \
              changed are recreated, and a service that waits for an unhealthy one may stay \
              Created.",
@@ -1088,14 +1088,12 @@ fn review(p: &P<'_>, e: &StackEditor, d: &EditorDraft) -> Vec<AnyElement> {
             .min_h_0()
             .overflow_scroll()
             .p_2()
-            .border_1()
-            .border_color(p.cx.theme().border)
-            .rounded(px(6.))
+            .framed(6., p.cx.theme())
             .children(diff.into_iter().map(|(sign, line)| {
                 let l = p.mono(format!("{sign} {line}")).whitespace_nowrap();
                 match sign {
-                    '+' => l.text_color(rgb(c.green)),
-                    '-' => l.text_color(rgb(c.red)),
+                    '+' => l.text_color(c.success),
+                    '-' => l.text_color(c.danger),
                     _ => l.text_color(p.weak()),
                 }
             }))
@@ -1137,7 +1135,7 @@ pub fn vars_page(p: &P<'_>, id: EditorId) -> AnyElement {
     let bar = wrap()
         .child(bold(icons::STACK, e.name.clone()))
         .child(p.note(format!("· {} variable(s)", d.vars.len())))
-        .when(editor_dirty(e, d), |b| b.child(p.amber("● edited")))
+        .when(editor_dirty(e, d), |b| b.child(p.warning("● edited")))
         .child(
             Checkbox::new("vars-show")
                 .label("Show values")
@@ -1169,8 +1167,8 @@ pub fn vars_page(p: &P<'_>, id: EditorId) -> AnyElement {
                 .on_click(p.send(Msg::Ws(WsMsg::Open(Win::PtStack(id))))),
         );
     let notice = match &e.notice {
-        Some(Ok(t)) => Some(p.color(pal(p.cx).green, t.to_string())),
-        Some(Err(t)) => Some(p.red(t.to_string())),
+        Some(Ok(t)) => Some(p.color(pal(p.cx).success, t.to_string())),
+        Some(Err(t)) => Some(p.danger(t.to_string())),
         None => None,
     };
     let rows = d.vars.iter().enumerate().map(|(n, v)| {
@@ -1224,7 +1222,7 @@ pub fn vars_page(p: &P<'_>, id: EditorId) -> AnyElement {
         .gap_2()
         .child(bar)
         .when(git, |d| {
-            d.child(p.amber("Git-based stack: variables are changed in Portainer."))
+            d.child(p.warning("Git-based stack: variables are changed in Portainer."))
         })
         .children(notice)
         .child(
@@ -1374,8 +1372,8 @@ fn form(p: &P<'_>, f: &PtForm) -> Dialog {
         a => a,
     };
     let test = match &f.test {
-        Some(Ok(t)) => Some(p.color(pal(p.cx).green, t.to_string())),
-        Some(Err(e)) => Some(p.red(e.to_string())),
+        Some(Ok(t)) => Some(p.color(pal(p.cx).success, t.to_string())),
+        Some(Err(e)) => Some(p.danger(e.to_string())),
         None => None,
     };
     Dialog::new(p, "pt-form", icons::PORTAINER, title, pt(PtMsg::FormCancel))
@@ -1413,7 +1411,7 @@ fn form(p: &P<'_>, f: &PtForm) -> Dialog {
         .child(row(
             "API token",
             p.field("pt-token", f.token.expose(), |d, t| {
-                on_form(d, |f| *f.token.expose_mut() = t);
+                on_form(d, |f| f.token.set(t));
             })
             .placeholder(if f.original.is_some() {
                 "leave empty to keep the saved token"
@@ -1432,7 +1430,7 @@ fn form(p: &P<'_>, f: &PtForm) -> Dialog {
                 "Changing the host, port or HTTPS forgets the pinned certificate.",
             ))
         })
-        .children(f.error.as_ref().map(|e| p.red(e.to_string())))
+        .children(f.error.as_ref().map(|e| p.danger(e.to_string())))
         .children(test)
         .child(
             wrap()
@@ -1626,7 +1624,7 @@ fn close_question(p: &P<'_>, e: &StackEditor) -> Dialog {
 fn paste(p: &P<'_>, e: &StackEditor, text: &str) -> Dialog {
     let id = e.id;
     let error = match &e.notice {
-        Some(Err(t)) => Some(p.red(t.to_string())),
+        Some(Err(t)) => Some(p.danger(t.to_string())),
         _ => None,
     };
     Dialog::new(
