@@ -230,7 +230,7 @@ impl Block {
         if self.rule {
             return div().flex_none().my_2().h(px(1.)).w_full().bg(t.border);
         }
-        let blue: Hsla = crate::theme::pal(p.cx).link.into();
+        let link: Hsla = crate::theme::pal(p.cx).link.into();
         let runs: Vec<_> = self
             .runs
             .into_iter()
@@ -238,7 +238,7 @@ impl Block {
             .map(|(r, l)| {
                 let style = HighlightStyle {
                     color: match (l.link, l.weak) {
-                        (true, _) => Some(blue),
+                        (true, _) => Some(link),
                         (_, true) => Some(t.muted_foreground),
                         _ => None,
                     },

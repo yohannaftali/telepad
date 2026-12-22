@@ -45,7 +45,7 @@ use crate::menu::{self, Item};
 use crate::table::{Col, Controlled, Kind, Table};
 use crate::theme::{Ink, pal};
 use crate::turn::Spinner;
-use crate::ui::{Act, Edge, P, tool, wrap};
+use crate::ui::{Act, Edge, Framed, P, tool, wrap};
 
 const ROW_H: f32 = 25.0;
 const SIDES: [Side; 2] = [Side::Local, Side::Remote];
@@ -125,10 +125,8 @@ impl Render for Ghost {
         div()
             .px_2()
             .py_1()
-            .rounded(px(4.))
+            .framed(4., cx.theme())
             .bg(cx.theme().popover)
-            .border_1()
-            .border_color(cx.theme().border)
             .shadow_md()
             .child(self.0.clone())
     }
@@ -2149,9 +2147,7 @@ impl Fm {
             .px_1()
             .overflow_hidden()
             .whitespace_nowrap()
-            .rounded(px(4.))
-            .border_1()
-            .border_color(t.border)
+            .framed(4., t)
             .bg(t.background)
             .font_family(t.mono_font_family.clone())
             .text_size(px(12.5))

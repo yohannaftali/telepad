@@ -22,7 +22,7 @@ use crate::core::Core;
 use crate::icons::{self, icon, label};
 use crate::pages::{close_msg, default_size, title};
 use crate::theme::{HOVER, pal};
-use crate::ui::{P, quiet_tool, tool};
+use crate::ui::{Framed, P, quiet_tool, tool};
 
 const TITLE_H: f32 = 28.0;
 const STRIP_H: f32 = 34.0;
@@ -480,10 +480,8 @@ impl Desk {
         let area = self.size();
         at([r[0], r[1], w, h])
             .occlude()
-            .rounded(px(8.))
+            .framed(8., t)
             .bg(t.popover)
-            .border_1()
-            .border_color(t.border)
             .shadow_lg()
             .children(picker_zones().into_iter().enumerate().map(|(n, (r, z))| {
                 at(r)
@@ -491,9 +489,7 @@ impl Desk {
                     .role(Role::Button)
                     .test_support()
                     .aria_label(format!("Snap layout {}", n + 1))
-                    .rounded(px(2.))
-                    .border_1()
-                    .border_color(t.border)
+                    .framed(2., t)
                     .bg(if lit == Some(z) {
                         t.primary
                     } else {
@@ -754,9 +750,7 @@ impl Desk {
             .flex_col()
             .gap_1()
             .p(px(6.))
-            .rounded(px(8.))
-            .border_1()
-            .border_color(t.border)
+            .framed(8., t)
             .bg(t.background)
             .when(focused, |d| d.shadow_lg())
             // Pressing anywhere in it makes it the window keys go to.

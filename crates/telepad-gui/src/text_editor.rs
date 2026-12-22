@@ -43,7 +43,7 @@ use crate::schemes::{self, Scheme};
 use crate::table::{Col, Table};
 use crate::theme::{HOVER, Ink, pal, palette};
 use crate::turn::Spinner;
-use crate::ui::{Act, Dialog, P, tool, wrap};
+use crate::ui::{Act, Dialog, Framed, P, tool, wrap};
 
 /// Larger texts are shown without colours (fast enough to type in).
 const COLOUR_LIMIT: usize = 2 * 1024 * 1024;
@@ -1994,9 +1994,7 @@ impl Render for Ed {
                     .size_full()
                     .flex()
                     .flex_col()
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .rounded(px(4.))
+                    .framed(4., cx.theme())
                     .children(self.bar(&p))
                     .child(div().flex_1().min_h_0().child(self.area(&p, 0)))
                     .child(self.status(&p, None))
@@ -2193,7 +2191,7 @@ fn conflict(p: &P<'_>, s: &FileSession, t: &EdTab) -> Option<Div> {
         ),
         None => "it was deleted".into(),
     };
-    let amber = pal(p.cx).warning;
+    let warning = pal(p.cx).warning;
     let diff = match &c.diff {
         Some(Err(e)) => Some(p.danger(e.to_string()).into_any_element()),
         Some(Ok(lines)) => Some(diff_view(p, lines).into_any_element()),
@@ -2206,7 +2204,7 @@ fn conflict(p: &P<'_>, s: &FileSession, t: &EdTab) -> Option<Div> {
             .gap_1()
             .p_2()
             .border_1()
-            .border_color(amber)
+            .border_color(warning)
             .rounded(px(6.))
             .child(p.warning(format!(
                 "{} changed on {} after you opened it: {now}.",
@@ -2535,9 +2533,7 @@ fn open(p: &P<'_>, s: &FileSession, d: &EdDraft) -> Option<Dialog> {
         .child(
             div()
                 .h(px(340.))
-                .border_1()
-                .border_color(p.cx.theme().border)
-                .rounded(px(4.))
+                .framed(4., p.cx.theme())
                 .child(list.size_full()),
         )
         .when(save, |b| {

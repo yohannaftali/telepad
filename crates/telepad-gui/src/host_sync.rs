@@ -149,7 +149,7 @@ fn sides(p: &P<'_>, s: &HostSync) -> Div {
 
 fn toolbar(p: &P<'_>) -> Div {
     let d = &p.d.host_sync;
-    let red = pal(p.cx).danger;
+    let danger = pal(p.cx).danger;
     let bulk = |id: &'static str, text: &'static str, from: Side| {
         let to = match from {
             Side::Telepad => "Merge: add missing, update different, keep the config's own",
@@ -165,7 +165,7 @@ fn toolbar(p: &P<'_>) -> Div {
             text,
             vec![
                 Item::new(p, icons::PLUS, to, msg(Mode::Merge)),
-                Item::new(p, icons::TRASH, all, msg(Mode::Replace)).color(red),
+                Item::new(p, icons::TRASH, all, msg(Mode::Replace)).color(danger),
             ],
         )
     };

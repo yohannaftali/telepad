@@ -337,7 +337,7 @@ fn server_keys(p: &P<'_>, h: &HostKeys, alias: &str) -> Table {
     .row_h(28.)
     .cell(move |row, col, p| {
         let (k, login, used) = rows.get(row)?;
-        let green: Hsla = pal(p.cx).success.into();
+        let success: Hsla = pal(p.cx).success.into();
         Some(match col {
             0 => p
                 .note(k.group.clone().unwrap_or_else(|| "No group".into()))
@@ -358,7 +358,7 @@ fn server_keys(p: &P<'_>, h: &HostKeys, alias: &str) -> Table {
                     .id(("telepad", row))
                     .flex()
                     .gap_1()
-                    .text_color(green)
+                    .text_color(success)
                     .when(*login, |d| d.child(label(icons::LOCK, "login")))
                     .when(*used, |d| d.child(icon(icons::CHECK)))
                     .when(*login || *used, |d| {
@@ -516,7 +516,7 @@ fn by_key(p: &P<'_>, k: &KeysDraft) -> Vec<AnyElement> {
 
 /// The servers of the chosen key, with Revoke on each.
 fn key_servers(p: &P<'_>, kh: &KeyHolders) -> AnyElement {
-    let green: Hsla = pal(p.cx).success.into();
+    let success: Hsla = pal(p.cx).success.into();
     let busy = running(p);
     let others: Vec<String> = kh
         .hosts
@@ -554,10 +554,10 @@ fn key_servers(p: &P<'_>, kh: &KeyHolders) -> AnyElement {
             wrap()
                 .child(label(icons::DESKTOP, alias.clone()))
                 .when(*login, |d| {
-                    d.child(label(icons::LOCK, "login key").text_color(green))
+                    d.child(label(icons::LOCK, "login key").text_color(success))
                 })
                 .when(used, |d| {
-                    d.child(label(icons::CHECK, "last used by Telepad").text_color(green))
+                    d.child(label(icons::CHECK, "last used by Telepad").text_color(success))
                 })
                 .child(revoke_button(p, ("revoke-on", n), "Revoke", why, msg))
         }))
@@ -818,7 +818,7 @@ fn results(p: &P<'_>) -> Vec<AnyElement> {
     let Some(run) = &p.m.key_run else {
         return Vec::new();
     };
-    let green = pal(p.cx).success;
+    let success = pal(p.cx).success;
     let head = wrap()
         .pt_1()
         .child(div().font_weight(FontWeight::SEMIBOLD).child(format!(
@@ -835,7 +835,7 @@ fn results(p: &P<'_>) -> Vec<AnyElement> {
         .map(|(alias, r)| {
             let text = match r {
                 None => p.note("running…"),
-                Some(r) if r.ok() => p.color(green, r.text()),
+                Some(r) if r.ok() => p.color(success, r.text()),
                 Some(r) => p.danger(r.text()),
             };
             (alias.clone().into(), text.into_any_element())

@@ -192,7 +192,7 @@ impl Picker {
         self.highlight = self.highlight.min(last);
         let cx: &Context<Self> = cx;
         let t = cx.theme();
-        let red: Hsla = pal(cx).danger.into();
+        let danger: Hsla = pal(cx).danger.into();
         let foot = footer(self.kind, &P::new(&self.core, cx));
         let row = |n: usize, i: Item, cx: &Context<Self>| {
             let (msg, delete) = (i.msg, i.delete);
@@ -224,7 +224,7 @@ impl Picker {
                 .child(div().flex_1())
                 .children(delete.map(|(tip, msg)| {
                     tool("delete", icons::TRASH, tip)
-                        .text_color(red)
+                        .text_color(danger)
                         .on_click(cx.listener(move |s, _, _, cx| {
                             cx.stop_propagation();
                             s.pick(msg.clone(), cx);

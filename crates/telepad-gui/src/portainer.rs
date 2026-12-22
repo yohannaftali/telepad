@@ -28,7 +28,7 @@ use crate::table::{Col, Kind, Table};
 use crate::text_editor::{self, Kind as Text};
 use crate::theme::pal;
 use crate::turn::Spinner;
-use crate::ui::{Act, Dialog, P, tool, wrap};
+use crate::ui::{Act, Dialog, Framed, P, tool, wrap};
 
 fn pt(m: PtMsg) -> Msg {
     Msg::Portainer(m)
@@ -1088,9 +1088,7 @@ fn review(p: &P<'_>, e: &StackEditor, d: &EditorDraft) -> Vec<AnyElement> {
             .min_h_0()
             .overflow_scroll()
             .p_2()
-            .border_1()
-            .border_color(p.cx.theme().border)
-            .rounded(px(6.))
+            .framed(6., p.cx.theme())
             .children(diff.into_iter().map(|(sign, line)| {
                 let l = p.mono(format!("{sign} {line}")).whitespace_nowrap();
                 match sign {

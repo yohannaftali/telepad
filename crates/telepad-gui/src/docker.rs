@@ -4,7 +4,6 @@
 use std::rc::Rc;
 
 use gpui_kit::component::ActiveTheme;
-use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -18,7 +17,7 @@ use crate::icons::{self, label};
 use crate::menu::Item;
 use crate::table::{Col, Table};
 use crate::theme::{Ink, pal};
-use crate::ui::{Fold, P, facts, tool, wrap};
+use crate::ui::{self, Fold, P, facts, tool, wrap};
 
 const TERMINAL_HINT: &str = "Opens a terminal that shows the command, runs it after Enter";
 
@@ -39,7 +38,7 @@ fn portainer_url(r: &HostReport, host: &str) -> Option<String> {
 
 /// The actions of a container: its ☰ and its right-click menu.
 fn container_items(p: &P<'_>, c: &Container, host: usize, alias: &str) -> Vec<Item> {
-    let red = pal(p.cx).danger;
+    let danger = pal(p.cx).danger;
     let mut items = vec![Item::Label(c.name.clone())];
     if let Some(t) = telepad_core::db::detect::container_target(alias, c) {
         items.push(Item::new(
@@ -68,7 +67,7 @@ fn container_items(p: &P<'_>, c: &Container, host: usize, alias: &str) -> Vec<It
         };
         let item = Item::new(p, glyph, action.title(), msg);
         items.push(if action.destructive() {
-            item.color(red)
+            item.color(danger)
         } else {
             item
         });
@@ -98,7 +97,7 @@ fn stack_controls(
 ) -> Vec<AnyElement> {
     match manager {
         Manager::Compose { .. } => {
-            let (red, stack) = (pal(p.cx).danger, stack.to_string());
+            let (danger, stack) = (pal(p.cx).danger, stack.to_string());
             let core = p.core.clone();
             vec![
                 p.button(("compose", host), icons::STACK, "Compose")
@@ -114,7 +113,7 @@ fn stack_controls(
                             };
                             let item = Item::new(&p, icons::STACK, action.title(), msg);
                             if action.destructive() {
-                                item.color(red)
+                                item.color(danger)
                             } else {
                                 item
                             }
@@ -497,6 +496,7 @@ pub fn page(p: &P<'_>) -> AnyElement {
 }
 
 /// A stack as the page shows it, without borrowing the model.
+#[derive(Hash)]
 struct Shown {
     name: String,
     running: usize,
@@ -537,7 +537,7 @@ impl Shown {
 
 /// One line of the list: the head of a stack, or one of its hosts (`last`
 /// closes the stack's box).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Hash)]
 enum Line {
     Head {
         stack: usize,
@@ -563,9 +563,6 @@ impl RenderOnce for Stacks {
         let folded = window.use_keyed_state("docker-folded", cx, |_, _| {
             std::collections::HashSet::<String>::new()
         });
-        let state = window.use_keyed_state("docker-stacks", cx, |_, _| {
-            (ListState::new(0, ListAlignment::Top, px(600.)), 0u64)
-        });
         let mut lines = Vec::new();
         for (k, s) in self.shown.iter().enumerate() {
             let shut = folded.read(cx).contains(&s.name);
@@ -582,56 +579,29 @@ impl RenderOnce for Stacks {
                 });
             }
         }
-        // Measured again only when the lines change: measuring asks for
-        // another frame, so doing it every time would never stop.
-        let sig = {
-            use std::hash::{Hash, Hasher};
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            for s in self.shown.iter() {
-                (&s.name, s.running, s.total, &s.hosts).hash(&mut h);
-            }
-            for l in &lines {
-                match *l {
-                    Line::Head { stack, last } => (0u8, stack, last).hash(&mut h),
-                    Line::Host { stack, host, last } => (1u8, stack, host, last).hash(&mut h),
-                }
-            }
-            h.finish()
-        };
-        let list_state = state.update(cx, |(list, seen), _| {
-            if *seen != sig {
-                *seen = sig;
-                if list.item_count() == lines.len() {
-                    list.remeasure_items(0..lines.len());
-                } else {
-                    list.splice(0..list.item_count(), lines.len());
-                }
-            }
-            list.clone()
-        });
-        let (core, shown) = (self.core, self.shown);
-        let scroll = list_state.clone();
-        let items = list(list_state, move |ix, _, cx| {
-            let p = P::new(&core, cx);
-            match lines.get(ix).copied() {
+        let (shown, lines) = (self.shown, Rc::new(lines));
+        let (sig, count) = ((shown.clone(), lines.clone()), lines.len());
+        ui::lines(
+            "docker-page",
+            sig,
+            count,
+            &self.core,
+            window,
+            cx,
+            move |p, ix| match lines.get(ix).copied() {
                 Some(Line::Head { stack, last }) => match shown.get(stack) {
-                    Some(s) => stack_head(&p, s, &folded, last).into_any_element(),
+                    Some(s) => stack_head(p, s, &folded, last).into_any_element(),
                     None => div().into_any_element(),
                 },
                 Some(Line::Host { stack, host, last }) => {
                     match shown.get(stack).and_then(|s| Some((s, s.hosts.get(host)?))) {
-                        Some((s, (i, at))) => stack_host(&p, s, *i, at, last).into_any_element(),
+                        Some((s, (i, at))) => stack_host(p, s, *i, at, last).into_any_element(),
                         None => div().into_any_element(),
                     }
                 }
                 None => div().into_any_element(),
-            }
-        });
-        div()
-            .id("docker-page")
-            .size_full()
-            .child(items.size_full())
-            .vertical_scrollbar(&scroll)
+            },
+        )
     }
 }
 

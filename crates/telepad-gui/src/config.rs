@@ -22,7 +22,7 @@ use crate::schemes;
 use crate::table::{Col, Table};
 use crate::theme::{Ink, pal};
 use crate::turn::Spinner;
-use crate::ui::{Act, P, wrap};
+use crate::ui::{Act, Framed, P, wrap};
 
 fn cfg(m: CfgMsg) -> Msg {
     Msg::Config(m)
@@ -108,9 +108,7 @@ fn frame(p: &P<'_>) -> Div {
         .flex_col()
         .gap_1()
         .p_2()
-        .rounded(px(6.))
-        .border_1()
-        .border_color(p.cx.theme().border)
+        .framed(6., p.cx.theme())
 }
 
 /// Notes and backups of the last Apply.

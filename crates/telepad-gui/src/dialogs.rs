@@ -254,7 +254,7 @@ fn update_window(p: &P<'_>) -> Option<Dialog> {
     if !u.window {
         return None;
     }
-    let amber = |s: String| div().text_color(pal(p.cx).warning).child(s);
+    let warning = |s: String| div().text_color(pal(p.cx).warning).child(s);
     let busy = |s: &'static str| {
         div()
             .flex()
@@ -289,7 +289,7 @@ fn update_window(p: &P<'_>) -> Option<Dialog> {
                     )
                 })
                 .when(c.newer && c.asset.is_none(), |d| {
-                    d.child(amber(format!(
+                    d.child(warning(format!(
                         "This release has no {} download.",
                         update::asset_name(&c.version)
                     )))

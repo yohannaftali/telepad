@@ -289,7 +289,7 @@ impl Shell {
 
     fn status_bar(&self, p: &P<'_>) -> Div {
         let m = p.m;
-        let amber: Hsla = pal(p.cx).warning.into();
+        let warning: Hsla = pal(p.cx).warning.into();
         let paused = if m.strategy.paused {
             Some(strategy::paused_text(m))
         } else {
@@ -335,12 +335,12 @@ impl Shell {
             .children(paused.map(|text| {
                 label(icons::PAUSE, text)
                     .id("paused")
-                    .text_color(amber)
+                    .text_color(warning)
                     .cursor_pointer()
                     .on_click(p.send(Msg::StrategyOpen))
             }))
             .children(m.newer_db.map(|v| {
-                div().text_color(amber).child(format!(
+                div().text_color(warning).child(format!(
                     "database from a newer Telepad (schema {v}): some features need an update"
                 ))
             }))

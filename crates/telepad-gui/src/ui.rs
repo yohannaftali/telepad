@@ -2,13 +2,15 @@
 //! draft, buttons by risk, dialogs. A page is a plain function of the model
 //! that returns an element and sends `Msg`s.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme, Sizable};
+use gpui_kit::component::{ActiveTheme, Sizable, Theme};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use telepad_app::{Drafts, Model, Msg};
@@ -242,6 +244,57 @@ impl<'a> P<'a> {
     }
 }
 
+/// The frame around a panel, a field or a window: rounded, with the theme's
+/// border.
+pub trait Framed: Styled + Sized {
+    fn framed(self, radius: f32, t: &Theme) -> Self {
+        self.rounded(px(radius)).border_1().border_color(t.border)
+    }
+}
+
+impl<T: Styled> Framed for T {}
+
+/// A long page as `count` lines of any height, of which only those on screen
+/// are built (#296). `sig` is what the lines' heights depend on: they are
+/// measured again only when it changes, because measuring asks for another
+/// frame and doing it every time would never stop.
+pub fn lines(
+    key: &'static str,
+    sig: impl Hash,
+    count: usize,
+    core: &Entity<Core>,
+    window: &mut Window,
+    cx: &mut App,
+    draw: impl Fn(&P<'_>, usize) -> AnyElement + 'static,
+) -> Stateful<Div> {
+    let state = window.use_keyed_state(key, cx, |_, _| {
+        (ListState::new(0, ListAlignment::Top, px(800.)), 0u64)
+    });
+    let sig = {
+        let mut h = DefaultHasher::new();
+        (count, sig).hash(&mut h);
+        h.finish()
+    };
+    let state = state.update(cx, |(list, seen), _| {
+        if *seen != sig {
+            *seen = sig;
+            if list.item_count() == count {
+                list.remeasure_items(0..count);
+            } else {
+                list.splice(0..list.item_count(), count);
+            }
+        }
+        list.clone()
+    });
+    let core = core.clone();
+    let items = list(state.clone(), move |n, _, cx| draw(&P::new(&core, cx), n));
+    div()
+        .id(key)
+        .size_full()
+        .child(items.size_full())
+        .vertical_scrollbar(&state)
+}
+
 /// An element that takes styles, children and clicks. Test builds wrap what
 /// has a name for the tests, so functions return this and not `Stateful<Div>`.
 pub trait Part:
@@ -262,8 +315,6 @@ pub enum Act {
     Add,
     Caution,
 }
-
-impl Act {}
 
 type Set = Rc<dyn Fn(String, &mut App)>;
 type Enter = Rc<dyn Fn(&mut App)>;
@@ -837,10 +888,8 @@ impl RenderOnce for Dialog {
                         .max_h(relative(0.9))
                         .flex()
                         .flex_col()
-                        .rounded(px(8.))
+                        .framed(8., t)
                         .overflow_hidden()
-                        .border_1()
-                        .border_color(t.border)
                         .bg(t.background)
                         .shadow_lg()
                         .child(title)

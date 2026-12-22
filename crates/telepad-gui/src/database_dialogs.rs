@@ -719,8 +719,8 @@ fn run_file(p: &P<'_>, s: &DbSession, d: &DbDraft) -> Option<Dialog> {
         if !list.is_empty() {
             let text = format!("{} {text}", list.len());
             body.push(p.color(color, text).into_any_element());
-            let red = (color == c.danger).then_some(color);
-            body.push(lines(p, id, 90., list.to_vec(), red));
+            let color = (color == c.danger).then_some(color);
+            body.push(lines(p, id, 90., list.to_vec(), color));
         }
     };
     warn(

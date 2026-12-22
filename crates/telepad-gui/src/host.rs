@@ -558,10 +558,10 @@ fn maintenance(p: &P<'_>, r: &HostReport) -> Div {
 }
 
 fn windows_security(p: &P<'_>, s: &Security) -> Vec<(SharedString, AnyElement)> {
-    let green: Hsla = pal(p.cx).success.into();
+    let success: Hsla = pal(p.cx).success.into();
     let on_off = |v: Option<bool>, off: String| {
         match v {
-            Some(true) => label(icons::SHIELD, "On").text_color(green),
+            Some(true) => label(icons::SHIELD, "On").text_color(success),
             Some(false) => p.danger(off),
             None => p.note("unknown"),
         }
@@ -948,7 +948,7 @@ fn ports(p: &P<'_>, r: &HostReport, alias: &str) -> Vec<AnyElement> {
                 .into_any_element(),
         ];
     }
-    let blue = pal(p.cx).info;
+    let info = pal(p.cx).info;
     let only = p.d.ports_nginx_only;
     let mut nginx: Vec<u16> = all
         .iter()
@@ -962,14 +962,14 @@ fn ports(p: &P<'_>, r: &HostReport, alias: &str) -> Vec<AnyElement> {
         .collect::<Vec<_>>()
         .join(", ");
     let first = wrap().child(
-        p.color(blue, "nginx host ports:")
+        p.color(info, "nginx host ports:")
             .font_weight(FontWeight::SEMIBOLD),
     );
     let first = if nginx.is_empty() {
         first.child(p.note("none"))
     } else {
         first
-            .child(p.mono(list.clone()).text_color(blue))
+            .child(p.mono(list.clone()).text_color(info))
             .child(p.link("copy-ports", "copy").on_click(copies(list)))
     };
     let tcp = all.iter().filter(|u| u.proto == "tcp").count();
@@ -1028,7 +1028,7 @@ fn ports(p: &P<'_>, r: &HostReport, alias: &str) -> Vec<AnyElement> {
             Some(
                 p.mono(t.to_string())
                     .truncate()
-                    .when(is_nginx[row], |d| d.text_color(blue))
+                    .when(is_nginx[row], |d| d.text_color(info))
                     .when(col == 0, |d| d.font_weight(FontWeight::SEMIBOLD))
                     .into_any_element(),
             )

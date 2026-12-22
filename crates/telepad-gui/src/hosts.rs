@@ -8,7 +8,6 @@ use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
-use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -25,7 +24,7 @@ use crate::icons::{self, icon, label};
 use crate::menu::{self, Item};
 use crate::table::{Col, Controlled, Kind, Table};
 use crate::theme::pal;
-use crate::ui::{P, Part};
+use crate::ui::{self, Framed, P, Part};
 
 /// Columns before Group / Cluster and Updated.
 const COLUMNS: [SortKey; 11] = [
@@ -707,42 +706,15 @@ struct Cards {
     shape: Rc<Vec<(usize, u64)>>,
 }
 
-struct CardList {
-    list: ListState,
-    room: f32,
-    seen: u64,
-}
-
 impl RenderOnce for Cards {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let st = window.use_keyed_state("cards", cx, |_, _| CardList {
-            list: ListState::new(0, ListAlignment::Top, px(800.)),
-            room: 0.0,
-            seen: 0,
-        });
-        let room = st.read(cx).room;
-        let per_line = (((room + CARD_GAP) / (CARD_W + CARD_GAP)).floor() as usize).max(1);
-        let lines = self.shape.len().div_ceil(per_line);
-        let sig = {
-            use std::hash::{Hash, Hasher};
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            (per_line, &*self.shape).hash(&mut h);
-            h.finish()
-        };
-        let state = st.update(cx, |s, _| {
-            if s.seen != sig {
-                s.seen = sig;
-                if s.list.item_count() == lines {
-                    s.list.remeasure_items(0..lines);
-                } else {
-                    s.list.splice(0..s.list.item_count(), lines);
-                }
-            }
-            s.list.clone()
-        });
-        let (core, shape) = (self.core, self.shape);
-        let items = gpui_kit::list(state.clone(), move |n: usize, _, cx| {
-            let p = P::new(&core, cx);
+        let room = window.use_keyed_state("cards-room", cx, |_, _| 0.0f32);
+        let per_line =
+            (((*room.read(cx) + CARD_GAP) / (CARD_W + CARD_GAP)).floor() as usize).max(1);
+        let count = self.shape.len().div_ceil(per_line);
+        let shape = self.shape;
+        let sig = (per_line, shape.clone());
+        ui::lines("cards", sig, count, &self.core, window, cx, move |p, n| {
             let from = n * per_line;
             let to = (from + per_line).min(shape.len());
             div()
@@ -755,35 +727,28 @@ impl RenderOnce for Cards {
                         .unwrap_or_default()
                         .iter()
                         .filter(|(i, _)| *i < p.m.hosts.len())
-                        .map(|&(i, _)| card(&p, i)),
+                        .map(|&(i, _)| card(p, i)),
                 )
                 .into_any_element()
-        });
-        let track = st.clone();
-        div()
-            .id("cards")
-            .relative()
-            .size_full()
-            .child(items.size_full())
-            .vertical_scrollbar(&state)
-            .child(
-                canvas(
-                    move |b, _, cx| {
-                        track.update(cx, |s, cx| {
-                            let w: f32 = b.size.width.into();
-                            // Room for the scroll bar.
-                            let w = w - 12.0;
-                            if (s.room - w).abs() > 0.5 {
-                                s.room = w;
-                                cx.notify();
-                            }
-                        });
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .size_full(),
+        })
+        .relative()
+        .child(
+            canvas(
+                move |b, _, cx| {
+                    room.update(cx, |room, cx| {
+                        // Room for the scroll bar.
+                        let w = f32::from(b.size.width) - 12.0;
+                        if (*room - w).abs() > 0.5 {
+                            *room = w;
+                            cx.notify();
+                        }
+                    });
+                },
+                |_, _, _, _| {},
             )
+            .absolute()
+            .size_full(),
+        )
     }
 }
 
@@ -880,9 +845,7 @@ fn card(p: &P<'_>, i: usize) -> AnyElement {
         .flex_col()
         .gap_1()
         .p_2p5()
-        .rounded(px(6.))
-        .border_1()
-        .border_color(t.border)
+        .framed(6., t)
         .bg(t.background)
         .cursor_pointer()
         .hover(|s| s.border_color(t.ring))

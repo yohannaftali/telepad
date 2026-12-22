@@ -379,7 +379,7 @@ fn transfer(p: &P<'_>, s: &FileSession, t: &Transfer, now: Instant) -> Div {
         _ => None,
     };
     let errors = (!t.errors.is_empty()).then(|| {
-        let red = c.danger;
+        let danger = c.danger;
         let text = format!("{} error(s)", t.errors.len());
         let lines: Vec<_> = t
             .errors
@@ -387,7 +387,10 @@ fn transfer(p: &P<'_>, s: &FileSession, t: &Transfer, now: Instant) -> Div {
             .map(|e| p.mono(e.clone()).text_size(px(12.)))
             .collect();
         Fold::new(("transfer-errors", n), false, move |_| {
-            div().text_color(red).child(text.clone()).into_any_element()
+            div()
+                .text_color(danger)
+                .child(text.clone())
+                .into_any_element()
         })
         .children(lines)
     });

@@ -25,7 +25,7 @@ use crate::core::Core;
 use crate::icons::{self, icon};
 use crate::menu::{self, Item};
 use crate::theme::{HEAD_LINE, pal};
-use crate::ui::P;
+use crate::ui::{Framed, P};
 
 const ROW_H: f32 = 26.0;
 const FILTER_H: f32 = 32.0;
@@ -558,10 +558,8 @@ impl Render for DragHint {
         div()
             .px_2()
             .py_1()
-            .rounded(px(4.))
+            .framed(4., cx.theme())
             .bg(cx.theme().popover)
-            .border_1()
-            .border_color(cx.theme().border)
             .shadow_md()
             .child(self.0.clone())
     }
@@ -1073,9 +1071,7 @@ impl RenderOnce for Table {
                 // Never squeezed by the page it scrolls with.
                 Kind::Simple => d.flex_none(),
             })
-            .rounded(px(4.))
-            .border_1()
-            .border_color(t.border)
+            .framed(4., t)
             .overflow_hidden()
             .bg(t.table)
             .child(tracker(st.clone(), dragging))
@@ -1488,9 +1484,7 @@ fn value_list(
                 .flex()
                 .flex_col()
                 .gap_1()
-                .rounded(px(6.))
-                .border_1()
-                .border_color(t.border)
+                .framed(6., t)
                 .bg(t.popover)
                 .text_color(t.popover_foreground)
                 .shadow_lg()
