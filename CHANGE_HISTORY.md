@@ -2,6 +2,9 @@
 
 Newest first.
 
+## [2026-12-22] — #299 tested and merged
+- Pull request #304; every criterion passed (slow fake store test, app states, real window shows the background answer); CI green on Windows, Ubuntu, macOS.
+
 ## [2026-12-22] — fix(runtime): password-store calls off the UI thread (#299)
 - `telepad-runtime/src/vault.rs`: `Vault` trait (database passwords, Portainer tokens, Remote Desktop passwords), `OsVault` the real store, `move_token`; the runtime holds `Arc<dyn Vault>` and calls it only from worker threads. Remote Desktop check / save / forget and the Portainer token save / move / forget moved off the UI thread (database passwords and Portainer reads already were).
 - App: `Editor::rdp_cred_busy`, `PtForm::saving` (a second click sends nothing); window: "saving…" and disabled buttons. Manual, developer guide, runtime crate page, AGENTS.md data flow.

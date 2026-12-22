@@ -501,7 +501,7 @@ the updater sets the execute bit on `telepad-check` (`platform::make_executable`
 | #286 | feat(gui): the GPUI window becomes telepad, egui goes, release 0.11.0 | closed | 2026-12-22 |
 | #296 | fix(gui): window lags — every change and every spinner step redraws all open windows and rows | closed | 2026-12-22 |
 | #297 | fix(files): in a small window the file lists get no height and the status row overlaps the panel tabs | open | 2026-12-22 |
-| #299 | fix(runtime): password-store calls off the UI thread | ready-for-review | 2026-12-22 |
+| #299 | fix(runtime): password-store calls off the UI thread | closed | 2026-12-22 |
 | #300 | refactor(core): typed errors instead of matching error text | open | 2026-12-22 |
 | #301 | refactor(gui): split the runtime by area, one virtual-list helper, colours in the palette, Secret zeroized | open | 2026-12-22 |
 | #302 | chore(arch): telepad-domain crate, value types and DTOs for telepad-check --json | open | 2026-12-22 |
