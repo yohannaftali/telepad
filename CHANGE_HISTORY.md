@@ -2,6 +2,11 @@
 
 Newest first.
 
+## [2026-12-22] — fix(ui): Hosts table cuts a down host's error to a few letters in a narrow window
+- Issue #303 created on GitHub
+- Scope: telepad-gui (hosts.rs), telepad-app, telepad-core collector
+- Labels: bug
+
 ## [2026-12-22] — gpui-ux: DPI awareness, responsive windows and tables
 - `.claude/skills/gpui-ux/SKILL.md`: new standards 2 (DPI: logical pixels, rem-based text measuring, crisp icons, per-monitor awareness, checks at 100 / 150 / 200 %) and 3 (responsive: layout by measured width, minimum window sizes, dialogs that fit and scroll, tables with content widths that shrink / scroll / turn compact, wrapping toolbars, pane minimums); High severity for scale or size failures. `references/telepad.md`: how Telepad does it (`desk::fit`, `fill_widths`, `pager::NARROW`, cards per line) and the known gaps (#297, Hosts OS column).
 - Planner's UI criteria, coder's Build step and tester's window checklist name DPI and responsive layout.

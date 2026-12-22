@@ -503,3 +503,4 @@ the updater sets the execute bit on `telepad-check` (`platform::make_executable`
 | #300 | refactor(core): typed errors instead of matching error text | open | 2026-12-22 |
 | #301 | refactor(gui): split the runtime by area, one virtual-list helper, colours in the palette, Secret zeroized | open | 2026-12-22 |
 | #302 | chore(arch): telepad-domain crate, value types and DTOs for telepad-check --json | open | 2026-12-22 |
+| #303 | fix(ui): Hosts table cuts a down host's error to a few letters in a narrow window | open | 2026-12-22 |
