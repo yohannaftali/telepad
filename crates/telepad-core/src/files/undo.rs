@@ -3,43 +3,13 @@
 //! the item is looked at: when it is no longer as the operation left it, the
 //! step is refused. Nothing is ever replaced, and only empty folders go.
 
+pub use telepad_domain::files::undo::*;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::ops::{Fs, Report};
 use super::transfer::Found;
-use super::trash::{self, Binned};
-
-/// One thing an operation did.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Change {
-    /// Renamed or moved inside one file system. `as_left`: what it looked
-    /// like then.
-    Renamed {
-        from: String,
-        to: String,
-        as_left: Option<Found>,
-    },
-    /// Batch rename (#257): names in one folder, taken back together, as they
-    /// may have been swapped. (Old name, new name, what it looked like.)
-    RenamedMany {
-        dir: String,
-        items: Vec<(String, String, Option<Found>)>,
-    },
-    CreatedFolder(String),
-    /// An empty file.
-    CreatedFile(String),
-    Mode {
-        path: String,
-        old: u32,
-        new: u32,
-    },
-    /// Put into this computer's Recycle Bin.
-    Binned {
-        /// As the pane named it.
-        path: String,
-        bin: Binned,
-    },
-}
+use super::trash::{self};
 
 /// Unchanged as far as can be told: a file by size and time, a folder by
 /// still being one (what is in it goes along).
@@ -77,18 +47,6 @@ fn set_mode(fs: &mut dyn Fs, path: &str, from: u32, to: u32) -> Result<(), Strin
             Err("its permissions were changed since".into())
         }
         Some(_) => fs.chmod(path, to),
-    }
-}
-
-impl Change {
-    /// The item it is about, for messages.
-    pub fn path(&self) -> &str {
-        match self {
-            Change::Renamed { to, .. } => to,
-            Change::RenamedMany { dir, .. } => dir,
-            Change::CreatedFolder(p) | Change::CreatedFile(p) => p,
-            Change::Mode { path, .. } | Change::Binned { path, .. } => path,
-        }
     }
 }
 

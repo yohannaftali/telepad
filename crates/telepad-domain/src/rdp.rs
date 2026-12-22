@@ -36,6 +36,12 @@ pub enum GatewayUse {
     Detect,
 }
 
+/// Remote Desktop passwords in Windows Credential Manager (#108): the
+/// `TERMSRV/<address>` domain credential mstsc uses. Telepad writes, checks
+/// and deletes it through the Win32 credential API; it never reads the
+/// password back. Other systems: not available (their clients keep their own).
+pub const RDP_CREDENTIALS: bool = cfg!(target_os = "windows");
+
 /// What mstsc should do when the server cannot be verified.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

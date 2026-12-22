@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/telepad-core", "crates/telepad-app", "crates/telepad-runtime", "crates/telepad-gui", "crates/telepad-check"]
+members = ["crates/telepad-domain", "crates/telepad-core", "crates/telepad-app", "crates/telepad-runtime", "crates/telepad-gui", "crates/telepad-check"]
 default-members = ["crates/telepad-gui", "crates/telepad-check"]
 
 [workspace.package]
@@ -10,6 +10,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/yohannaftali/telepad"
 
 [workspace.dependencies]
+telepad-domain = { path = "crates/telepad-domain" }
 telepad-core = { path = "crates/telepad-core" }
 telepad-app = { path = "crates/telepad-app" }
 telepad-runtime = { path = "crates/telepad-runtime" }

@@ -1,0 +1,21 @@
+[package]
+name = "telepad-domain"
+description = "Telepad domain: hosts, reports, rules and parsers of command output (no files, network, database or GUI)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# Only libraries that compute: nothing here may open a file, a connection or a
+# database, or read / write JSON text (#302, checked in CI).
+[dependencies]
+encoding_rs = "0.8.44"
+regex.workspace = true
+semver.workspace = true
+serde.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+zeroize = "1"
+
+[dev-dependencies]
+serde_json.workspace = true

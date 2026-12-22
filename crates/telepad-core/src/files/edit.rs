@@ -4,29 +4,14 @@
 //! file's size / modified time are compared with what was loaded, so a file
 //! changed meanwhile is never overwritten without asking.
 
+pub use telepad_domain::files::edit::*;
+
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use super::Kind;
 use super::sftp::{Attrs, Sftp};
 use super::text::{MAX_EDIT, too_big};
-
-/// What a file looked like when it was loaded or saved.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
-pub struct Stamp {
-    pub size: u64,
-    /// Seconds since 1970.
-    pub mtime: Option<i64>,
-    /// Sub-second part (this computer only; SFTP v3 has whole seconds).
-    pub nanos: u32,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SaveError {
-    /// The file is not what was loaded any more (`None`: it was deleted).
-    Changed(Option<Stamp>),
-    Failed(String),
-}
 
 fn part_of(path: &str) -> String {
     format!("{path}.telepad-part")

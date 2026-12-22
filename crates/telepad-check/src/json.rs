@@ -785,16 +785,25 @@ mod tests {
         }
     }
 
-    /// The fixture was written by 0.11.1, before these types existed (#302).
+    #[derive(Serialize)]
+    struct Printed<R, H, S> {
+        empty: R,
+        full: R,
+        hits: Vec<H>,
+        snapshot: S,
+    }
+
+    /// The fixture is what 0.11.1 printed, before these types existed (#302);
+    /// the order of the fields counts too.
     #[test]
     fn output_stays_the_same() {
-        let v = serde_json::json!({
-            "empty": HostReport::from(model::HostReport::default()),
-            "full": HostReport::from(full_report()),
-            "hits": [HuntHit::from(hit())],
-            "snapshot": Snapshot::from(full_snapshot()),
-        });
-        let now = serde_json::to_string_pretty(&v).unwrap();
+        let now = serde_json::to_string_pretty(&Printed {
+            empty: HostReport::from(model::HostReport::default()),
+            full: HostReport::from(full_report()),
+            hits: vec![HuntHit::from(hit())],
+            snapshot: Snapshot::from(full_snapshot()),
+        })
+        .unwrap();
         assert_eq!(now.trim(), FIXTURE.replace('\r', "").trim());
     }
 

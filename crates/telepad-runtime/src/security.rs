@@ -3,6 +3,7 @@
 use std::thread;
 
 use telepad_app::Msg;
+use telepad_app::security::IocFormat;
 use telepad_core::collector::{self};
 use telepad_core::platform;
 use telepad_core::security::{ioc, profiles};
@@ -16,11 +17,16 @@ use crate::unix_now;
 /// Security jobs running at once (#237, #238, #240).
 pub(crate) const SEC_JOBS: usize = 4;
 
-/// Ask where, then write an exported IOC list.
-fn save_text(name: &str, ext: &'static str, text: &str) -> Option<Msg> {
+/// Ask where, then write the IOC list.
+fn export_iocs(format: IocFormat, iocs: &[ioc::Ioc], now: i64) -> Option<Msg> {
+    let (ext, text) = match format {
+        IocFormat::Csv => ("csv", ioc::to_csv(iocs)),
+        IocFormat::Text => ("txt", ioc::to_plain(iocs)),
+        IocFormat::Stix => ("json", ioc::to_stix(iocs, now)),
+    };
     let path = rfd::FileDialog::new()
         .set_title("Export IOCs")
-        .set_file_name(format!("{name}.{ext}"))
+        .set_file_name(format!("telepad-iocs.{ext}"))
         .add_filter(ext, &[ext])
         .save_file()?;
     Some(Msg::Notice(
@@ -153,10 +159,7 @@ impl Runtime {
                 };
                 Some(Msg::Security(ScMsg::IocPicked(r)))
             }
-            ScEffect::SaveText { name, ext, text } => save_text(&name, ext, &text),
-            ScEffect::SaveStix { name, iocs, now } => {
-                save_text(&name, "json", &ioc::to_stix(&iocs, now).0)
-            }
+            ScEffect::ExportIocs { format, iocs, now } => export_iocs(format, &iocs, now),
             ScEffect::Approve { alias, items } => {
                 self.strategy_send(StrategyCmd::Approve(alias, items))
             }

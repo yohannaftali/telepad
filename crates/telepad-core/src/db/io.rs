@@ -7,136 +7,15 @@
 //! builds one `INSERT` per row with bound values; a SQL file is taken only
 //! for its `INSERT`s into the chosen table.
 
+pub use telepad_domain::db::io::*;
+
 use std::io::Write;
 use std::path::Path;
 
-use super::compress::{self, Compression, OpenError, Sink};
+use super::compress::{self, OpenError, Sink};
 
 use super::sql::{self, quote_ident, quote_str, table_path};
-use super::{Cell, Column, Engine, Statement, TableRef};
-
-/// File format of an export / import.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Format {
-    #[default]
-    Csv,
-    Sql,
-    Xlsx,
-}
-
-impl Format {
-    pub const ALL: [Format; 3] = [Format::Csv, Format::Sql, Format::Xlsx];
-    pub fn title(self) -> &'static str {
-        match self {
-            Format::Csv => "CSV",
-            Format::Sql => "SQL (INSERT)",
-            Format::Xlsx => "Excel (.xlsx)",
-        }
-    }
-    pub fn ext(self) -> &'static str {
-        match self {
-            Format::Csv => "csv",
-            Format::Sql => "sql",
-            Format::Xlsx => "xlsx",
-        }
-    }
-    /// By file name, for import; `.gz` / `.zip` after it are looked through
-    /// (`a.sql.gz` is SQL). A bare `.gz` / `.zip` is taken as SQL.
-    pub fn of_path(p: &Path) -> Option<Format> {
-        let name = p.file_name()?.to_string_lossy().into_owned();
-        let (c, base) = Compression::of_name(&name);
-        let ext = Path::new(base)
-            .extension()
-            .map(|e| e.to_string_lossy().to_ascii_lowercase());
-        match ext.as_deref() {
-            Some("csv" | "tsv" | "txt") => Some(Format::Csv),
-            Some("sql") => Some(Format::Sql),
-            Some("xlsx" | "xlsm" | "xls" | "ods") if c == Compression::None => Some(Format::Xlsx),
-            _ if c != Compression::None => Some(Format::Sql),
-            _ => None,
-        }
-    }
-
-    /// Entries of a zip this format reads.
-    pub fn zip_exts(self) -> &'static [&'static str] {
-        match self {
-            Format::Csv => &[".csv", ".tsv", ".txt"],
-            Format::Sql => &[".sql"],
-            Format::Xlsx => &[],
-        }
-    }
-
-    /// Can be written gzip / zip compressed (Excel is a zip already).
-    pub fn compressible(self) -> bool {
-        self != Format::Xlsx
-    }
-}
-
-/// Which rows an export takes.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Scope {
-    #[default]
-    Filtered,
-    Table,
-    Page,
-}
-
-impl Scope {
-    pub const ALL: [Scope; 3] = [Scope::Filtered, Scope::Table, Scope::Page];
-    pub fn title(self) -> &'static str {
-        match self {
-            Scope::Filtered => "Filtered rows (all pages)",
-            Scope::Table => "Whole table",
-            Scope::Page => "This page",
-        }
-    }
-}
-
-/// What the user chose in the Export dialog.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ExportSpec {
-    pub format: Format,
-    pub scope: Scope,
-    /// CSV field separator.
-    pub semicolon: bool,
-    /// SQL: a `CREATE TABLE` first (the server's own text, when known).
-    pub create: Option<String>,
-    /// Columns written, in order (the shown ones, or all).
-    pub columns: Vec<String>,
-    /// CSV / SQL: gzip or zip (#244).
-    pub compression: Compression,
-}
-
-impl ExportSpec {
-    /// File name for `base` (`items` → `items.sql.gz`).
-    pub fn file_name(&self, base: &str) -> String {
-        format!(
-            "{base}.{}{}",
-            self.format.ext(),
-            self.compression().suffix()
-        )
-    }
-
-    /// The compression actually used (none for Excel).
-    pub fn compression(&self) -> Compression {
-        if self.format.compressible() {
-            self.compression
-        } else {
-            Compression::None
-        }
-    }
-}
-
-/// A finished export: rows written, values cut to the grid's size, the file
-/// name, and its size before / after compression.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ExportDone {
-    pub rows: u64,
-    pub cut: u64,
-    pub file: String,
-    pub raw: u64,
-    pub stored: u64,
-}
+use super::{Cell, Engine, TableRef};
 
 /// A spreadsheet would run a text cell that starts like a formula (#111):
 /// prefix it with `'`. Numbers (also negative ones) stay as they are.
@@ -353,19 +232,6 @@ impl Exporter {
     }
 }
 
-/// A file read for import: its column names and rows (`None` = NULL / empty
-/// cell), or SQL statements.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct ImportFile {
-    pub format: Format,
-    pub headers: Vec<String>,
-    pub rows: Vec<Vec<Option<String>>>,
-    /// SQL: the INSERT statements for the table, and the ones refused
-    /// (anything else, or another table).
-    pub statements: Vec<String>,
-    pub refused: Vec<String>,
-}
-
 /// Most rows one import takes (it runs in one transaction).
 pub const MAX_IMPORT_ROWS: usize = 200_000;
 
@@ -520,46 +386,32 @@ fn strip_comments(st: &str) -> String {
         .join(" ")
 }
 
-/// File column → table column (by name, case ignored); `None` = not imported.
-pub fn auto_map(headers: &[String], columns: &[Column]) -> Vec<Option<String>> {
-    headers
-        .iter()
-        .map(|h| {
-            columns
-                .iter()
-                .find(|c| c.name.eq_ignore_ascii_case(h.trim()))
-                .map(|c| c.name.clone())
-        })
-        .collect()
-}
-
-/// One `INSERT` per row with the mapped columns, values bound (never pasted
-/// into the SQL).
-pub fn import_statements(
-    engine: Engine,
-    table: &TableRef,
-    columns: &[Column],
-    map: &[Option<String>],
-    rows: &[Vec<Option<String>>],
-) -> Vec<Statement> {
-    rows.iter()
-        .map(|row| {
-            let values: Vec<(String, Option<String>)> = map
-                .iter()
-                .enumerate()
-                .filter_map(|(i, m)| {
-                    m.as_ref()
-                        .map(|c| (c.clone(), row.get(i).cloned().flatten()))
-                })
-                .collect();
-            sql::insert_row(engine, table, columns, &values)
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::Column;
+    use crate::db::compress::Compression;
+
+    #[test]
+    fn sql_import_takes_only_inserts_into_the_table() {
+        let text = "-- dump\nINSERT INTO `items` (id) VALUES (1),(2);\n\
+                    insert into shop.items values (3);\n\
+                    INSERT INTO other (id) VALUES (9);\n\
+                    DROP TABLE items;\n\
+                    UPDATE items SET id = 0;";
+        let (ok, refused) = sql_inserts(Engine::MySql, text, &t());
+        assert_eq!(ok.len(), 2);
+        assert_eq!(refused.len(), 3);
+        assert!(refused.iter().any(|r| r.starts_with("DROP TABLE")));
+
+        // #243: DELIMITER lines vanish, routines are refused whole.
+        let text = "DELIMITER //\nCREATE PROCEDURE p() BEGIN INSERT INTO items VALUES (5); END//\n\
+                    DELIMITER ;\nINSERT INTO items VALUES (4);";
+        let (ok, refused) = sql_inserts(Engine::MySql, text, &t());
+        assert_eq!(ok, ["INSERT INTO items VALUES (4)"]);
+        assert_eq!(refused.len(), 1);
+        assert!(refused[0].starts_with("CREATE PROCEDURE p()"));
+    }
 
     fn t() -> TableRef {
         TableRef {
@@ -740,26 +592,5 @@ mod tests {
         assert_eq!(Format::of_path(Path::new("x.xlsx.gz")), Some(Format::Sql));
         assert_eq!(Format::of_path(Path::new("x.pdf")), None);
         let _ = std::fs::remove_dir_all(&d);
-    }
-
-    #[test]
-    fn sql_import_takes_only_inserts_into_the_table() {
-        let text = "-- dump\nINSERT INTO `items` (id) VALUES (1),(2);\n\
-                    insert into shop.items values (3);\n\
-                    INSERT INTO other (id) VALUES (9);\n\
-                    DROP TABLE items;\n\
-                    UPDATE items SET id = 0;";
-        let (ok, refused) = sql_inserts(Engine::MySql, text, &t());
-        assert_eq!(ok.len(), 2);
-        assert_eq!(refused.len(), 3);
-        assert!(refused.iter().any(|r| r.starts_with("DROP TABLE")));
-
-        // #243: DELIMITER lines vanish, routines are refused whole.
-        let text = "DELIMITER //\nCREATE PROCEDURE p() BEGIN INSERT INTO items VALUES (5); END//\n\
-                    DELIMITER ;\nINSERT INTO items VALUES (4);";
-        let (ok, refused) = sql_inserts(Engine::MySql, text, &t());
-        assert_eq!(ok, ["INSERT INTO items VALUES (4)"]);
-        assert_eq!(refused.len(), 1);
-        assert!(refused[0].starts_with("CREATE PROCEDURE p()"));
     }
 }

@@ -6,50 +6,15 @@
 //! for a move, the original is deleted only once its copy is complete and
 //! has the size that was sent. Whatever is skipped or fails stays where it was.
 
+pub use telepad_domain::files::between::*;
+
 use std::collections::HashMap;
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::transfer::{Decision, Event, Item, MAX_ITEMS, Options, Remote, Source, convert_eol};
+use super::transfer::{Decision, Event, Item, MAX_ITEMS, Remote, convert_eol};
 use super::undo::Change;
 use super::{Entry, Kind, ops};
-
-/// What to copy or move, and where to.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Job {
-    /// Paths on the source computer.
-    pub sources: Vec<Source>,
-    /// Folder on the target computer.
-    pub dest: String,
-    pub mv: bool,
-    /// Source and target are the same computer.
-    pub same: bool,
-    /// The target is this computer (its rules for names apply).
-    pub to_local: bool,
-    /// Transfer settings; between two computers only. Inside one computer
-    /// every byte and every folder goes along.
-    pub opts: Options,
-}
-
-impl Job {
-    fn excluded(&self, name: &str) -> bool {
-        !self.same && self.opts.excluded(name)
-    }
-}
-
-/// What [`run`] did.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Outcome {
-    pub copied: usize,
-    pub skipped: usize,
-    pub failed: usize,
-    /// Items moved by a rename that replaced nothing: these can be moved
-    /// back (#255).
-    pub renamed: Vec<Change>,
-    /// Source folders of a move that are still there: not everything in them
-    /// was moved.
-    pub kept: Vec<String>,
-}
 
 /// `path` is `dir` or below it. `ci`: names differing in case are the same.
 pub fn inside(path: &str, dir: &str, ci: bool) -> bool {
@@ -685,6 +650,7 @@ mod verify_tests {
     use super::super::transfer::{Found, ThisComputer};
     use super::super::{Entry, Kind};
     use super::*;
+    use crate::files::transfer::Options;
     use std::io::{Read, Write};
 
     /// This computer, but every file written gets one wrong byte.

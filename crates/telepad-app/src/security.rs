@@ -506,15 +506,9 @@ pub enum ScEffect {
     DeleteIocs(Vec<i64>),
     /// File dialog → [`ScMsg::IocPicked`] (nothing if cancelled).
     PickIocFile,
-    /// Save dialog, then write `text`.
-    SaveText {
-        name: String,
-        ext: &'static str,
-        text: String,
-    },
-    /// Save dialog, then write them as a STIX 2.1 bundle.
-    SaveStix {
-        name: String,
+    /// Save dialog, then write them.
+    ExportIocs {
+        format: IocFormat,
         iocs: Vec<Ioc>,
         now: i64,
     },
@@ -1132,31 +1126,20 @@ pub fn update(
         },
         ScMsg::IocExport(f) => {
             let list = &m.security.iocs;
-            let name = "telepad-iocs".to_string();
-            fx.push(match f {
-                IocFormat::Csv => ScEffect::SaveText {
-                    name,
-                    ext: "csv",
-                    text: sec::ioc::to_csv(list),
-                },
-                IocFormat::Text => ScEffect::SaveText {
-                    name,
-                    ext: "txt",
-                    text: sec::ioc::to_plain(list),
-                },
-                IocFormat::Stix => {
-                    let left = list.iter().filter(|i| i.stix_pattern().is_none()).count();
-                    let list = list.clone();
-                    if left > 0 {
-                        say(m, format!("{left} IOCs left out: STIX patterns cannot express paths, process names or text"));
-                    }
-                    ScEffect::SaveStix {
-                        name,
-                        iocs: list,
-                        now: m.security.clock,
-                    }
-                }
+            let left = list.iter().filter(|i| i.stix_pattern().is_none()).count();
+            fx.push(ScEffect::ExportIocs {
+                format: f,
+                iocs: list.clone(),
+                now: m.security.clock,
             });
+            if f == IocFormat::Stix && left > 0 {
+                say(
+                    m,
+                    format!(
+                        "{left} IOCs left out: STIX patterns cannot express paths, process names or text"
+                    ),
+                );
+            }
         }
         ScMsg::IocSaved(r) => match r {
             Ok(list) => {

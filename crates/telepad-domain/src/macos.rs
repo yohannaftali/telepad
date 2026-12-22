@@ -146,7 +146,7 @@ mod tests {
 
     #[test]
     fn an_apple_silicon_mac_says_what_it_is() {
-        let r = parse_report(APPLE);
+        let r = parse_report(APPLE, |_| None);
         assert_eq!(r.cpu_model, "Apple M2 Pro");
         assert_eq!(r.cpu_cores, Some(12));
         assert_eq!(
@@ -170,7 +170,7 @@ mod tests {
 
     #[test]
     fn an_intel_mac_has_no_kinds_of_cores() {
-        let r = parse_report(INTEL);
+        let r = parse_report(INTEL, |_| None);
         assert!(r.cpu_core_kinds.is_empty());
         assert_eq!(
             r.cpu_text().as_deref(),
@@ -183,7 +183,7 @@ mod tests {
     /// Real output of a virtual Apple Silicon Mac (GitHub's CI runner).
     #[test]
     fn a_virtual_mac_with_one_kind_of_cores() {
-        let r = parse_report(include_str!("../tests/fixtures/macos_vm.txt"));
+        let r = parse_report(include_str!("../tests/fixtures/macos_vm.txt"), |_| None);
         assert_eq!(
             r.cpu_text().as_deref(),
             Some("Apple M1 (Virtual) (3 cores)"),
@@ -203,7 +203,7 @@ mod tests {
                 .lines()
                 .filter(|l| !drop.iter().any(|d| l.starts_with(d)))
                 .collect();
-            parse_report(&text.join("\n"))
+            parse_report(&text.join("\n"), |_| None)
         };
         let r = without(&["CPU usage"]);
         assert!(r.cpu_usage_pct.is_none() && r.memory.is_some());

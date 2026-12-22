@@ -572,7 +572,7 @@ fn log_info_reads_security_events_and_approves_pages() {
     assert!(read_events, "events are read on open with the logins");
     let id = s.model.logins[0].id;
     let out = std::fs::read_to_string(format!(
-        "{}/../telepad-core/tests/fixtures/security/logs.txt",
+        "{}/../telepad-domain/tests/fixtures/security/logs.txt",
         env!("CARGO_MANIFEST_DIR")
     ))
     .unwrap();
@@ -616,7 +616,7 @@ fn log_info_reads_security_events_and_approves_pages() {
 
 fn certs_output() -> String {
     std::fs::read_to_string(format!(
-        "{}/../telepad-core/tests/fixtures/security/certs.txt",
+        "{}/../telepad-domain/tests/fixtures/security/certs.txt",
         env!("CARGO_MANIFEST_DIR")
     ))
     .unwrap()

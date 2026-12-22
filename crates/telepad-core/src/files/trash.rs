@@ -1,27 +1,13 @@
 //! The Recycle Bin / Trash of this computer (#255). The only place that uses
 //! the `trash` crate, so another one can take over here.
 
-use std::path::{Path, PathBuf};
+pub use telepad_domain::files::trash::*;
 
-/// What the system calls it.
-pub const NAME: &str = if cfg!(windows) {
-    "Recycle Bin"
-} else {
-    "Trash"
-};
+use std::path::{Path, PathBuf};
 
 /// Whether an item can be taken out again by Telepad; macOS leaves that to
 /// the Finder.
 pub const CAN_RESTORE: bool = cfg!(not(target_os = "macos"));
-
-/// An item put into the bin.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Binned {
-    /// Where it was, links in the folders above resolved, as the bin notes it.
-    pub path: String,
-    /// When (Unix seconds), to tell it from an older one of the same path.
-    pub at: i64,
-}
 
 fn now() -> i64 {
     std::time::SystemTime::now()

@@ -8,14 +8,15 @@
 //!   security, Windows Update and installed programs in [`security`] (#211).
 //! - Linux / macOS run the remote script itself with `sh -s`.
 
+pub mod security;
+pub mod sensors;
+pub use telepad_domain::local::*;
+
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use crate::model::{HostReport, Listener};
 use crate::platform;
-
-pub mod security;
-pub mod sensors;
 
 /// Longest a local read may take (Docker can be slow to answer).
 pub const TIMEOUT: Duration = Duration::from_secs(40);
@@ -33,26 +34,10 @@ pub fn collect(slow: bool) -> Result<HostReport, String> {
     Ok(r)
 }
 
-/// Facts read only on a slow read (#211), kept from the last report.
-pub fn keep_slow(new: &mut HostReport, prev: &HostReport) {
-    if new.apps.is_none() {
-        new.apps.clone_from(&prev.apps);
-    }
-    if new.os_id == "windows" && new.gpus.is_empty() {
-        new.gpus.clone_from(&prev.gpus);
-    }
-    if new.os_id == "windows" {
-        new.maintenance.updates = prev.maintenance.updates;
-        new.maintenance
-            .last_update
-            .clone_from(&prev.maintenance.last_update);
-    }
-}
-
 #[cfg(not(target_os = "windows"))]
 fn collect_impl(_slow: bool) -> Result<HostReport, String> {
     use std::io::Write;
-    let script = crate::collector::Scope::FULL.script();
+    let script = crate::collector::script(crate::collector::Scope::FULL);
     let mut child = Command::new("sh")
         .arg("-s")
         .env("LC_ALL", "C")

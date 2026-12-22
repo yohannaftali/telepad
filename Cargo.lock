@@ -9149,6 +9149,7 @@ dependencies = [
  "ssh-key",
  "sysinfo 0.40.4",
  "tar",
+ "telepad-domain",
  "thiserror 2.0.21",
  "toml 1.2.3+spec-1.1.0",
  "trash",
@@ -9158,6 +9159,20 @@ dependencies = [
  "wmi",
  "zeroize",
  "zip",
+]
+
+[[package]]
+name = "telepad-domain"
+version = "0.11.1"
+dependencies = [
+ "encoding_rs",
+ "regex",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "zeroize",
 ]
 
 [[package]]

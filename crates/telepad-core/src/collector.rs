@@ -1,5 +1,10 @@
 //! Runs the remote script over the system OpenSSH client on worker threads.
 
+pub use telepad_domain::collector::*;
+
+use crate::config::{Access, HostEntry};
+use crate::model::HostReport;
+use crate::{parse, platform};
 use std::collections::{HashSet, VecDeque};
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -8,183 +13,19 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
-
-use crate::config::{Access, HostEntry};
-use crate::model::HostReport;
-use crate::strategy::{SlowFacts, StaticFacts};
-use crate::{parse, platform};
+pub(crate) use telepad_domain::shell::base64;
 
 const SCRIPT: &str = include_str!("script.sh");
 
-/// Which parts of the remote script one collection runs. Live metrics (uptime,
-/// load, CPU, memory, disks, sensors, Docker, Swarm, Kubernetes) always run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Scope {
-    /// Hostname, OS release, kernel, architecture, CPU model (daily by default,
-    /// see [`crate::strategy::Strategy`]).
-    pub static_info: bool,
-    /// IP addresses, listening ports, updates / reboot (every 6 hours by default).
-    pub slow: bool,
-    /// The host was down without a ping reply: ping first and skip ssh while it
-    /// stays silent. When it answers, everything is collected.
-    pub ping_first: bool,
-}
-
-impl Scope {
-    pub const FULL: Self = Self {
-        static_info: true,
-        slow: true,
-        ping_first: false,
-    };
-    pub const LIVE: Self = Self {
-        static_info: false,
-        slow: false,
-        ping_first: false,
-    };
-
-    /// The remote script with this scope's tier switches in front.
-    pub fn script(self) -> String {
-        let on = |b: bool| if b { "1" } else { "" };
-        format!(
-            "TP_STATIC={}\nTP_SLOW={}\n{}",
-            on(self.static_info),
-            on(self.slow),
-            SCRIPT.replace("#@SECREAD@", &crate::security::collect_block())
-        )
-    }
-
-    /// Fill what this collection skipped from the previous report of the same host.
-    pub fn carry_over(self, new: &mut HostReport, prev: &HostReport) {
-        if !self.static_info {
-            StaticFacts::of(prev).apply(new);
-        }
-        if self.slow {
-            // Parsed without the OS release: look the end of support up again.
-            new.maintenance.end_of_support =
-                crate::eol::end_of_support(&new.os_id, &new.os_version_id, &new.os_pretty)
-                    .map(str::to_string);
-        } else {
-            SlowFacts::of(prev).apply(new);
-        }
-    }
-}
-
-/// One host to collect and how much of it.
-#[derive(Debug, Clone)]
-pub struct Job {
-    pub host: HostEntry,
-    pub scope: Scope,
-}
-
-/// Why a read failed, in one of a few kinds (#303): lists show the kind, the
-/// host page the whole text. Decided where the error is made, never from its
-/// text afterwards.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReadErrorKind {
-    /// Down, or no way to it: no ping reply and port closed, connection
-    /// refused, no route, unknown host name.
-    Unreachable,
-    TimedOut,
-    /// The host did not accept the key, or ssh ignored it.
-    KeyRefused,
-    HostKeyChanged,
-    /// Logged in, but the script did not run (no `sh`, a restricted account).
-    NoShell,
-    Other,
-}
-
-impl ReadErrorKind {
-    /// Two or three words that fit a narrow column.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Unreachable => "unreachable",
-            Self::TimedOut => "timed out",
-            Self::KeyRefused => "key refused",
-            Self::HostKeyChanged => "host key changed",
-            Self::NoShell => "no shell",
-            Self::Other => "read failed",
-        }
-    }
-}
-
-/// A failed read of a host: its kind and the whole message.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{text}")]
-pub struct ReadError {
-    pub kind: ReadErrorKind,
-    pub text: String,
-}
-
-impl ReadError {
-    pub fn new(kind: ReadErrorKind, text: impl Into<String>) -> Self {
-        Self {
-            kind,
-            text: text.into(),
-        }
-    }
-
-    pub fn other(text: impl Into<String>) -> Self {
-        Self::new(ReadErrorKind::Other, text)
-    }
-
-    /// With what the check after the failure found: a host that answers
-    /// nothing is unreachable, however ssh put it.
-    fn after(mut self, reach: Reach, host: &HostEntry) -> Self {
-        self.text.push_str(&reach_text(reach, host));
-        if reach == Reach::Silent {
-            self.kind = ReadErrorKind::Unreachable;
-        }
-        self
-    }
-}
-
-/// Result of [`collect`].
-#[derive(Debug, Clone)]
-pub struct Outcome {
-    pub result: Result<HostReport, ReadError>,
-    /// What actually ran: `ping_first` stays set only when ssh was skipped.
-    pub scope: Scope,
-    /// The "is it up" check after a failed or skipped ssh attempt;
-    /// [`Reach::Unchecked`] when ssh worked.
-    pub reach: Reach,
-}
-
-/// Is the host up, seen from this computer (#125)? ICMP ping first; hosts that
-/// drop ping are tried with a TCP connect to their SSH port (opened and closed,
-/// nothing sent).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Reach {
-    /// Not checked (ssh worked, or an RDP probe).
-    Unchecked,
-    /// Answers ping (round trip in ms).
-    Ping(f32),
-    /// No ping reply, but the SSH port accepts connections.
-    Port,
-    /// No ping reply, and the SSH port is closed or was not tried.
-    Silent,
-    /// Behind `ProxyJump` / `ProxyCommand`: cannot be checked from here.
-    Indirect,
-}
-
-impl Reach {
-    /// The host is known to be up.
-    pub fn up(self) -> bool {
-        matches!(self, Self::Ping(_) | Self::Port)
-    }
-}
-
-/// Port used for the TCP check: the host's SSH port, 22 when unset.
-pub fn ssh_port(host: &HostEntry) -> u16 {
-    if host.port == 0 { 22 } else { host.port }
-}
-
-/// Address used for ping and the TCP check: HostName, else the alias.
-pub fn reach_target(host: &HostEntry) -> &str {
-    if host.hostname.is_empty() {
-        &host.alias
-    } else {
-        &host.hostname
-    }
+/// The remote script with the scope's tier switches in front.
+pub fn script(scope: Scope) -> String {
+    let on = |b: bool| if b { "1" } else { "" };
+    format!(
+        "TP_STATIC={}\nTP_SLOW={}\n{}",
+        on(scope.static_info),
+        on(scope.slow),
+        SCRIPT.replace("#@SECREAD@", &crate::security::collect_block())
+    )
 }
 
 /// Ping, then (when `port` and ping got no reply) the SSH port.
@@ -200,18 +41,6 @@ pub fn reach(host: &HostEntry, port: bool, timeout: Duration) -> Reach {
         return Reach::Port;
     }
     Reach::Silent
-}
-
-/// The text added to a failed collection for its reach.
-fn reach_text(reach: Reach, host: &HostEntry) -> String {
-    let port = ssh_port(host);
-    match reach {
-        Reach::Ping(ms) => format!(" (host answers ping, {ms:.0} ms)"),
-        Reach::Port => format!(" (no ping reply, SSH port {port} open)"),
-        Reach::Silent => format!(" (no ping reply, SSH port {port} closed)"),
-        Reach::Indirect => " (behind ProxyJump / ProxyCommand: not checked directly)".into(),
-        Reach::Unchecked => String::new(),
-    }
 }
 const BMC_SETUP: &str = include_str!("bmc_setup.sh");
 
@@ -313,27 +142,6 @@ pub(crate) fn terminal_script_args(
     a
 }
 
-pub(crate) fn base64(data: &[u8]) -> String {
-    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-    for chunk in data.chunks(3) {
-        let b = [
-            chunk[0],
-            *chunk.get(1).unwrap_or(&0),
-            *chunk.get(2).unwrap_or(&0),
-        ];
-        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
-        for i in 0..4 {
-            if i <= chunk.len() {
-                out.push(T[((n >> (18 - 6 * i)) & 63) as usize] as char);
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
-}
-
 #[derive(Debug, Clone)]
 pub struct SshSettings {
     pub config_path: PathBuf,
@@ -410,7 +218,7 @@ pub fn collect(settings: &SshSettings, host: &HostEntry, scope: Scope) -> Outcom
         // Back after being down: anything may have changed.
         scope = Scope::FULL;
     }
-    let ran = match run(settings, host, &scope.script()) {
+    let ran = match run(settings, host, &script(scope)) {
         Ok((out, _, _)) if out.contains("===TELEPAD===") => {
             return Outcome {
                 result: Ok(parse::parse_report(&out)),
@@ -672,20 +480,6 @@ fn key_with_bad_permissions(stderr: &str) -> Option<&str> {
     })
 }
 
-#[derive(Debug, Clone)]
-pub enum Update {
-    Started(String),
-    Done {
-        alias: String,
-        result: Result<Box<HostReport>, ReadError>,
-        /// What ran (see [`Outcome::scope`]).
-        scope: Scope,
-        /// See [`Outcome::reach`].
-        reach: Reach,
-        elapsed: Duration,
-    },
-}
-
 struct Queue {
     jobs: Mutex<VecDeque<Job>>,
     ready: Condvar,
@@ -787,19 +581,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reach_checks_the_ssh_port_of_the_host_name() {
-        let mut h = HostEntry::new("web");
-        assert_eq!(reach_target(&h), "web");
-        assert_eq!(ssh_port(&h), 22);
-        h.hostname = "192.0.2.10".into();
-        h.port = 2222;
-        assert_eq!(reach_target(&h), "192.0.2.10");
-        assert_eq!(ssh_port(&h), 2222);
-        h.port = 0;
-        assert_eq!(ssh_port(&h), 22);
-    }
-
-    #[test]
     fn proxied_hosts_are_not_checked_directly() {
         let mut h = HostEntry::new("db");
         h.hostname = "198.51.100.7".into();
@@ -846,9 +627,9 @@ mod tests {
 
     #[test]
     fn scope_switches_tiers_in_front_of_the_script() {
-        let live = Scope::LIVE.script();
+        let live = script(Scope::LIVE);
         assert!(live.starts_with("TP_STATIC=\nTP_SLOW=\n"), "{live}");
-        assert!(Scope::FULL.script().starts_with("TP_STATIC=1\nTP_SLOW=1\n"));
+        assert!(script(Scope::FULL).starts_with("TP_STATIC=1\nTP_SLOW=1\n"));
         assert!(live.contains("===TELEPAD==="));
         // Parse-only check with the local sh when there is one (CI on Linux/macOS).
         // The script goes through stdin, as over ssh (Windows mangles quotes in arguments).
@@ -879,50 +660,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn live_collection_keeps_static_and_slow_facts_from_the_previous_report() {
-        let prev = HostReport {
-            hostname: "web01".into(),
-            os_pretty: "Ubuntu 22.04.4 LTS".into(),
-            os_id: "ubuntu".into(),
-            os_version_id: "22.04".into(),
-            kernel: "5.15.0".into(),
-            cpu_cores: Some(4),
-            addresses: vec![crate::model::NetAddr {
-                interface: "eth0".into(),
-                family: "inet".into(),
-                address: "192.0.2.10/24".into(),
-            }],
-            maintenance: crate::model::Maintenance {
-                updates: Some(3),
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let mut new = HostReport {
-            uptime_secs: Some(100),
-            ..Default::default()
-        };
-        Scope::LIVE.carry_over(&mut new, &prev);
-        assert_eq!(new.hostname, "web01");
-        assert_eq!(new.cpu_cores, Some(4));
-        assert_eq!(new.addresses.len(), 1);
-        assert_eq!(new.maintenance.updates, Some(3));
-        assert_eq!(new.uptime_secs, Some(100));
-
-        // Slow tier ran: its own results win, end of support comes from the kept OS.
-        let mut new = HostReport::default();
-        let slow = Scope {
-            slow: true,
-            ..Scope::LIVE
-        };
-        slow.carry_over(&mut new, &prev);
-        assert!(new.addresses.is_empty());
-        assert_eq!(new.maintenance.updates, None);
-        assert_eq!(new.os_id, "ubuntu");
-        assert!(new.maintenance.end_of_support.is_some());
-    }
-
     /// Manual end-to-end check of the security read (#235-#240):
     /// `TELEPAD_DUMP_SCRIPT=<file>` writes the full collection script;
     /// `TELEPAD_PARSE_OUTPUT=<file>` parses a host's output and prints the
@@ -931,7 +668,7 @@ mod tests {
     #[ignore]
     fn security_round_trip_by_hand() {
         if let Ok(p) = std::env::var("TELEPAD_DUMP_SCRIPT") {
-            std::fs::write(p, Scope::FULL.script()).unwrap();
+            std::fs::write(p, script(Scope::FULL)).unwrap();
         }
         if let Ok(p) = std::env::var("TELEPAD_PARSE_OUTPUT") {
             let r = parse::parse_report(&std::fs::read_to_string(p).unwrap());

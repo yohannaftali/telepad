@@ -13,60 +13,27 @@
 pub mod archive;
 pub mod batch;
 pub mod between;
-pub mod charset;
 pub mod checksum;
 pub mod compare;
 pub mod edit;
-pub mod error;
 pub mod fallback;
 pub mod ops;
-pub mod places;
 pub mod preview;
 pub mod rsync;
 pub mod search;
 pub mod sftp;
 pub mod shell;
-pub mod syntax;
-pub mod text;
 pub mod transfer;
 pub mod trash;
 pub mod undo;
 pub mod usage;
 pub mod view;
 
+#[cfg(test)]
+mod live_tests;
+pub use telepad_domain::files::*;
+
 use std::path::{Path, PathBuf};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Kind {
-    #[default]
-    File,
-    Dir,
-    Link,
-    Other,
-}
-
-/// One row of a pane.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Entry {
-    pub name: String,
-    pub kind: Kind,
-    /// A link that points to a folder.
-    pub link_dir: bool,
-    pub size: u64,
-    /// Seconds since 1970 (UTC).
-    pub mtime: Option<i64>,
-    /// Unix mode bits (permissions only), when known.
-    pub perm: Option<u32>,
-    pub owner: String,
-    /// Dot file, or the Windows hidden attribute.
-    pub hidden: bool,
-}
-
-impl Entry {
-    pub fn is_dir(&self) -> bool {
-        self.kind == Kind::Dir || (self.kind == Kind::Link && self.link_dir)
-    }
-}
 
 /// From a folder listing of the SFTP server.
 fn from_sftp(name: String, longname: &str, a: sftp::Attrs) -> Entry {
@@ -89,65 +56,9 @@ fn from_sftp(name: String, longname: &str, a: sftp::Attrs) -> Entry {
     }
 }
 
-/// `rwxr-xr-x` for the permission bits.
-pub fn perm_text(perm: Option<u32>) -> String {
-    let Some(p) = perm else {
-        return String::new();
-    };
-    let mut s = String::with_capacity(9);
-    // setuid / setgid / sticky show as s / t in the x place (S / T without x), like `ls -l`.
-    for (shift, special, mark) in [(6, 0o4000, 's'), (3, 0o2000, 's'), (0, 0o1000, 't')] {
-        let b = (p >> shift) & 7;
-        s.push(if b & 4 != 0 { 'r' } else { '-' });
-        s.push(if b & 2 != 0 { 'w' } else { '-' });
-        let x = b & 1 != 0;
-        s.push(match (p & special != 0, x) {
-            (true, true) => mark,
-            (true, false) => mark.to_ascii_uppercase(),
-            (false, true) => 'x',
-            (false, false) => '-',
-        });
-    }
-    s
-}
-
-/// `2026-11-19 07:41` (UTC) for a time in seconds since 1970.
-pub fn time_text(secs: Option<i64>) -> String {
-    let Some(t) = secs else {
-        return String::new();
-    };
-    let days = t.div_euclid(86_400);
-    let rem = t.rem_euclid(86_400);
-    // Civil date from days since 1970-01-01 (proleptic Gregorian).
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    format!(
-        "{y:04}-{m:02}-{d:02} {:02}:{:02}",
-        rem / 3600,
-        rem % 3600 / 60
-    )
-}
-
 /// The local folder Telepad opens first: the user's home.
 pub fn local_home() -> String {
     crate::expand_home("~").display().to_string()
-}
-
-#[cfg(test)]
-mod home_tests {
-    #[test]
-    fn local_home_is_the_home_folder_not_a_tilde() {
-        let h = super::local_home();
-        assert_ne!(h, "~");
-        assert!(std::path::Path::new(&h).is_dir(), "{h}");
-    }
 }
 
 /// Top-level places for the local Up button: drive letters on Windows, `/` elsewhere.
@@ -163,18 +74,6 @@ pub fn local_roots() -> Vec<String> {
     {
         vec!["/".into()]
     }
-}
-
-/// Parent of a local folder; `None` at a root.
-pub fn local_parent(path: &str) -> Option<String> {
-    Path::new(path)
-        .parent()
-        .map(|p| p.display().to_string())
-        .filter(|p| !p.is_empty())
-}
-
-pub fn local_join(dir: &str, name: &str) -> String {
-    Path::new(dir).join(name).display().to_string()
 }
 
 fn mtime_of(m: &std::fs::Metadata) -> Option<i64> {
@@ -274,13 +173,6 @@ fn unix_mode(_: &std::fs::Metadata) -> Option<u32> {
     None
 }
 
-/// Room on the drive / file system a folder is on (#250).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Space {
-    pub free: u64,
-    pub total: u64,
-}
-
 /// Room for a local folder; `None` when no known drive holds it (network
 /// shares without a drive letter).
 pub fn local_space(dir: &str) -> Option<Space> {
@@ -317,6 +209,17 @@ pub fn local_path(dir: &str, name: &str) -> PathBuf {
 }
 
 #[cfg(test)]
+mod home_tests {
+
+    #[test]
+    fn local_home_is_the_home_folder_not_a_tilde() {
+        let h = super::local_home();
+        assert_ne!(h, "~");
+        assert!(std::path::Path::new(&h).is_dir(), "{h}");
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -341,14 +244,6 @@ mod tests {
     }
 
     #[test]
-    fn special_bits_show_like_ls() {
-        assert_eq!(perm_text(Some(0o2755)), "rwxr-sr-x");
-        assert_eq!(perm_text(Some(0o1777)), "rwxrwxrwt");
-        assert_eq!(perm_text(Some(0o4644)), "rwSr--r--");
-        assert_eq!(perm_text(Some(0o644)), "rw-r--r--");
-    }
-
-    #[test]
     fn owner_and_permissions_from_sftp() {
         let e = from_sftp(
             ".env".into(),
@@ -368,13 +263,6 @@ mod tests {
     }
 
     #[test]
-    fn formats_times() {
-        assert_eq!(time_text(Some(0)), "1970-01-01 00:00");
-        assert_eq!(time_text(Some(1_763_538_060)), "2025-11-19 07:41");
-        assert_eq!(time_text(None), "");
-    }
-
-    #[test]
     fn lists_a_local_folder() {
         let dir = std::env::temp_dir().join(format!("telepad-files-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -389,9 +277,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
-
-#[cfg(test)]
-mod live_tests;
 
 #[cfg(test)]
 mod link_tests {

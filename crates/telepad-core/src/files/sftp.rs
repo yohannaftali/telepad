@@ -2,6 +2,8 @@
 //! `sftp-server` through the system OpenSSH client: `ssh -s <alias> sftp`.
 //! Same login, keys and config as every other Telepad connection.
 
+pub use telepad_domain::files::sftp::*;
+
 use std::io::{Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -834,24 +836,6 @@ fn read_full(src: &mut dyn Read, buf: &mut [u8]) -> std::io::Result<usize> {
     Ok(n)
 }
 
-/// `dir/name` with exactly one slash (remote paths are always `/`).
-pub fn join(dir: &str, name: &str) -> String {
-    if dir.ends_with('/') {
-        format!("{dir}{name}")
-    } else {
-        format!("{dir}/{name}")
-    }
-}
-
-/// Parent of a remote path (`/` stays `/`).
-pub fn parent(path: &str) -> String {
-    let p = path.trim_end_matches('/');
-    match p.rfind('/') {
-        Some(0) | None => "/".into(),
-        Some(i) => p[..i].to_string(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -901,15 +885,6 @@ mod tests {
             .is_err()
         );
         assert!(Reader { b: &[0, 0] }.u32().is_err());
-    }
-
-    #[test]
-    fn remote_paths() {
-        assert_eq!(join("/home/ops", "a b.txt"), "/home/ops/a b.txt");
-        assert_eq!(join("/", "etc"), "/etc");
-        assert_eq!(parent("/home/ops/"), "/home");
-        assert_eq!(parent("/home"), "/");
-        assert_eq!(parent("/"), "/");
     }
 
     #[test]

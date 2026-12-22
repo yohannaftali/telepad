@@ -3,6 +3,8 @@
 //! priority, time limit) and, when it has neither, the file is read over
 //! SFTP and hashed here.
 
+pub use telepad_domain::files::checksum::*;
+
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -16,33 +18,6 @@ use crate::config::HostEntry;
 
 /// A checksum read ends after this long.
 pub const TIME_LIMIT: Duration = Duration::from_secs(600);
-
-/// Lower-case hex digests.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Sums {
-    pub sha256: String,
-    pub md5: String,
-    /// How they were made: "this computer", "sha256sum on the host" or
-    /// "read over SFTP".
-    pub how: String,
-}
-
-impl Sums {
-    /// Whether a pasted value is one of the two (spaces, case and a
-    /// `sha256:` / `md5:` prefix do not matter). `None`: nothing pasted.
-    pub fn check(&self, expected: &str) -> Option<bool> {
-        let e: String = expected
-            .trim()
-            .trim_start_matches("sha256:")
-            .trim_start_matches("SHA256:")
-            .trim_start_matches("md5:")
-            .trim_start_matches("MD5:")
-            .split_whitespace()
-            .next()?
-            .to_ascii_lowercase();
-        Some(e == self.sha256 || e == self.md5)
-    }
-}
 
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
@@ -167,45 +142,6 @@ pub fn remote(
             how: "sha256sum / md5sum on the host".into(),
         })),
         _ => Err(ran.explain()),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn digests_of_known_text_and_the_expected_box() {
-        let p = std::env::temp_dir().join(format!("telepad-sum-{}", std::process::id()));
-        std::fs::write(&p, b"abc").unwrap();
-        let no = AtomicBool::new(false);
-        let s = local(&p.display().to_string(), &no, &mut |_| {}).unwrap();
-        std::fs::remove_file(&p).unwrap();
-        assert_eq!(
-            s.sha256,
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
-        assert_eq!(s.md5, "900150983cd24fb0d6963f7d28e17f72");
-        assert_eq!(s.check(""), None);
-        assert_eq!(
-            s.check(" 900150983CD24FB0D6963F7D28E17F72  file.bin"),
-            Some(true)
-        );
-        assert_eq!(s.check(&format!("sha256:{}", s.sha256)), Some(true));
-        assert_eq!(s.check("deadbeef"), Some(false));
-        let yes = AtomicBool::new(true);
-        let p2 = std::env::temp_dir().join(format!("telepad-sum2-{}", std::process::id()));
-        std::fs::write(&p2, b"x").unwrap();
-        assert!(local(&p2.display().to_string(), &yes, &mut |_| {}).is_err());
-        std::fs::remove_file(&p2).unwrap();
-    }
-
-    #[test]
-    fn the_host_script_takes_the_path_as_data() {
-        let s = script("/srv/$(rm -rf ~)/a b", "TPS").unwrap();
-        assert!(s.contains("\n/srv/$(rm -rf ~)/a b\nTPS\n"));
-        assert!(s.contains("sha256sum < \"$F\"") && !s.contains("sudo"));
-        assert!(script("a\nb", "TPS").is_err());
     }
 }
 
@@ -345,6 +281,45 @@ pub fn verify(
         }
     }
     bad
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn digests_of_known_text_and_the_expected_box() {
+        let p = std::env::temp_dir().join(format!("telepad-sum-{}", std::process::id()));
+        std::fs::write(&p, b"abc").unwrap();
+        let no = AtomicBool::new(false);
+        let s = local(&p.display().to_string(), &no, &mut |_| {}).unwrap();
+        std::fs::remove_file(&p).unwrap();
+        assert_eq!(
+            s.sha256,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(s.md5, "900150983cd24fb0d6963f7d28e17f72");
+        assert_eq!(s.check(""), None);
+        assert_eq!(
+            s.check(" 900150983CD24FB0D6963F7D28E17F72  file.bin"),
+            Some(true)
+        );
+        assert_eq!(s.check(&format!("sha256:{}", s.sha256)), Some(true));
+        assert_eq!(s.check("deadbeef"), Some(false));
+        let yes = AtomicBool::new(true);
+        let p2 = std::env::temp_dir().join(format!("telepad-sum2-{}", std::process::id()));
+        std::fs::write(&p2, b"x").unwrap();
+        assert!(local(&p2.display().to_string(), &yes, &mut |_| {}).is_err());
+        std::fs::remove_file(&p2).unwrap();
+    }
+
+    #[test]
+    fn the_host_script_takes_the_path_as_data() {
+        let s = script("/srv/$(rm -rf ~)/a b", "TPS").unwrap();
+        assert!(s.contains("\n/srv/$(rm -rf ~)/a b\nTPS\n"));
+        assert!(s.contains("sha256sum < \"$F\"") && !s.contains("sudo"));
+        assert!(script("a\nb", "TPS").is_err());
+    }
 }
 
 #[cfg(test)]
