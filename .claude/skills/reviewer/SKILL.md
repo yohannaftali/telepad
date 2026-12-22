@@ -106,15 +106,33 @@ it usually lists exactly what was and wasn't verified.
 
 ## Step 4 — Architecture & Design Audit
 
-Read the changed files in full (not just the diff hunks). Check:
+<!-- learned: 2026-12-22 — owner: reviewer audits with the architects and gpui-ux skills -->
 
-- **Module boundaries** — `config` (parse the ssh config), `collector`
-  (run ssh, workers, timeouts), `parse` (pure functions over remote
-  output), `ui` (eframe/egui only, reads snapshots), `platform` (terminal
-  launch and other OS calls). Parsing inside the UI, or egui types inside
-  `collector`/`parse`, is a finding.
-- **Testability** — new parsing has unit tests from captured real output in
-  `tests/fixtures/`, including the missing-tool / permission-denied case.
+Read the changed files in full (not just the diff hunks), then run the
+project's review skills on the merged diff (`git diff <merge>^1..<merge>`):
+
+- **`architects`** (`.claude/skills/architects/`), always: Skill tool,
+  `skill: "architects"`, `args: "diff <merge-sha>"`. It covers layer
+  boundaries, DTOs, components, Rust style, DRY, security, GPUI performance
+  and tests, and marks each finding Confirmed / Likely with a severity.
+- **`gpui-ux`** (`.claude/skills/gpui-ux/`), when the merge changes what a
+  window shows or how it is used (`crates/telepad-gui/`): Skill tool,
+  `skill: "gpui-ux"`, `args: "audit diff <merge-sha>"`.
+
+Their findings feed Step 8. On top of them, check what only this skill
+knows:
+
+- **Crate boundaries** (AGENTS.md "Architecture"): `telepad-gui ->
+  telepad-runtime -> telepad-app -> telepad-core <- telepad-check`. Pages
+  never do I/O; `update()` in `telepad-app` is the only place the model
+  changes and does no I/O; the runtime is the only app code touching
+  databases, ssh, network, files, clipboard or the OS; OS-specific code only
+  in `telepad-core/src/platform.rs`.
+- **Testability** — behaviour changes have a test in `telepad-app`; new
+  parsing has unit tests from captured real output in
+  `crates/telepad-core/tests/fixtures/`, including the missing-tool /
+  permission-denied case; window behaviour has a headless test in
+  `crates/telepad-gui/src/tests*.rs` where it can.
 - **Scope discipline** — does the change do only what the issue asked?
   Flag scope creep (even individually-reasonable extra work) and recommend
   it become its own issue via `planner`.
@@ -200,6 +218,17 @@ about, or a unit test with the edge-case output) — not a full re-test.
 
 Reach one of four verdicts. In every case: **you never close an issue**.
 
+How the review skills' findings map to a verdict (findings in the merged
+code and inside the issue's scope; anything else is a NEW ISSUE):
+
+| Finding | Verdict |
+|---|---|
+| `architects` **Critical / High**, Confirmed; `gpui-ux` **High** | REOPEN |
+| `architects` **Medium**; `gpui-ux` **Medium** | COMMENT |
+| **Low**, or only **Likely** findings | PASS WITH NOTES (say what would confirm a Likely one) |
+| Outside the issue's scope, not covered by an open issue | NEW ISSUE via `planner` |
+| Covered by an open issue ("known: #N") | mention only |
+
 **REOPEN** (a real bug, security gap, cross-platform or read-only regression,
 architecture regression, or a standard violation serious enough that the
 merged code shouldn't be considered done):
@@ -238,7 +267,8 @@ allow without a reason):
 State clearly, in this order:
 
 1. Which merge/commit you reviewed (link or SHA) and how you found it.
-2. Architecture/design findings (or "none found").
+2. Architecture/design findings (or "none found"), including the
+   `architects` table and, for window changes, the `gpui-ux` table.
 3. Coding-standard findings (or "none found") — cite the rule per finding.
 4. Bug/security findings (or "none found").
 5. Merge-cleanliness confirmation.

@@ -2,6 +2,10 @@
 
 Newest first.
 
+## [2026-12-22] — tester and reviewer use the architects and gpui-ux skills
+- Reviewer Step 4 runs `architects` (diff of the merge) and, for window changes, `gpui-ux` (diff audit); the old egui module list is replaced by the crate boundaries of AGENTS.md; Step 8 maps their severities to REOPEN / COMMENT / PASS WITH NOTES / NEW ISSUE.
+- Tester Step 4 gets a review gate (both results present, run in diff mode if missing; no Confirmed Critical / High left in scope) and Step 6 the gpui-ux window checklist (4 states, keyboard only, light and dark, narrow window, names, risky actions); its module list now names the crates.
+
 ## [2026-12-22] — gpui-ux skill added; planner and coder comply with it
 - `.claude/skills/gpui-ux/SKILL.md` (owner's UI/UX skill): gpui 0.3 names, project tokens instead of invented ones, spacing scale with named fixed sizes, light and dark, risk and confirmation, accessibility and wording, cheap `render()` (#296), Build / diff audit / full audit modes. Telepad details in `references/telepad.md` (theme roles, `Palette`, components to use, states, keymap styles, owner decisions, manual and tests).
 - Planner adds a UI/UX section with acceptance criteria to issues that change a window; coder builds with the skill and runs its diff audit before the tester hand-off (personal and repo copies).
