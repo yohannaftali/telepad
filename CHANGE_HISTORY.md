@@ -2,6 +2,9 @@
 
 Newest first.
 
+## [2026-12-22] — #306 tested and merged
+- Pull request #308; CI green, the macOS job read a virtual M1. Not verified: a physical Mac with two kinds of cores, an Intel Mac, a Mac over SSH.
+
 ## [2026-12-22] — fix(collector): read the processor and system facts of a Mac (#306)
 - `script.sh` prints `===MACOS===` on Darwin only, in the daily part (`sw_vers`, processor, cores by kind) and in the live part (boot time, load, `vm_stat`, swap, `top`); `telepad-core/src/macos.rs` parses it; `HostReport::cpu_core_kinds` (kept in `update.db`) and `cpu_text`. Memory as Activity Monitor counts it.
 - Host page: "Apple M2 Pro (12 cores: 8 performance + 4 efficiency)", other hosts "<model> (4 cores)"; a value not reported is a dash with the reason in its tooltip. `telepad-check` prints the same text.

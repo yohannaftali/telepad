@@ -513,4 +513,4 @@ the updater sets the execute bit on `telepad-check` (`platform::make_executable`
 | #301 | refactor(gui): split the runtime by area, one virtual-list helper, colours in the palette, Secret zeroized | open | 2026-12-22 |
 | #302 | chore(arch): telepad-domain crate, value types and DTOs for telepad-check --json | open | 2026-12-22 |
 | #303 | fix(ui): Hosts table cuts a down host's error to a few letters in a narrow window | open | 2026-12-22 |
-| #306 | fix(collector): macOS hosts show the processor as "?" — read Apple M-series / Intel CPU, cores, OS, uptime, load, memory | ready-for-review | 2026-12-22 |
+| #306 | fix(collector): macOS hosts show the processor as "?" — read Apple M-series / Intel CPU, cores, OS, uptime, load, memory | closed | 2026-12-22 |
