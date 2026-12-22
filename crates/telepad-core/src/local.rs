@@ -450,6 +450,7 @@ pub fn open_terminal() -> Result<(), String> {
 }
 
 /// This computer's date (UTC), as the remote script's `date +%F` gives it.
+#[cfg(target_os = "windows")]
 fn today() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
