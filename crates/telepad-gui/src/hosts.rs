@@ -444,7 +444,7 @@ pub fn docker_text(r: &HostReport) -> Option<String> {
 }
 
 pub fn ago(t: Option<Instant>) -> String {
-    let Some(s) = t.map(|t| t.elapsed().as_secs()) else {
+    let Some(s) = t.map(|t| crate::clock::since(t).as_secs()) else {
         return "never".into();
     };
     match s {

@@ -70,6 +70,8 @@ pub struct Runtime {
     /// once) and hunts that were cancelled.
     sec_slots: Arc<(Mutex<usize>, std::sync::Condvar)>,
     sec_cancel: Arc<Mutex<std::collections::BTreeSet<u64>>>,
+    /// Effects run so far: a tick that ran none changed nothing (#296).
+    ran: u64,
 }
 
 /// Security jobs running at once (#237, #238, #240).
@@ -625,6 +627,7 @@ impl Runtime {
             paths: None,
             sec_slots: Arc::new((Mutex::new(SEC_JOBS), std::sync::Condvar::new())),
             sec_cancel: Arc::new(Mutex::new(Default::default())),
+            ran: 0,
         };
         match open_workspace(cli_config, cli_db) {
             Ok(ws) => {
@@ -685,17 +688,24 @@ impl Runtime {
     }
 
     /// Feed background results and the frame tick into `update`.
-    pub fn frame(&mut self, state: &mut State) {
+    ///
+    /// Whether the model may have changed: something arrived, the number of
+    /// hosts being read changed, or the tick started work. A tick that did
+    /// none of these leaves the window as it was (#296).
+    pub fn frame(&mut self, state: &mut State) -> bool {
         let mut incoming = Vec::new();
         if let Some((_, rx)) = &self.collector {
             incoming.extend(rx.try_iter().map(Msg::Collected));
         }
         incoming.extend(self.rx.try_iter());
+        let arrived = !incoming.is_empty();
         for msg in incoming {
             self.dispatch(state, msg);
         }
         let busy = self.collector.as_ref().map_or(0, |(c, _)| c.busy());
+        let (before, ran) = (state.model.busy, self.ran);
         self.dispatch(state, Msg::Tick { busy });
+        arrived || before != busy || self.ran != ran
     }
 
     /// Run `msg` through `update`, then its effects, then the messages those
@@ -712,6 +722,7 @@ impl Runtime {
     }
 
     fn run(&mut self, effect: Effect) -> Option<Msg> {
+        self.ran += 1;
         match effect {
             Effect::LoadHosts => {
                 let ws = self.ws.as_ref()?;

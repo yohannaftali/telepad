@@ -3,7 +3,6 @@
 //! installed applications.
 
 use std::rc::Rc;
-use std::time::Instant;
 
 use gpui_kit::component::Disableable;
 use gpui_kit::component::checkbox::Checkbox;
@@ -30,8 +29,9 @@ fn seen(t: Option<Seen>) -> String {
     match t {
         // Same words as `ago`; the time may lie before this run.
         Some(t) => {
-            let age = t.age(Instant::now());
-            Instant::now().checked_sub(age).map_or_else(
+            let now = crate::clock::now();
+            let age = t.age(now);
+            now.checked_sub(age).map_or_else(
                 || format!("{}d ago", age.as_secs() / 86400),
                 |t| ago(Some(t)),
             )

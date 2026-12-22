@@ -104,7 +104,7 @@ fn pause_row(p: &P<'_>) -> Div {
 /// "Paused 12m — nothing runs by itself".
 pub fn paused_text(m: &Model) -> String {
     let since = m.paused_at.map_or(String::new(), |t| {
-        let s = t.elapsed().as_secs();
+        let s = crate::clock::since(t).as_secs();
         match s {
             0..60 => format!(" {s}s"),
             60..3600 => format!(" {}m", s / 60),

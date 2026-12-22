@@ -2,6 +2,12 @@
 
 Newest first.
 
+## [2026-12-22] — fix(gui): the window builds only what changed (#296)
+- Pages are cached views (`desk::PageView`): built again on a model change, their own state, or each second only if they show the time (`clock.rs`). Spinner and fans turn in the painted scene (`turn.rs`), the runtime's tick draws nothing when it changed nothing, background results at most 10 frames a second. The Docker / Podman page is a `list` that builds only the stacks on screen. `TELEPAD_PERF=1` frame and page times.
+- Files: crates/telepad-gui/src/{core,desk,docker,shell,turn,clock,perf,tests_perf,files_panel,host,hosts,strategy,main}.rs, crates/telepad-runtime/src/lib.rs, AGENTS.md, docs/DEVELOPER_GUIDE.md, docs/crates/telepad-gui.md
+- Verified: headless (60 hosts, 600 containers, 7 windows, release): spinner step 243 -> 1.2 ms, model change 443 -> 32 ms, Docker page 367 -> 6 ms; real window on Windows with a copy of a 57-host inventory and 5 windows: 2-3 % of one core idle (installed 0.11.0: 16 %), a frame after a model change 15-21 ms. 769 tests, clippy, fmt.
+- Not verified: macOS, Linux software drawing (CI), typing measured directly.
+
 ## [2026-12-22] — fix(gui): window lags — every change and every spinner step redraws all open windows and rows
 - Issue #296 created on GitHub
 - Scope: telepad-gui

@@ -4,6 +4,7 @@
 use std::rc::Rc;
 
 use gpui_kit::component::ActiveTheme;
+use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -478,6 +479,7 @@ pub fn page(p: &P<'_>) -> AnyElement {
             "No stack, container, image or host matches the search."
         })
     });
+    let shown: Vec<Shown> = rows.iter().map(|r| Shown::of(m, r)).collect();
     div()
         .size_full()
         .flex()
@@ -485,84 +487,261 @@ pub fn page(p: &P<'_>) -> AnyElement {
         .gap_2()
         .child(head)
         .children(empty)
-        .child(
-            div()
-                .id("docker-page")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .children(rows.iter().map(|row| stack(p, row))),
-        )
+        .child(div().flex_1().min_h_0().relative().child(Stacks {
+            core: p.core.clone(),
+            shown: Rc::new(shown),
+        }))
         .into_any_element()
 }
 
-/// One stack, with one block per host it runs on.
-fn stack(p: &P<'_>, row: &StackRow<'_>) -> Div {
-    let (running, total) = (row.running(), row.containers.len());
-    let color = running_color(p, running, total);
-    let (title, glyph) = if row.name.is_empty() {
+/// A stack as the page shows it, without borrowing the model.
+struct Shown {
+    name: String,
+    running: usize,
+    total: usize,
+    /// Host index and the indexes of its containers in this stack.
+    hosts: Vec<(usize, Vec<usize>)>,
+}
+
+impl Shown {
+    fn of(m: &telepad_app::Model, row: &StackRow<'_>) -> Self {
+        let hosts = row
+            .hosts()
+            .into_iter()
+            .map(|i| {
+                let all = m.hosts.get(i).and_then(|h| h.report.as_ref());
+                let at = row
+                    .containers
+                    .iter()
+                    .filter(|(h, _)| *h == i)
+                    .filter_map(|(_, c)| {
+                        all?.docker
+                            .containers
+                            .iter()
+                            .position(|x| std::ptr::eq(x, *c))
+                    })
+                    .collect();
+                (i, at)
+            })
+            .collect();
+        Self {
+            name: row.name.to_string(),
+            running: row.running(),
+            total: row.containers.len(),
+            hosts,
+        }
+    }
+}
+
+/// One line of the list: the head of a stack, or one of its hosts (`last`
+/// closes the stack's box).
+#[derive(Clone, Copy)]
+enum Line {
+    Head {
+        stack: usize,
+        last: bool,
+    },
+    Host {
+        stack: usize,
+        host: usize,
+        last: bool,
+    },
+}
+
+/// Every stack in a list that builds only the part on screen (#296): with
+/// hundreds of containers, building them all took longer than a frame.
+#[derive(IntoElement)]
+struct Stacks {
+    core: Entity<crate::core::Core>,
+    shown: Rc<Vec<Shown>>,
+}
+
+impl RenderOnce for Stacks {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let folded = window.use_keyed_state("docker-folded", cx, |_, _| {
+            std::collections::HashSet::<String>::new()
+        });
+        let state = window.use_keyed_state("docker-stacks", cx, |_, _| {
+            (ListState::new(0, ListAlignment::Top, px(600.)), 0u64)
+        });
+        let mut lines = Vec::new();
+        for (k, s) in self.shown.iter().enumerate() {
+            let shut = folded.read(cx).contains(&s.name);
+            let n = if shut { 0 } else { s.hosts.len() };
+            lines.push(Line::Head {
+                stack: k,
+                last: n == 0,
+            });
+            for h in 0..n {
+                lines.push(Line::Host {
+                    stack: k,
+                    host: h,
+                    last: h + 1 == n,
+                });
+            }
+        }
+        // Measured again only when the lines change: measuring asks for
+        // another frame, so doing it every time would never stop.
+        let sig = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            for s in self.shown.iter() {
+                (&s.name, s.running, s.total, &s.hosts).hash(&mut h);
+            }
+            for l in &lines {
+                match *l {
+                    Line::Head { stack, last } => (0u8, stack, last).hash(&mut h),
+                    Line::Host { stack, host, last } => (1u8, stack, host, last).hash(&mut h),
+                }
+            }
+            h.finish()
+        };
+        let list_state = state.update(cx, |(list, seen), _| {
+            if *seen != sig {
+                *seen = sig;
+                if list.item_count() == lines.len() {
+                    list.remeasure_items(0..lines.len());
+                } else {
+                    list.splice(0..list.item_count(), lines.len());
+                }
+            }
+            list.clone()
+        });
+        let (core, shown) = (self.core, self.shown);
+        let scroll = list_state.clone();
+        let items = list(list_state, move |ix, _, cx| {
+            let p = P::new(&core, cx);
+            match lines.get(ix).copied() {
+                Some(Line::Head { stack, last }) => match shown.get(stack) {
+                    Some(s) => stack_head(&p, s, &folded, last).into_any_element(),
+                    None => div().into_any_element(),
+                },
+                Some(Line::Host { stack, host, last }) => {
+                    match shown.get(stack).and_then(|s| Some((s, s.hosts.get(host)?))) {
+                        Some((s, (i, at))) => stack_host(&p, s, *i, at, last).into_any_element(),
+                        None => div().into_any_element(),
+                    }
+                }
+                None => div().into_any_element(),
+            }
+        });
+        div()
+            .id("docker-page")
+            .size_full()
+            .child(items.size_full())
+            .vertical_scrollbar(&scroll)
+    }
+}
+
+/// The box around a stack, cut into list lines: `first` / `last` close it.
+fn stack_box(p: &P<'_>, first: bool, last: bool) -> Div {
+    let border = p.cx.theme().border;
+    let r = px(6.);
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .px_2()
+        .border_l_1()
+        .border_r_1()
+        .border_color(border)
+        .when(first, |d| d.pt_2().border_t_1().rounded_t(r))
+        .when(last, |d| d.pb_2().border_b_1().rounded_b(r))
+}
+
+/// A stack's head: open / close, how many run, on which hosts.
+fn stack_head(
+    p: &P<'_>,
+    s: &Shown,
+    folded: &Entity<std::collections::HashSet<String>>,
+    last: bool,
+) -> Div {
+    let color = running_color(p, s.running, s.total);
+    let (title, glyph) = if s.name.is_empty() {
         ("Standalone containers".to_string(), icons::CONTAINER)
     } else {
-        (row.name.to_string(), icons::STACK)
+        (s.name.clone(), icons::STACK)
     };
-    let hosts = row.hosts();
-    let mut fold = Fold::new(
-        SharedString::from(format!("overview:{}", row.name)),
-        true,
-        move |_| {
-            label(glyph, title.clone())
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_size(px(15.))
-                .into_any_element()
-        },
-    )
-    .beside(p.color(color, format!("{running}/{total} running")))
-    .beside(p.note(format!("on {} host(s):", hosts.len())))
-    .beside(wrap().children(hosts.iter().map(|&i| host_link(p, i, "top"))));
-    for &i in &hosts {
-        let Some(h) = p.m.hosts.get(i) else { continue };
-        let Some(r) = &h.report else { continue };
-        let cs: Vec<&Container> = row
-            .containers
-            .iter()
-            .filter(|(h, _)| *h == i)
-            .map(|(_, c)| *c)
-            .collect();
-        let mut line = wrap()
-            .pt_1()
-            .child(status_dot(p, h))
-            .child(host_link(p, i, "block"));
-        if !row.name.is_empty() {
-            let manager = r.docker.stack_manager(&cs);
-            let alias = &h.entry.alias;
-            let address = if h.entry.hostname.is_empty() {
-                alias
-            } else {
-                &h.entry.hostname
-            };
-            line = line
-                .child(manager_text(p, &manager))
-                .children(stack_controls(p, r, row.name, &manager, i, alias, address));
-        }
-        fold = fold.child(line).child(container_table(
-            p,
-            r,
-            Some(i),
-            &h.entry.alias,
-            row.name,
-            &cs,
-        ));
-    }
+    let open = !folded.read(p.cx).contains(&s.name);
+    let (name, folded) = (s.name.clone(), folded.clone());
+    let head = wrap()
+        .child(
+            div()
+                .id(SharedString::from(format!("overview:{}", s.name)))
+                .role(Role::Button)
+                .test_support()
+                .aria_label(SharedString::from(title.clone()))
+                .flex()
+                .items_center()
+                .gap_1()
+                .cursor_pointer()
+                .child(crate::icons::icon(if open {
+                    icons::CARET_DOWN
+                } else {
+                    icons::CARET_RIGHT
+                }))
+                .child(
+                    label(glyph, title)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(px(15.)),
+                )
+                .on_click(move |_, _, cx| {
+                    folded.update(cx, |set, cx| {
+                        if !set.remove(&name) {
+                            set.insert(name.clone());
+                        }
+                        cx.notify();
+                    });
+                }),
+        )
+        .child(p.color(color, format!("{}/{} running", s.running, s.total)))
+        .child(p.note(format!("on {} host(s):", s.hosts.len())))
+        .child(wrap().children(s.hosts.iter().map(|(i, _)| host_link(p, *i, "top"))));
     div()
-        .flex_none()
-        .p_2()
-        .rounded(px(6.))
-        .border_1()
-        .border_color(p.cx.theme().border)
-        .child(fold)
+        .when(last, |d| d.pb_2())
+        .child(stack_box(p, true, last).child(head))
+}
+
+/// One host of a stack: its line and the table of its containers there.
+fn stack_host(p: &P<'_>, s: &Shown, i: usize, at: &[usize], last: bool) -> Div {
+    let outer = div().when(last, |d| d.pb_2());
+    let Some(h) = p.m.hosts.get(i) else {
+        return outer;
+    };
+    let Some(r) = &h.report else {
+        return outer;
+    };
+    let cs: Vec<&Container> = at
+        .iter()
+        .filter_map(|&k| r.docker.containers.get(k))
+        .collect();
+    let mut line = wrap()
+        .pt_1()
+        .child(status_dot(p, h))
+        .child(host_link(p, i, "block"));
+    if !s.name.is_empty() {
+        let manager = r.docker.stack_manager(&cs);
+        let alias = &h.entry.alias;
+        let address = if h.entry.hostname.is_empty() {
+            alias
+        } else {
+            &h.entry.hostname
+        };
+        line = line
+            .child(manager_text(p, &manager))
+            .children(stack_controls(p, r, &s.name, &manager, i, alias, address));
+    }
+    outer.child(
+        stack_box(p, false, last).child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .pl_4()
+                .child(line)
+                .child(container_table(p, r, Some(i), &h.entry.alias, &s.name, &cs)),
+        ),
+    )
 }
 
 /// A host's name that opens its page.
