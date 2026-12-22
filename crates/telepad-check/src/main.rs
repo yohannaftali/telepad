@@ -55,7 +55,7 @@ fn main() -> ExitCode {
         }
     }
     if local {
-        let r = telepad_core::local::collect(true);
+        let r = telepad_core::local::collect(true).map_err(collector::ReadError::other);
         return report(&[(telepad_core::config::HostEntry::local(), r)], json);
     }
     let ws = match open_workspace(cfg.as_deref(), db.as_deref()) {
@@ -186,7 +186,7 @@ fn main() -> ExitCode {
 
 type Collected = (
     telepad_core::config::HostEntry,
-    Result<telepad_core::model::HostReport, String>,
+    Result<telepad_core::model::HostReport, collector::ReadError>,
 );
 
 /// Print the results (text or JSON); fails when any host failed.
@@ -198,7 +198,7 @@ fn report(results: &[Collected], json: bool) -> ExitCode {
             .iter()
             .map(|(h, r)| match r {
                 Ok(rep) => serde_json::json!({"alias": h.alias, "host": h.hostname, "ok": true, "report": rep}),
-                Err(e) => serde_json::json!({"alias": h.alias, "host": h.hostname, "ok": false, "error": e}),
+                Err(e) => serde_json::json!({"alias": h.alias, "host": h.hostname, "ok": false, "error": e.text}),
             })
             .collect();
         match serde_json::to_string_pretty(&v) {
@@ -691,7 +691,7 @@ fn run_security(
             Ok(r) => r,
             Err(e) => {
                 failed = true;
-                out.push(serde_json::json!({"alias": h.alias, "ok": false, "error": e}));
+                out.push(serde_json::json!({"alias": h.alias, "ok": false, "error": e.text}));
                 if !json {
                     println!("== {}\n   ERROR: {e}", h.alias);
                 }

@@ -83,7 +83,8 @@ fn my_computer_is_read_while_its_page_is_open() {
         t0 + live,
     );
     let l = &s.model.local;
-    assert_eq!(l.error.as_deref(), Some("netstat failed"));
+    let e = l.error.as_ref().map(|e| e.text.as_str());
+    assert_eq!(e, Some("netstat failed"));
     assert!(l.report.is_some(), "the last good report stays shown");
     assert_eq!(reads(&update(&mut s, Msg::LocalRefresh, t0 + live)), 1);
 }

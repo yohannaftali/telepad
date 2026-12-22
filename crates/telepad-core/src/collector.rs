@@ -76,10 +76,72 @@ pub struct Job {
     pub scope: Scope,
 }
 
+/// Why a read failed, in one of a few kinds (#303): lists show the kind, the
+/// host page the whole text. Decided where the error is made, never from its
+/// text afterwards.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadErrorKind {
+    /// Down, or no way to it: no ping reply and port closed, connection
+    /// refused, no route, unknown host name.
+    Unreachable,
+    TimedOut,
+    /// The host did not accept the key, or ssh ignored it.
+    KeyRefused,
+    HostKeyChanged,
+    /// Logged in, but the script did not run (no `sh`, a restricted account).
+    NoShell,
+    Other,
+}
+
+impl ReadErrorKind {
+    /// Two or three words that fit a narrow column.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Unreachable => "unreachable",
+            Self::TimedOut => "timed out",
+            Self::KeyRefused => "key refused",
+            Self::HostKeyChanged => "host key changed",
+            Self::NoShell => "no shell",
+            Self::Other => "read failed",
+        }
+    }
+}
+
+/// A failed read of a host: its kind and the whole message.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{text}")]
+pub struct ReadError {
+    pub kind: ReadErrorKind,
+    pub text: String,
+}
+
+impl ReadError {
+    pub fn new(kind: ReadErrorKind, text: impl Into<String>) -> Self {
+        Self {
+            kind,
+            text: text.into(),
+        }
+    }
+
+    pub fn other(text: impl Into<String>) -> Self {
+        Self::new(ReadErrorKind::Other, text)
+    }
+
+    /// With what the check after the failure found: a host that answers
+    /// nothing is unreachable, however ssh put it.
+    fn after(mut self, reach: Reach, host: &HostEntry) -> Self {
+        self.text.push_str(&reach_text(reach, host));
+        if reach == Reach::Silent {
+            self.kind = ReadErrorKind::Unreachable;
+        }
+        self
+    }
+}
+
 /// Result of [`collect`].
 #[derive(Debug, Clone)]
 pub struct Outcome {
-    pub result: Result<HostReport, String>,
+    pub result: Result<HostReport, ReadError>,
     /// What actually ran: `ping_first` stays set only when ssh was skipped.
     pub scope: Scope,
     /// The "is it up" check after a failed or skipped ssh attempt;
@@ -319,7 +381,7 @@ impl SshSettings {
 }
 
 /// Collect everything from one host synchronously. Blocks for up to `total_timeout`.
-pub fn collect_one(settings: &SshSettings, host: &HostEntry) -> Result<HostReport, String> {
+pub fn collect_one(settings: &SshSettings, host: &HostEntry) -> Result<HostReport, ReadError> {
     collect(settings, host, Scope::FULL).result
 }
 
@@ -337,7 +399,10 @@ pub fn collect(settings: &SshSettings, host: &HostEntry, scope: Scope) -> Outcom
         let reach = reach(host, true, settings.connect_timeout);
         if !reach.up() {
             return Outcome {
-                result: Err(skipped_text(reach, host)),
+                result: Err(ReadError::new(
+                    ReadErrorKind::Unreachable,
+                    skipped_text(reach, host),
+                )),
                 scope,
                 reach,
             };
@@ -345,7 +410,7 @@ pub fn collect(settings: &SshSettings, host: &HostEntry, scope: Scope) -> Outcom
         // Back after being down: anything may have changed.
         scope = Scope::FULL;
     }
-    let ran = match run_script(settings, host, &scope.script()) {
+    let ran = match run(settings, host, &scope.script()) {
         Ok((out, _, _)) if out.contains("===TELEPAD===") => {
             return Outcome {
                 result: Ok(parse::parse_report(&out)),
@@ -353,14 +418,14 @@ pub fn collect(settings: &SshSettings, host: &HostEntry, scope: Scope) -> Outcom
                 reach: Reach::Unchecked,
             };
         }
-        Ok((_, err, code)) => explain_ssh_error(&err, code),
+        Ok((_, err, code)) => ssh_error(&err, code),
         Err(e) => e,
     };
     // Tell "machine is down" apart from "only SSH fails" (#125: a host that
     // drops ping but has its SSH port open is up).
     let reach = reach(host, true, settings.connect_timeout);
     Outcome {
-        result: Err(format!("{ran}{}", reach_text(reach, host))),
+        result: Err(ran.after(reach, host)),
         scope,
         reach,
     }
@@ -411,6 +476,15 @@ pub(crate) fn run_script(
     host: &HostEntry,
     script: &str,
 ) -> Result<(String, String, Option<i32>), String> {
+    run(settings, host, script).map_err(|e| e.text)
+}
+
+/// [`run_script`] with the kind of failure.
+fn run(
+    settings: &SshSettings,
+    host: &HostEntry,
+    script: &str,
+) -> Result<(String, String, Option<i32>), ReadError> {
     let mut cmd = Command::new(&settings.ssh_program);
     cmd.args(settings.args(host, true))
         .args(["sh", "-s"])
@@ -418,9 +492,12 @@ pub(crate) fn run_script(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     platform::hide_console(&mut cmd);
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("cannot start {}: {e}", settings.ssh_program.display()))?;
+    let mut child = cmd.spawn().map_err(|e| {
+        ReadError::other(format!(
+            "cannot start {}: {e}",
+            settings.ssh_program.display()
+        ))
+    })?;
 
     let script = script.replace('\r', "");
     let mut stdin = child.stdin.take();
@@ -443,7 +520,7 @@ pub(crate) fn run_script(
                 break None;
             }
             Ok(None) => thread::sleep(Duration::from_millis(100)),
-            Err(e) => return Err(format!("ssh wait failed: {e}")),
+            Err(e) => return Err(ReadError::other(format!("ssh wait failed: {e}"))),
         }
     };
     let _ = writer.join();
@@ -451,9 +528,9 @@ pub(crate) fn run_script(
     let err = stderr.join().unwrap_or_default();
 
     let Some(status) = status else {
-        return Err(format!(
-            "timed out after {}s",
-            settings.total_timeout.as_secs()
+        return Err(ReadError::new(
+            ReadErrorKind::TimedOut,
+            format!("timed out after {}s", settings.total_timeout.as_secs()),
         ));
     };
     Ok((out, err, status.code()))
@@ -461,7 +538,7 @@ pub(crate) fn run_script(
 
 /// RDP-only Windows hosts: no metrics, just ping + "does the RDP port accept a TCP
 /// connection". Up when either answers (Windows Server blocks ping by default).
-pub fn probe_rdp(host: &HostEntry, timeout: Duration) -> Result<HostReport, String> {
+pub fn probe_rdp(host: &HostEntry, timeout: Duration) -> Result<HostReport, ReadError> {
     let target = if host.hostname.is_empty() {
         &host.alias
     } else {
@@ -472,10 +549,13 @@ pub fn probe_rdp(host: &HostEntry, timeout: Duration) -> Result<HostReport, Stri
     let rdp = tcp_open(target, host.port, timeout);
     let ping_ms = pinger.join().ok().flatten();
     if ping_ms.is_none() && rdp.is_err() {
-        return Err(format!(
-            "no ping reply; RDP port {}: {}",
-            host.port,
-            rdp.err().unwrap_or_default()
+        return Err(ReadError::new(
+            ReadErrorKind::Unreachable,
+            format!(
+                "no ping reply; RDP port {}: {}",
+                host.port,
+                rdp.err().unwrap_or_default()
+            ),
         ));
     }
     Ok(HostReport {
@@ -516,48 +596,71 @@ fn pipe_reader<R: Read + Send + 'static>(r: Option<R>) -> thread::JoinHandle<Str
     })
 }
 
+/// The message of [`ssh_error`], for callers that only show it.
 pub fn explain_ssh_error(stderr: &str, code: Option<i32>) -> String {
+    ssh_error(stderr, code).text
+}
+
+/// What ssh's own messages and its exit code say about a failed run.
+pub fn ssh_error(stderr: &str, code: Option<i32>) -> ReadError {
+    use ReadErrorKind as K;
     // ssh skips a private key that others can read and then fails with
     // "Permission denied", which alone looks like a wrong key.
     if let Some(key) = key_with_bad_permissions(stderr) {
-        return format!(
-            "private key {key} is readable by other users, so ssh ignores it — run: chmod 600 {key}"
+        return ReadError::new(
+            K::KeyRefused,
+            format!(
+                "private key {key} is readable by other users, so ssh ignores it — run: chmod 600 {key}"
+            ),
         );
     }
     let lower = stderr.to_ascii_lowercase();
-    let hint = if lower.contains("permission denied") {
-        "authentication failed (key not accepted, or host needs a password)"
+    // 126: logged in, but the shell may not run `sh`; not a refused key.
+    let known = if lower.contains("permission denied") && code != Some(126) {
+        Some((
+            K::KeyRefused,
+            "authentication failed (key not accepted, or host needs a password)",
+        ))
     } else if lower.contains("host key verification failed")
         || lower.contains("remote host identification has changed")
     {
-        "host key mismatch — check known_hosts"
+        Some((K::HostKeyChanged, "host key mismatch — check known_hosts"))
     } else if lower.contains("timed out") {
-        "connection timed out"
+        Some((K::TimedOut, "connection timed out"))
     } else if lower.contains("connection refused") {
-        "connection refused"
+        Some((K::Unreachable, "connection refused"))
     } else if lower.contains("could not resolve") {
-        "hostname not resolvable"
+        Some((K::Unreachable, "hostname not resolvable"))
     } else if lower.contains("no route to host") || lower.contains("network is unreachable") {
-        "host unreachable"
+        Some((K::Unreachable, "host unreachable"))
     } else if lower.contains("no matching") || lower.contains("unable to negotiate") {
-        "no common SSH algorithm (legacy host)"
+        Some((K::Other, "no common SSH algorithm (legacy host)"))
     } else {
-        ""
+        None
+    };
+    if let Some((kind, text)) = known {
+        return ReadError::new(kind, text);
+    }
+    // ssh itself fails with 255; any other code comes from the login shell.
+    let kind = match code {
+        Some(255) | None => K::Other,
+        Some(_) => K::NoShell,
     };
     let last = stderr
         .lines()
         .rev()
         .map(str::trim)
         .find(|l| !l.is_empty())
-        .unwrap_or("");
-    match (hint.is_empty(), last.is_empty()) {
-        (false, _) => hint.to_string(),
-        (true, false) => last.to_string(),
-        (true, true) => format!(
-            "ssh exited with code {}",
-            code.map_or("?".into(), |c| c.to_string())
-        ),
-    }
+        .map_or_else(
+            || {
+                format!(
+                    "ssh exited with code {}",
+                    code.map_or("?".into(), |c| c.to_string())
+                )
+            },
+            str::to_string,
+        );
+    ReadError::new(kind, last)
 }
 
 /// `Load key "/Users/a/.ssh/id_ed25519": bad permissions` → that path.
@@ -574,7 +677,7 @@ pub enum Update {
     Started(String),
     Done {
         alias: String,
-        result: Result<Box<HostReport>, String>,
+        result: Result<Box<HostReport>, ReadError>,
         /// What ran (see [`Outcome::scope`]).
         scope: Scope,
         /// See [`Outcome::reach`].
@@ -931,6 +1034,72 @@ mod tests {
                 .starts_with("authentication")
         );
         assert_eq!(explain_ssh_error("", Some(255)), "ssh exited with code 255");
+    }
+
+    #[test]
+    fn a_failed_read_has_a_kind() {
+        use ReadErrorKind as K;
+        for (stderr, code, kind) in [
+            (
+                "ssh: connect to host 192.0.2.10 port 22: Connection timed out",
+                255,
+                K::TimedOut,
+            ),
+            (
+                "ssh: connect to host 192.0.2.10 port 22: Connection refused",
+                255,
+                K::Unreachable,
+            ),
+            (
+                "ssh: Could not resolve hostname web01: No such host is known.",
+                255,
+                K::Unreachable,
+            ),
+            (
+                "ssh: connect to host 192.0.2.10 port 22: No route to host",
+                255,
+                K::Unreachable,
+            ),
+            (
+                "ops@192.0.2.10: Permission denied (publickey).",
+                255,
+                K::KeyRefused,
+            ),
+            (
+                "Load key \"/home/a/.ssh/id\": bad permissions\nops@web01: Permission denied (publickey).",
+                255,
+                K::KeyRefused,
+            ),
+            ("Host key verification failed.", 255, K::HostKeyChanged),
+            (
+                "Unable to negotiate with 192.0.2.10 port 22: no matching host key type found.",
+                255,
+                K::Other,
+            ),
+            ("Connection closed by 192.0.2.10 port 22", 255, K::Other),
+            ("This account is currently not available.", 1, K::NoShell),
+            ("sh: Permission denied", 126, K::NoShell),
+            ("", 127, K::NoShell),
+        ] {
+            assert_eq!(ssh_error(stderr, Some(code)).kind, kind, "{stderr}");
+        }
+    }
+
+    #[test]
+    fn a_silent_host_is_unreachable_whatever_ssh_said() {
+        let h = HostEntry::new("web01");
+        let e = || ssh_error("ssh: connect: Connection timed out", Some(255));
+        let silent = e().after(Reach::Silent, &h);
+        assert_eq!(silent.kind, ReadErrorKind::Unreachable);
+        assert_eq!(
+            silent.to_string(),
+            "connection timed out (no ping reply, SSH port 22 closed)"
+        );
+        // Up, but SSH does not answer.
+        assert_eq!(
+            e().after(Reach::Ping(3.0), &h).kind,
+            ReadErrorKind::TimedOut
+        );
     }
 
     #[test]

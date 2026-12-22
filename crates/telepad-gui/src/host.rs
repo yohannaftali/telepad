@@ -262,7 +262,7 @@ fn buttons(p: &P<'_>, h: &HostState, i: usize) -> Div {
 fn rdp_only(p: &P<'_>, h: &HostState) -> Vec<AnyElement> {
     let c = pal(p.cx);
     let state = match (&h.report, &h.error) {
-        (_, Some(e)) => p.red(e.clone()),
+        (_, Some(e)) => p.red(e.to_string()),
         (Some(r), None) => {
             let ok = |yes: bool, text: String| {
                 p.color(if yes { c.green } else { c.red }, text)

@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use telepad_core::collector::{Reach, Scope, Update};
+use telepad_core::collector::{Reach, ReadError, ReadErrorKind, Scope, Update};
 use telepad_core::config::{Access, HostEntry, Inventory};
 use telepad_core::model::HostReport;
 use telepad_core::store::{ImportMode, ImportSummary, UiPrefs};
@@ -239,7 +239,7 @@ fn finished(
         s,
         Msg::Collected(Update::Done {
             alias: alias.into(),
-            result: result.map(Box::new),
+            result: result.map(Box::new).map_err(ReadError::other),
             scope,
             reach: if silent {
                 Reach::Silent
@@ -877,9 +877,22 @@ fn collection_results_update_host_state() {
     assert_eq!(h.online(), Some(true));
     assert_eq!(h.updated, Some(t1));
 
-    update(&mut s, Msg::Collected(done(Err("timed out".into()))), t1);
+    update(
+        &mut s,
+        Msg::Collected(done(Err(ReadError::new(
+            ReadErrorKind::KeyRefused,
+            "authentication failed",
+        )))),
+        t1,
+    );
     assert_eq!(s.model.hosts[0].online(), Some(false));
     assert_eq!(s.model.offline_count(), 1);
+    // The kind arrives next to the text (#303) and goes with the next good read.
+    let e = s.model.hosts[0].error.clone().expect("an error");
+    assert_eq!(e.kind, ReadErrorKind::KeyRefused);
+    assert_eq!(e.to_string(), "authentication failed");
+    update(&mut s, Msg::Collected(done(Ok(Box::default()))), t1);
+    assert_eq!(s.model.hosts[0].error, None);
 }
 
 #[test]
@@ -1006,7 +1019,10 @@ fn sort_fixture() -> State {
     s.model.hosts[0].updated = Some(t0);
     s.model.hosts[1].report = Some(report(5.0, 90.0, None, 0));
     s.model.hosts[1].updated = Some(t0 + Duration::from_secs(5));
-    s.model.hosts[2].error = Some("connection timed out".into());
+    s.model.hosts[2].error = Some(ReadError::new(
+        ReadErrorKind::TimedOut,
+        "connection timed out",
+    ));
     s
 }
 

@@ -495,7 +495,7 @@ pub enum OverviewPage {
 pub struct HostState {
     pub entry: HostEntry,
     pub report: Option<HostReport>,
-    pub error: Option<String>,
+    pub error: Option<telepad_core::collector::ReadError>,
     pub loading: bool,
     pub updated: Option<Instant>,
     pub elapsed: Option<Duration>,

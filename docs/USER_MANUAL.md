@@ -696,8 +696,22 @@ search box has text, the handles are hidden and a hint above the table says what
   gave it and the others make room. **Double-click** the border to put that column back to
   automatic; **right-click** a header ▸ **Auto-fit columns** puts all of them back. Widths you
   set last until Telepad closes. Text that does not fit is cut with "…"; hover over it to
-  read all of it. Error messages stay inside the OS column. Sortable headers show a hand
+  read all of it. Sortable headers show a hand
   cursor; a click right on a border never sorts.
+- **Down hosts:** the OS column says in a word or two why the last check failed, and the column
+  never gets too narrow for it; the OS from the last good read follows if there is room. Hover
+  over it for the whole message, which the host page shows too. The filter box of the column finds both (`key refused`, `known_hosts`).
+
+  | Label | Meaning |
+  |---|---|
+  | *unreachable* | no ping reply and the SSH (or RDP) port is closed, the connection was refused, there is no route, or the host name is not known |
+  | *timed out* | the host is up, but SSH did not answer or the check took too long |
+  | *key refused* | the host did not accept the key, or ssh ignores a key file that other users can read |
+  | *host key changed* | the host key is not the one in `known_hosts`: check that it is the right machine |
+  | *no shell* | the login worked, but the account cannot run Telepad's script (no `sh`, a restricted account) |
+  | *read failed* | anything else, e.g. no common SSH algorithm with an old host |
+
+  ![Down hosts in a narrow window: key refused and unreachable in the OS column](images/hosts-down.png)
 - The header row stays in place while you scroll; when the columns are wider than the
   window, scroll sideways.
 - **Filter row and menu:** the boxes above the titles narrow the hosts by column (e.g.

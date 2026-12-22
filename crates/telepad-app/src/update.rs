@@ -174,7 +174,7 @@ pub fn update(state: &mut State, msg: Msg, now: Instant) -> Vec<Effect> {
                     l.report = Some(*r);
                     l.error = None;
                 }
-                Err(e) => l.error = Some(e),
+                Err(e) => l.error = Some(collector::ReadError::other(e)),
             }
         }
         Msg::LocalTerminal => fx.push(Effect::OpenLocalTerminal),
@@ -2489,7 +2489,10 @@ fn pinged(
             if h.ping_replied && h.ping_misses >= 2 && !h.no_ping && !h.loading {
                 h.no_ping = true;
                 if h.error.is_none() {
-                    h.error = Some(PING_DOWN.into());
+                    h.error = Some(collector::ReadError::new(
+                        collector::ReadErrorKind::Unreachable,
+                        PING_DOWN,
+                    ));
                     h.updated = Some(now);
                 }
             }

@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use telepad_core::collector::{Reach, Scope, Update as CUpdate};
+use telepad_core::collector::{Reach, ReadError, Scope, Update as CUpdate};
 use telepad_core::config::HostEntry;
 use telepad_core::db::{DbTarget, Engine, Profile};
 use telepad_core::files::{Entry, Kind};
@@ -242,7 +242,7 @@ fn db_token(container: &str) -> String {
 fn report_done(alias: &str, result: Result<Box<telepad_core::model::HostReport>, String>) -> Msg {
     Msg::Collected(CUpdate::Done {
         alias: alias.into(),
-        result,
+        result: result.map_err(ReadError::other),
         scope: Scope::FULL,
         reach: Reach::Unchecked,
         elapsed: Duration::from_millis(10),

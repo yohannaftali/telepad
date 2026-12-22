@@ -10,6 +10,7 @@ use gpui_kit::{
 };
 use telepad_app::workspace::Win;
 use telepad_app::{Effect, HostState, Msg, SortKey, State};
+use telepad_core::collector::{ReadError, ReadErrorKind};
 use telepad_core::config::HostEntry;
 use telepad_core::model::{HostReport, Memory};
 use telepad_core::store::ThemePref;
@@ -39,6 +40,13 @@ fn host(id: i64, alias: &str, cpu: f32) -> HostState {
 }
 
 fn window(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Core>, Entity<Shell>) {
+    window_of(cx, size(px(1900.), px(800.)))
+}
+
+fn window_of(
+    cx: &mut TestAppContext,
+    size: gpui_kit::Size<gpui_kit::Pixels>,
+) -> (AnyWindowHandle, Entity<Core>, Entity<Shell>) {
     cx.update(gpui_kit::init);
     let mut state = State::default();
     state.drafts.theme = ThemePref::Dark;
@@ -50,7 +58,7 @@ fn window(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Core>, Entity<She
     let core = cx.new(|_| Core::without_runtime(state));
     let mut shell = None;
     let c = core.clone();
-    let w = cx.open_window(size(px(1900.), px(800.)), |w, cx| {
+    let w = cx.open_window(size, |w, cx| {
         let view = cx.new(|cx| Shell::new(c, w, cx));
         shell = Some(view.clone());
         Root::new(view, w, cx)
@@ -160,8 +168,60 @@ fn cells_say_what_the_model_knows() {
     assert_eq!(t(SortKey::Os), "Ubuntu 24.04 LTS");
     assert_eq!(t(SortKey::Updated), "0s ago");
     let mut down = HostState::new(HostEntry::new("db-01"));
-    down.error = Some("timed out".into());
-    assert_eq!(crate::hosts::cell_text(&m, &down, SortKey::Os), "timed out");
+    down.error = Some(ReadError::new(
+        ReadErrorKind::KeyRefused,
+        "authentication failed",
+    ));
+    assert_eq!(
+        crate::hosts::cell_text(&m, &down, SortKey::Os),
+        "key refused: authentication failed"
+    );
+    // Down after it was read: the reason, then the OS it had.
+    h.error = down.error.clone();
+    assert_eq!(
+        crate::hosts::cell_text(&m, &h, SortKey::Os),
+        "key refused: authentication failed · last known: Ubuntu 24.04 LTS"
+    );
+}
+
+/// #303: the longest kind of failure fits the OS column of a 900 px window,
+/// and the filter box finds a host by it and by the whole message.
+#[gpui_kit::test]
+fn a_down_host_says_why_in_a_narrow_window(cx: &mut TestAppContext) {
+    let (w, core, _) = window_of(cx, size(px(900.), px(700.)));
+    core.update(cx, |c, cx| {
+        let h = &mut c.state.model.hosts[1];
+        h.error = Some(ReadError::new(
+            ReadErrorKind::HostKeyChanged,
+            "host key mismatch — check known_hosts",
+        ));
+        cx.notify();
+    });
+    click(w, "Hosts", cx);
+    click(w, "Maximize", cx);
+    let cell =
+        "host key changed: host key mismatch — check known_hosts · last known: Ubuntu 24.04 LTS";
+    cx.update_window(w, |_, w, cx| {
+        w.render_frame(cx);
+        let (kind, cell) = (
+            w.find_by_label("host key changed").bounds(),
+            w.find_by_label(cell).bounds(),
+        );
+        assert!(
+            kind.left() >= cell.left() && kind.right() <= cell.right(),
+            "{kind:?} in {cell:?}"
+        );
+    })
+    .expect("open");
+    for text in ["key changed", "known_hosts"] {
+        core.update(cx, |c, cx| {
+            let t = c.state.drafts.tables.entry("hosts:0".into()).or_default();
+            *t.filter_mut(4) = text.into();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(rows(w, cx), ["db-01"], "{text}");
+    }
 }
 
 /// The host under the mouse gets the menu, whatever the order of the rows.
