@@ -2,6 +2,11 @@
 
 Newest first.
 
+## [2026-12-22] — fix(collector): macOS hosts show the processor as "?" — read Apple M-series / Intel CPU, cores, OS, uptime, load, memory
+- Issue #306 created on GitHub
+- Scope: telepad-core (script.sh, parse.rs, model.rs), telepad-gui (host.rs)
+- Labels: bug
+
 ## [2026-12-22] — #297 tested and merged
 - Pull request #305; every criterion passed (headless test at three sizes, real window before / after); CI green on Windows, Ubuntu, macOS.
 
