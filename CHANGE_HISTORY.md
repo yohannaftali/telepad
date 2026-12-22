@@ -2,6 +2,10 @@
 
 Newest first.
 
+## [2026-12-22] — #296 tested, not yet resolved
+- Passed: idle 2-3 % of one core (installed 0.11.0: 16 %, same data), 2-3 % while collecting, My Computer with fans 5.8 %; covered / unchanged pages not rebuilt (test); Docker page builds only what shows; pages draw correctly on Windows.
+- Not yet: card pages (Hosts cards, Groups, Clusters) still build every card; a frame after a model change 15-21 ms (target 16 ms). Linux software drawing not run (CI runs on a pull request only).
+
 ## [2026-12-22] — fix(gui): the window builds only what changed (#296)
 - Pages are cached views (`desk::PageView`): built again on a model change, their own state, or each second only if they show the time (`clock.rs`). Spinner and fans turn in the painted scene (`turn.rs`), the runtime's tick draws nothing when it changed nothing, background results at most 10 frames a second. The Docker / Podman page is a `list` that builds only the stacks on screen. `TELEPAD_PERF=1` frame and page times.
 - Files: crates/telepad-gui/src/{core,desk,docker,shell,turn,clock,perf,tests_perf,files_panel,host,hosts,strategy,main}.rs, crates/telepad-runtime/src/lib.rs, AGENTS.md, docs/DEVELOPER_GUIDE.md, docs/crates/telepad-gui.md
