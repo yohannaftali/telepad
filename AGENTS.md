@@ -494,3 +494,4 @@ the updater sets the execute bit on `telepad-check` (`platform::make_executable`
 | #285 | feat(gui): GPUI database windows | closed | 2026-12-22 |
 | #286 | feat(gui): the GPUI window becomes telepad, egui goes, release 0.11.0 | closed | 2026-12-22 |
 | #296 | fix(gui): window lags — every change and every spinner step redraws all open windows and rows | open | 2026-12-22 |
+| #297 | fix(files): in a small window the file lists get no height and the status row overlaps the panel tabs | open | 2026-12-22 |

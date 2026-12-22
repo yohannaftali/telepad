@@ -2,6 +2,11 @@
 
 Newest first.
 
+## [2026-12-22] — fix(files): in a small window the file lists get no height and the status row overlaps the panel tabs
+- Issue #297 created on GitHub (found while testing #296; also in 0.11.0)
+- Scope: telepad-gui
+- Labels: bug
+
 ## [2026-12-22] — fix(gui): window lags — every change and every spinner step redraws all open windows and rows
 - Issue #296 created on GitHub
 - Scope: telepad-gui
