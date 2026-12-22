@@ -12,7 +12,7 @@
 
 | | |
 |---|---|
-| Kind | library (`telepad_runtime`, one file `src/lib.rs`) |
+| Kind | library (`telepad_runtime`: `src/lib.rs`, `src/vault.rs`) |
 | Used by | [`telepad-gui`](telepad-gui.md) |
 | Depends on | `telepad-core`, `telepad-app`, `rfd`, `arboard` — **never GPUI or another GUI toolkit** |
 | Size | ~4 500 lines |
@@ -56,6 +56,7 @@ a `State`, calls `Runtime::start`, then `frame` and `dispatch` as below, and on 
 | `files` | one browse worker (one SFTP connection) and transfer cancel flags per file window |
 | `prefs`, `history`, `strategy` | one writer thread each for `preference.db`, `history.db`, `update.db` |
 | `paths` | every configuration file (`config_bundle::Paths`) for the Config page (#226): load, export (zip on a thread), import, apply (backup first) |
+| `vault` | the OS password store (`vault::Vault`, #299): `OsVault` in the program, a fake in tests; called only from worker threads (`background`), never inline |
 | `sec_slots`, `sec_cancel` | security jobs (#237 integrity, #240 application scan, #238 Hunt): at most `SEC_JOBS` (4) run at once; cancelled hunts do not start their queued hosts |
 
 Three entry points, called by the window's program (`telepad-gui`: `app.rs`):

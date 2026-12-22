@@ -121,6 +121,7 @@ telepad-gui ──► telepad-runtime ──► telepad-app ──► telepad-co
 
 | Path | Role |
 |---|---|
+| `src/vault.rs` | `Vault` (#299): the OS password store (database passwords, Portainer tokens, Remote Desktop passwords) behind a trait, `OsVault` the real one, called only from worker threads; tests use a fake |
 | `src/lib.rs` | `Runtime`: executes `Effect`s (`frame` says whether the model may have changed, #296) (database, ssh, collector, update threads, dialogs, clipboard read/write via `arboard`, OS) and feeds results back as `Msg`s; `Window` (repaint, focused, copy_text, close, pdf_fonts) is all it knows of the window; live tests with `Rig` (`TELEPAD_TEST_SSH`, in CI's `files-live`) |
 
 ### telepad-gui
@@ -190,7 +191,8 @@ telepad-gui ──► telepad-runtime ──► telepad-app ──► telepad-co
 - **The runtime** (`telepad-runtime`) is the only app code that touches the database, ssh, network, files,
   clipboard or OS. Quick effects run inline and return a `Msg` immediately; slow ones
   (collection, update check/download) run on threads and report through channels that
-  `Runtime::frame` drains. The UI thread never waits on ssh or the network.
+  `Runtime::frame` drains. The UI thread never waits on ssh, the network or the OS password store
+  (#299: every password-store call goes through `telepad-runtime/src/vault.rs` on a worker thread).
 
 New feature checklist: add the `Msg` (and `Effect` if it needs the outside world) → handle it
 in `update()` with a test → run the effect in `telepad-runtime` → draw/emit it in a view.
@@ -499,7 +501,7 @@ the updater sets the execute bit on `telepad-check` (`platform::make_executable`
 | #286 | feat(gui): the GPUI window becomes telepad, egui goes, release 0.11.0 | closed | 2026-12-22 |
 | #296 | fix(gui): window lags — every change and every spinner step redraws all open windows and rows | closed | 2026-12-22 |
 | #297 | fix(files): in a small window the file lists get no height and the status row overlaps the panel tabs | open | 2026-12-22 |
-| #299 | fix(runtime): password-store calls off the UI thread | open | 2026-12-22 |
+| #299 | fix(runtime): password-store calls off the UI thread | ready-for-review | 2026-12-22 |
 | #300 | refactor(core): typed errors instead of matching error text | open | 2026-12-22 |
 | #301 | refactor(gui): split the runtime by area, one virtual-list helper, colours in the palette, Secret zeroized | open | 2026-12-22 |
 | #302 | chore(arch): telepad-domain crate, value types and DTOs for telepad-check --json | open | 2026-12-22 |

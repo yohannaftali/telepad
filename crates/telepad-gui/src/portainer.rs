@@ -1437,16 +1437,25 @@ fn form(p: &P<'_>, f: &PtForm) -> Dialog {
         .child(
             wrap()
                 .child(
-                    p.act("save", act, icons::SAVE, "Save")
-                        .on_click(p.send(pt(PtMsg::FormSave))),
+                    p.act(
+                        "save",
+                        act,
+                        icons::SAVE,
+                        if f.saving { "Saving…" } else { "Save" },
+                    )
+                    .disabled(f.saving)
+                    .on_click(p.send(pt(PtMsg::FormSave))),
                 )
+                .when(f.saving, |d| d.child(Spinner::new()))
                 .map(|d| {
                     if f.testing {
                         d.child(Spinner::new())
                     } else {
+                        // Kept in place while saving, so the row does not jump.
                         d.child(
                             p.button("test", icons::PLUGS, "Test")
                                 .tooltip("Read the Portainer with these settings, without saving")
+                                .disabled(f.saving)
                                 .on_click(p.send(pt(PtMsg::FormTest))),
                         )
                     }

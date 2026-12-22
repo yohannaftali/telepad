@@ -478,6 +478,7 @@ fn rdp_password(p: &P<'_>, ed: &Editor) -> Vec<Div> {
         ];
     }
     let state = match ed.rdp_cred_saved {
+        _ if ed.rdp_cred_busy => "saving…".to_string(),
         None => "checking…".to_string(),
         Some(true) => format!(
             "saved in Windows Credential Manager for {}",
@@ -516,11 +517,13 @@ fn rdp_password(p: &P<'_>, ed: &Editor) -> Vec<Div> {
                     ed.rdp_address(),
                     ed.rdp_login()
                 ))
+                .disabled(ed.rdp_cred_busy)
                 .on_click(p.send(Msg::EditorRdpCredSave)),
             )
             .when(ed.rdp_cred_saved == Some(true), |d| {
                 d.child(
                     p.act("rdp-forget", Act::Danger, icons::TRASH, "Forget")
+                        .disabled(ed.rdp_cred_busy)
                         .on_click(p.send(Msg::EditorRdpCredForget)),
                 )
             }),

@@ -608,7 +608,9 @@ pub fn update(state: &mut State, msg: Msg, now: Instant) -> Vec<Effect> {
             }
         }
         Msg::EditorRdpCredSave => {
-            if let Some(ed) = &mut d.editor {
+            if let Some(ed) = &mut d.editor
+                && !ed.rdp_cred_busy
+            {
                 let login = ed.rdp_login();
                 ed.rdp_cred_note = if login.is_empty() {
                     Some(Err(
@@ -625,12 +627,16 @@ pub fn update(state: &mut State, msg: Msg, now: Instant) -> Vec<Effect> {
                         password: std::mem::take(&mut ed.rdp_cred_pass),
                     });
                     ed.rdp_cred_pass2 = Default::default();
+                    ed.rdp_cred_busy = true;
                     None
                 };
             }
         }
         Msg::EditorRdpCredForget => {
-            if let Some(ed) = &d.editor {
+            if let Some(ed) = &mut d.editor
+                && !ed.rdp_cred_busy
+            {
+                ed.rdp_cred_busy = true;
                 fx.push(Effect::RdpCredForget {
                     address: ed.rdp_address(),
                 });
@@ -645,6 +651,7 @@ pub fn update(state: &mut State, msg: Msg, now: Instant) -> Vec<Effect> {
                 && ed.rdp_address() == address
             {
                 ed.rdp_cred_saved = Some(saved);
+                ed.rdp_cred_busy = false;
                 ed.rdp_cred_note = match result {
                     Ok(t) if t.is_empty() => None,
                     r => Some(r),

@@ -190,6 +190,8 @@ pub struct PtForm {
     /// Test result: version and environments, or why it failed.
     pub test: Option<Result<String, String>>,
     pub testing: bool,
+    /// Save is on its way (database, then the token in the password store, #299).
+    pub saving: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -963,7 +965,7 @@ pub(crate) fn update(
         }
         PtMsg::FormCancel => d.form = None,
         PtMsg::FormSave => {
-            let Some(form) = &mut d.form else {
+            let Some(form) = d.form.as_mut().filter(|f| !f.saving) else {
                 return fx;
             };
             match checked_form(m, form) {
@@ -974,6 +976,7 @@ pub(crate) fn update(
                         return fx;
                     }
                     let token = (!form.token.is_empty()).then(|| form.token.clone());
+                    form.saving = true;
                     fx.push(Effect::Portainer(PtEffect::Save {
                         old: form.original.clone(),
                         p,
@@ -1110,7 +1113,10 @@ pub(crate) fn update(
         }
         PtMsg::Saved(Err(e)) => {
             match &mut d.form {
-                Some(f) => f.error = Some(e),
+                Some(f) => {
+                    f.saving = false;
+                    f.error = Some(e);
+                }
                 None => say(m, e),
             }
             fx.push(Effect::LoadHosts);

@@ -307,6 +307,16 @@ fn the_form_checks_its_fields_and_saves_the_token_apart() {
         }
         other => panic!("{other:?}"),
     }
+    // The token goes to the password store off the UI thread (#299): the form
+    // waits, a second click sends nothing, an error opens it again.
+    assert!(s.drafts.pt.form.as_ref().unwrap().saving);
+    assert!(pt(&mut s, PtMsg::FormSave).is_empty());
+    pt(
+        &mut s,
+        PtMsg::Saved(Err("Saved, but the token was not stored: locked".into())),
+    );
+    let f = s.drafts.pt.form.as_ref().unwrap();
+    assert!(!f.saving && f.error.as_deref().is_some_and(|e| e.contains("locked")));
     // Editing without a new token keeps the saved one.
     pt(&mut s, PtMsg::FormCancel);
     pt(&mut s, PtMsg::Edit("Lab".into()));

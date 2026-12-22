@@ -632,6 +632,8 @@ pub struct Editor {
     pub rdp_cred_pass: telepad_core::db::Secret,
     pub rdp_cred_pass2: telepad_core::db::Secret,
     pub rdp_cred_note: Option<Result<String, String>>,
+    /// Save / Forget is on its way to the password store (#299).
+    pub rdp_cred_busy: bool,
 }
 
 impl Editor {
@@ -658,6 +660,7 @@ impl Editor {
             rdp_cred_pass: Default::default(),
             rdp_cred_pass2: Default::default(),
             rdp_cred_note: None,
+            rdp_cred_busy: false,
         }
     }
 

@@ -2,6 +2,12 @@
 
 Newest first.
 
+## [2026-12-22] — fix(runtime): password-store calls off the UI thread (#299)
+- `telepad-runtime/src/vault.rs`: `Vault` trait (database passwords, Portainer tokens, Remote Desktop passwords), `OsVault` the real store, `move_token`; the runtime holds `Arc<dyn Vault>` and calls it only from worker threads. Remote Desktop check / save / forget and the Portainer token save / move / forget moved off the UI thread (database passwords and Portainer reads already were).
+- App: `Editor::rdp_cred_busy`, `PtForm::saving` (a second click sends nothing); window: "saving…" and disabled buttons. Manual, developer guide, runtime crate page, AGENTS.md data flow.
+- Reviews: architects diff OK with notes (`mod vault` made private; no window test for the busy labels), gpui-ux diff OK with notes (Test kept in place while saving).
+- Verified: runtime test with a slow fake store (5 effects return at once, every call on another thread, 5 answers arrive); app tests for both states; 770 tests, clippy, fmt. Not verified: a real locked keyring on Linux.
+
 ## [2026-12-22] — fix(ui): Hosts table cuts a down host's error to a few letters in a narrow window
 - Issue #303 created on GitHub
 - Scope: telepad-gui (hosts.rs), telepad-app, telepad-core collector

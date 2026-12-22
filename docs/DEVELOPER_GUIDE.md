@@ -466,6 +466,11 @@ crate (Windows Credential Manager, macOS Keychain, Linux Secret Service):
 | `Telepad Portainer` | `portainer:<name lowercased>` | Portainer API access tokens |
 | Windows Credential Manager (`platform.rs`, `CredWriteW`) | `TERMSRV/<address>` | the Remote Desktop password, only when the user saves it; never read back |
 
+The runtime reaches all three only through `telepad-runtime/src/vault.rs` (`Vault`, #299), and only from
+a worker thread: on Linux the Secret Service goes over D-Bus and may wait for an unlock prompt, which
+would freeze the window. The answer comes back as a `Msg`; meanwhile the dialog shows "saving…" /
+"checking…" and its buttons wait. Tests put a fake `Vault` in, so they never touch the real store.
+
 Secrets are never written to `telepad.db`, `preference.db`, `history.db`, an export or a log.
 `db::Secret` prints as `***` in debug output, so it cannot end up in a log by accident.
 
