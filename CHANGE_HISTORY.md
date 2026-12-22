@@ -2,6 +2,10 @@
 
 Newest first.
 
+## [2026-12-22] — architecture review: #299-#302 filed, architects skill added
+- Whole-codebase review (clean architecture, DTOs, GPUI, Rust style, DRY, security), score 7/10. Issues #299 (password store off the UI thread, bug), #300 (typed errors), #301 (runtime split, virtual-list helper, palette, Secret zeroized), #302 (telepad-domain crate, value types, check JSON DTOs) on GitHub.
+- `.claude/skills/architects/SKILL.md` (owner's review skill) added: gpui 0.3 names, a Telepad section mapping its layers to the crates and the documented decisions, read-only git / cargo tools allowed.
+
 ## [2026-12-22] — release 0.11.1
 - **A faster window** (#296): only what changed is drawn again. An idle window with many hosts uses a few percent of one processor core instead of 15 % or more, typing answers at once, the Docker / Podman page and the Hosts cards build only what is on screen, and spinners and fans no longer redraw the window.
 - No change to `telepad.db`, `preference.db`, `history.db`, `update.db`: 0.11.0 and 0.11.1 open the same files.
