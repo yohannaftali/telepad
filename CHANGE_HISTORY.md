@@ -2,6 +2,10 @@
 
 Newest first.
 
+## [2026-12-22] — release 0.11.1
+- **A faster window** (#296): only what changed is drawn again. An idle window with many hosts uses a few percent of one processor core instead of 15 % or more, typing answers at once, the Docker / Podman page and the Hosts cards build only what is on screen, and spinners and fans no longer redraw the window.
+- No change to `telepad.db`, `preference.db`, `history.db`, `update.db`: 0.11.0 and 0.11.1 open the same files.
+
 ## [2026-12-22] — #296 tested and merged
 - Pull request #298; every criterion passed (idle 2.5 % of one core, a key press 4-6 ms, Linux software drawing in CI); CI green on Windows, Ubuntu, macOS.
 
