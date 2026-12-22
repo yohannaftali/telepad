@@ -219,7 +219,7 @@ impl Palette {
 
 impl Act {
     /// Rest, hover, pressed, text.
-    pub fn colors(self, dark: bool) -> [u32; 4] {
+    fn colors(self, dark: bool) -> [u32; 4] {
         match (self, dark) {
             (Act::Danger, true) => [0x8f1d1d, 0xa82424, 0x731616, 0xffe4e4],
             (Act::Danger, false) => [0xdc2626, 0xc81e1e, 0xb21a1a, 0xffffff],
@@ -359,6 +359,10 @@ mod tests {
                     let r = contrast(c, bg);
                     assert!(r >= 4.5, "{c:06x} on {bg:06x}: {r:.2}");
                 }
+            }
+            for sign in [p.added_sign, p.removed_sign] {
+                let r = contrast(sign.0 >> 8, papers[0]);
+                assert!(r >= 4.5, "{sign:?}: {r:.2}");
             }
             for (text, bg) in [(p.title_text, p.title), (p.tab_text, p.tab)] {
                 let r = contrast(text.0 >> 8, bg.0 >> 8);

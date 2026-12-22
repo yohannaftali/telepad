@@ -74,6 +74,7 @@ telepad-gui ──► telepad-runtime ──► telepad-app ──► telepad-co
 | `src/secread.sh` | Read-only security script (#235-#240), all modes (`live` / `slow` / `integrity` / `appscan` / `hunt` / `logs` / `certs` (#233, #234) from the first stdin line, data lines after it, never run); embedded in `script.sh` at `#@SECREAD@` as `TPSEC`, and installed as the helper of #236 |
 | `src/security/` | Security page core (#235-#240): `mod.rs` (`Severity`, `Finding`, `CHECKS`, `Settings`, `LiveSec` / `SlowSec` / `Integrity` / `AppScan`, `Accept`, `HostOpts`, `Stored`, `collect_block`, `job_script`, `mask`), `parse.rs` (`runs`, `live`, `slow`, `integrity`, `appscan`), `eval.rs` (`evaluate`: the rules), `baseline.rs` (approved state #237: `Entry`, `Item`, `Baseline`), `helper.rs` (#236: `setup_script` / `remove_script`, `sudoers_lines`, `expected_sha`, `KNOWN_OLD` — add the old hash whenever `secread.sh` changes —, `problems`, `gzip`), `ioc.rs` (#238: `Ioc`, validate, import CSV / text / STIX, export, `hunt_data`, `parse_hunt`), `profiles.rs` + `advisories.toml` (#240: application rules, local `security_rules.toml`, `outcomes`); fixtures in `tests/fixtures/security/` |
 | `src/certs.rs` | Certificates (#233, #234): `Cert` (port / file, proto, SNI, place, verify, subject, issuer, serial, dates, SHA-256, SANs; `kind`, `covers`, `days_left`, `key`), `Kind` (Let's Encrypt / vendor / self-signed / private CA), `CertRead` (+ `NpmUse`), `parse` (`===SECCERTS===` of `secread.sh certs`, one 0x1f-separated line per certificate), `CertSettings` (21 / 30 / 7 days, `settings` `cert_settings`), `HostCertOpts` (extra ports / names / paths → data lines), `evaluate` → `Row` (expiry by kind, name, chain, ports disagree, renewed but not deployed, files not served / NPM not used; `Mark` expected / watch), `worst` |
+| `src/secret.rs` | `Secret` (#301): passwords, passphrases and tokens; masked `Debug`, wiped on drop |
 | `src/seclog.rs` | Security events of Log info (#239): SSH / mail / suite audit / web access / fail2ban lines → `Event`s, rules (spray, success after failures, burst, injection with IOC candidates, unknown script pages), `summary`, `page_items` |
 | `src/prefs.rs` | `preference.db` (#94): named workspaces (`WorkspacePrefs`: `<own>` layout, custom (label, layout), `Current`), `check_label`, `prefs_path`, one-time `import_legacy` of `ui_workspace`, `PRAGMA user_version` |
 
@@ -123,7 +124,16 @@ telepad-gui ──► telepad-runtime ──► telepad-app ──► telepad-co
 | Path | Role |
 |---|---|
 | `src/vault.rs` | `Vault` (#299): the OS password store (database passwords, Portainer tokens, Remote Desktop passwords) behind a trait, `OsVault` the real one, called only from worker threads; tests use a fake |
-| `src/lib.rs` | `Runtime`: executes `Effect`s (`frame` says whether the model may have changed, #296) (database, ssh, collector, update threads, dialogs, clipboard read/write via `arboard`, OS) and feeds results back as `Msg`s; `Window` (repaint, focused, copy_text, close, pdf_fonts) is all it knows of the window; live tests with `Rig` (`TELEPAD_TEST_SSH`, in CI's `files-live`) |
+| `src/lib.rs` | `Window` (repaint, focused, copy_text, close, pdf_fonts: all it knows of the window), `Runtime` (start, `frame` (says whether the model may have changed, #296), `dispatch`, `run`: the quick effects and the way to the others), `background` |
+| `src/files.rs` | File windows: `run_files` (listings, transfers, search, archives, editor files) |
+| `src/file_workers.rs` | Threads of a file window: browse worker (`FileJob`), thumbnails, previews, extra logins of a transfer, verify, disk use |
+| `src/db.rs` | Database windows: `DbWorker`, `run_db`, one job after the other (`db_job`), exports, dumps, SQL files |
+| `src/portainer.rs` | Portainer reads and changes, their log entries |
+| `src/security.rs` | Security jobs, helper terminals, Hunts, certificates |
+| `src/schedule.rs` | `update.db` (strategy, last known facts) and the ping rounds |
+| `src/history_log.rs`, `src/workspaces.rs` | The writer threads of `history.db` and `preference.db` |
+| `src/keys.rs`, `src/hostsync.rs`, `src/config_page.rs` | My keys and Log info; Host Management; Config page and host export |
+| `src/tests.rs` | Live tests with `Rig` (`TELEPAD_TEST_SSH`, in CI's `files-live`), the vault test |
 
 ### telepad-gui
 
@@ -137,7 +147,7 @@ telepad-gui ──► telepad-runtime ──► telepad-app ──► telepad-co
 | `src/picker.rs` | Searchable dropdowns: workspaces, open windows |
 | `src/pages.rs` | Title, icon, closing message and first size of every page |
 | `src/dialogs.rs` | Dialogs drawn while the model asks for them |
-| `src/ui.rs` | What pages build with: `P` (model, drafts, `send`, `edit`), `Field` (a text field bound to a draft), `Act` buttons by risk, `Dialog`, `tool`, `Part` |
+| `src/ui.rs` | What pages build with: `P` (model, drafts, `send`, `edit`), `Field` (a text field bound to a draft), `Act` buttons by risk, `Dialog`, `tool`, `Part`, `Framed` (rounded border), `lines` (a long page as a virtual list) (#301) |
 | `src/table.rs` | The table every page uses: `Table::new` (cells as text, state in `Drafts::tables`) and `Table::controlled`; filter row, value list, fitted widths, pager, row drag, exports |
 | `src/turn.rs` | `Spinner` and `Fan`: svgs turned by the window in the painted scene (`with_timed_transformation`, #296), nothing built again; 8 steps a second where the processor draws |
 | `src/menu.rs` | Right-click menus as a list of `Item`s with submenus; the window shows one (`Core::menu`) |
@@ -157,7 +167,7 @@ telepad-gui ──► telepad-runtime ──► telepad-app ──► telepad-co
 | `src/database_structure.rs`, `src/database_dialogs.rs` | The structure editor; every dialog (exact SQL before anything runs, export, import, dumps, SQL files) |
 | `src/portainer.rs` | Portainers, Portainer - [name], Stack page (containers, compose file, review), Variables, and their dialogs |
 | `src/docker.rs`, `src/cluster.rs` | Docker / Podman, Kubernetes and Docker Swarm pages, and their sections of a host page |
-| `src/theme.rs` | Telepad's light and dark colours as gpui-kit's theme |
+| `src/theme.rs` | Telepad's light and dark colours as gpui-kit's theme; `Palette` by role, its `Ink`s made only here (#301), `brand` logo colours |
 | `src/icons.rs`, `src/assets.rs` | Phosphor glyphs (also as SVG for menus), system logos |
 | `src/tests.rs` | Headless window tests (`#[gpui_kit::test]`): the real pages clicked, typed into and dragged |
 | `src/tests_perf.rs` | #296: which pages a change builds; ignored timing tests (`--release --ignored`) |
@@ -294,6 +304,8 @@ in `update()` with a test → run the effect in `telepad-runtime` → draw/emit 
 - UI text may use any character (the system's fonts fill in); icons only from `icons.rs` (Phosphor).
 - Test data uses documentation addresses (`192.0.2.0/24`, `198.51.100.0/24`) and made-up
   host names — never real inventory.
+- **Colours** (#301): a view names a role (`pal(cx).danger`, `cx.theme().border`), never a hue or a hex value;
+  hex only in `theme.rs` and `schemes.rs`.
 - **GPUI** (#273): the window is GPUI since 0.11.0 (it was egui). Linux without a graphics driver
   (virtual machines) must work: X11 / XWayland with software OpenGL, checked in CI. Pages are cached
   views (#296): time on screen via `clock::now()`, nothing that turns by notifying on a timer, long
@@ -511,7 +523,7 @@ the updater sets the execute bit on `telepad-check` (`platform::make_executable`
 | #297 | fix(files): in a small window the file lists get no height and the status row overlaps the panel tabs | closed | 2026-12-22 |
 | #299 | fix(runtime): password-store calls off the UI thread | closed | 2026-12-22 |
 | #300 | refactor(core): typed errors instead of matching error text | closed | 2026-12-22 |
-| #301 | refactor(gui): split the runtime by area, one virtual-list helper, colours in the palette, Secret zeroized | open | 2026-12-22 |
+| #301 | refactor(gui): split the runtime by area, one virtual-list helper, colours in the palette, Secret zeroized | ready-for-review | 2026-12-22 |
 | #302 | chore(arch): telepad-domain crate, value types and DTOs for telepad-check --json | open | 2026-12-22 |
 | #303 | fix(ui): Hosts table cuts a down host's error to a few letters in a narrow window | ready-for-review | 2026-12-22 |
 | #306 | fix(collector): macOS hosts show the processor as "?" — read Apple M-series / Intel CPU, cores, OS, uptime, load, memory | closed | 2026-12-22 |

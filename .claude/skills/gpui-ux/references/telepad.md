@@ -10,28 +10,30 @@ maps the skill's standards to them.
   `.status_bar`, `.mono_font_family`, `.is_dark`. Telepad writes its light and dark colours into it in
   `crates/telepad-gui/src/theme.rs`.
 - Hex values only in `crates/telepad-gui/src/theme.rs` (app colours) and `schemes.rs` (editor schemes).
-- `theme::pal(cx)` (`Palette`) today has **hue names** (`red`, `amber`, `green`, `blue`, `cyan`, `purple`,
-  `grey`), plus `bar` (usage bars) and `temp(c)`. That breaks the rule "by role, not by hue": the rename
-  to roles is part of #301. Until then, use each field only in its role, and new roles get role names:
+- `theme::pal(cx)` (`Palette`) names a colour by its **role**; every field is an `Ink`, which only `theme.rs`
+  can make, so a hex value elsewhere does not compile into a palette colour (#301):
 
-  | Today | Role (use it only for this) |
+  | Role | Use it only for |
   |---|---|
-  | `red` | `danger`: down, failed, delete / revoke, errors |
-  | `amber` | `warning`: flags, pending updates, caution actions |
-  | `green` | `success`: up, running, healthy |
-  | `blue` | `info` / `link` / `accent`: links, nginx rows, selection |
-  | `cyan` | `special`: Portainer roles, secondary highlight |
-  | `purple` | `highlight`: rare emphasis |
-  | `grey` | `muted`: stopped, unknown, disabled |
-  | `bar[0..4]` | `usage_low … usage_critical` |
-  | `temp(c)` | temperature scale by value |
+  | `danger` | down, failed, delete / revoke, errors |
+  | `warning` | flags, pending updates, caution actions |
+  | `success` | up, running, done |
+  | `info` | good to know: reading, newer, pending changes, nginx rows |
+  | `link` / `accent` | links / the part that is switched on or has the keys |
+  | `special` | Portainer and what it manages |
+  | `highlight` | rare emphasis: compose, checks that need access |
+  | `muted` | stopped, unknown, the same on both sides |
+  | `usage_low`, `usage_high`, `usage_critical`, `progress` | fills of usage and progress bars (`usage_fill(pct)`) |
+  | `temp(c)`, `severity(s)` | temperature and finding by value |
+  | `title`, `title_text`, `title_idle`, `tab`, `tab_text`, `filter_row` | window and dialog titles, tabs, a table's filter row |
+  | `scrim`, `fan`, `added_*`, `removed_*` | behind a dialog, the fan, lines of a comparison |
 
-  A new colour is a new `Palette` field named by its role, with light and dark values, covered by the
-  contrast test in `theme.rs`.
-- Text helpers on `P`: `p.note(…)` (muted), `p.red(…)`, `p.color(c, …)`, `p.mono(…)`, `p.weak()`,
-  `p.link(id, …)`. Editor colours are the schemes in `schemes.rs`.
-- Known: 17 colour literals outside the theme files (`ui.rs`, `table.rs`, `turn.rs` fan colour, …) and the
-  hue-named `Palette` are #301. New code adds none.
+  `theme::HOVER` and `HEAD_LINE` are the same in both themes; logo colours are named constants in
+  `theme::brand`. A new colour is a new field named by its role, with light and dark values; text colours go
+  into the contrast test in `theme.rs`.
+- Text helpers on `P`: `p.note(…)` (muted), `p.danger(…)`, `p.warning(…)`, `p.color(role, …)`, `p.mono(…)`,
+  `p.weak()`, `p.link(id, …)`. Editor colours are the schemes in `schemes.rs`.
+- A rounded border is `.framed(radius, t)` (`ui::Framed`), not the three calls.
 
 ## Components (use these, not new ones)
 

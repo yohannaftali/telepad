@@ -1310,11 +1310,9 @@ fn filter_box(
             .flex()
             .items_center()
             .size_full()
-            .rounded(px(4.))
             .bg(t.background)
             .text_color(t.foreground)
-            .border_1()
-            .border_color(t.border)
+            .framed(4., t)
             .child(div().flex_1().min_w_0().child(field))
             .child(
                 div()

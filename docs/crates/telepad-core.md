@@ -76,6 +76,7 @@ outside libraries: [DEPENDENCIES.md](../DEPENDENCIES.md)
 | `security/ioc.rs` | IOC list (#238): `Ioc`, `IocKind`, `validate`, `detect`, matching, import (CSV / text / STIX 2.1), export, `hunt_data`, `parse_hunt` |
 | `security/profiles.rs` + `advisories.toml` | Application rules (#240): `Rule`, `parse` / `merged` (shipped + `security_rules.toml`), `applies` (profile, version, switch), `data_lines` (unit-separated), `outcomes` (active / running copy / template) |
 | `certs.rs` | Certificates (#233, #234): parse `secread.sh certs` (live probes with SNI / STARTTLS, files, NPM proxy hosts), `Kind`, `CertSettings`, `HostCertOpts`, `evaluate` (expiry by kind, name, chain, ports disagree, renewed but not deployed, files not served) |
+| `secret.rs` | `Secret` (#301): passwords, passphrases and tokens; `***` in debug output, wiped from memory on drop |
 | `seclog.rs` | Security events of Log info (#239): `read` (SSH, mail, suite audit log, web access, fail2ban lines → `Event`s), `line_time`, rules (spray, success after failures, burst, injection, unknown pages), `summary`, `page_items` |
 
 ### Actions on hosts (user-started only)

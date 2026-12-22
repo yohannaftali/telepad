@@ -37,11 +37,10 @@ Allowed dependencies: `telepad-gui -> telepad-runtime -> telepad-app -> telepad-
   with their page.
 - **Spinner and fans** are `turn::Spinner` / `turn::Fan` (timed transformation in the scene); never a timer
   that notifies.
-- **Long pages** use `uniform_list` (tables of `Kind::Fill`) or `list` with a keyed `ListState` measured
-  again only when a signature of its lines changes (`docker.rs: Stacks`, `hosts.rs: Cards`; a shared
-  helper is #301).
+- **Long pages** use `uniform_list` (tables of `Kind::Fill`) or `ui::lines(key, sig, count, …)`, which
+  measures again only when `sig` changes (`docker.rs: Stacks`, `hosts.rs: Cards`).
 - **Tables** are `crate::table` (`Table::new` / `Table::controlled`).
-- **Secrets** are `telepad_core::db::Secret` (redacted `Debug`, not wiped yet: #301); passwords and tokens
+- **Secrets** are `telepad_core::secret::Secret` (redacted `Debug`, wiped on drop, #301); passwords and tokens
   live only in the OS password store. Password-store calls on the UI thread are known, #299.
 - **`unsafe`** exists only in `telepad-core/src/platform.rs` (Windows: Credential Manager, storage
   property), each block with a SAFETY comment.

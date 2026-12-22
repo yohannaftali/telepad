@@ -71,7 +71,7 @@ flowchart LR
 - **`Msg`** (`msg.rs`) is an intent ("user clicked Save") or a result ("hosts loaded").
 - **`Effect`** is work for the outside world ("save these view settings", "read this
   Portainer"). `update()` returns them; it never performs them.
-- **The runtime** (`crates/telepad-runtime/src/lib.rs`, #274) executes effects. Quick ones return
+- **The runtime** (`crates/telepad-runtime`, #274; one module per area) executes effects. Quick ones return
   the next `Msg` at once (`Runtime::run` → `Option<Msg>`); slow ones go to
   `Runtime::background`, a thread that sends its `Msg` back over a channel and asks the
   window to repaint (`Window::repaint`). `Runtime::frame` drains the channel at the start of every frame. The UI thread
@@ -213,7 +213,10 @@ Telepad uses few entities and keeps the pages plain functions.
 - **A new file operation** reports what it did as `files::undo::Change`s in its `Report`; with that
   Undo and Redo work without more code (#255). An operation without changes is not offered.
 - **Theme.** `theme.rs` writes Telepad's light and dark colours into gpui-kit's theme and has a
-  `Palette` for colours asked for by meaning (`pal(cx).amber`). A test checks their contrast.
+  `Palette` for colours asked for by meaning (`pal(cx).warning`, never a hue). Its values are `Ink`s,
+  which only `theme.rs` can make: no hex value outside `theme.rs` and `schemes.rs` (#301). A new role
+  gets a light and a dark value; a test checks the contrast of text. A rounded border is
+  `.framed(radius, t)`.
 - **Icons** come from the Phosphor font (`icons.rs`: `icons::STACK`, `icons::label(icon, text)`).
 - **Tests** need the label of what they click: `.role(…)`, `.aria_label(…)` and `.test_support()` on
   an own element (gpui-kit's buttons have them). `.test_support()` wraps the element in test builds,
@@ -229,15 +232,16 @@ Telepad uses few entities and keeps the pages plain functions.
   press costs one page —, when something inside it notifies (a field, a fold, a table's own state:
   that page at once), and once a second only if it showed the time
   when it was last built: read the time for something shown with `clock::now()` /
-  `clock::since(t)` (`hosts::ago` does), never `Instant::now()`, or the age stands still. The
+  `clock::since(t)` (`hosts::ago` does), never `Instant::now()`, or the age stands still; write it
+  with `clock::short`. The
   top bar, a spinner or another window leave it as it is. Views inside a page (`Fm`, `Ed`,
   `Browser`) observe `Core` only to prepare what they draw, without `cx.notify`: they are drawn
   again with their page. The runtime's tick draws nothing when it
   changed nothing (`Runtime::frame` says so), and background results are drawn at most ten times
   a second (`core.rs: FRAME_GAP`).
 - **Long lists build only what shows**: a table of many rows is `Kind::Fill` (`uniform_list`);
-  a page of parts of different heights uses `list` with a `ListState` kept in a keyed state, measured
-  again only when its lines change (measuring asks for another frame). The Docker / Podman page is
+  a page of parts of different heights uses `ui::lines(key, sig, count, …)`, a `list` measured
+  again only when `sig` changes (measuring asks for another frame). The Docker / Podman page is
   one (a stack's head and each of its hosts are lines), and the Hosts cards (a line of as many cards
   as fit the width).
 - **`TELEPAD_PERF=1`** prints, once a second on stderr, the frames drawn, their time and which pages
@@ -472,7 +476,9 @@ would freeze the window. The answer comes back as a `Msg`; meanwhile the dialog 
 "checking…" and its buttons wait. Tests put a fake `Vault` in, so they never touch the real store.
 
 Secrets are never written to `telepad.db`, `preference.db`, `history.db`, an export or a log.
-`db::Secret` prints as `***` in debug output, so it cannot end up in a log by accident.
+`secret::Secret` prints as `***` in debug output, so it cannot end up in a log by accident, and its
+text is wiped from memory when it is dropped or replaced (#301). The text field on screen and the
+libraries that send it hold copies of their own, which are not wiped.
 
 **Dumps and SQL files (#244).** *Export database* only reads (`db/dump.rs`: catalog queries,
 `SHOW CREATE …`, `SELECT`s through `Session::text_rows` / `Session::stream_rows`), so it runs on
@@ -643,7 +649,7 @@ its `collect` / `apply_store` / `preview` lines and a round-trip test.
 | Pure helpers (filters, indentation, key formats, SQL quoting) | next to the code, `#[cfg(test)]` | `cargo test --workspace` |
 | The window: clicks, typing, dragging and keys on the real pages, without a screen; contrast of the themes and schemes | `crates/telepad-gui/src/tests.rs`, `theme.rs`, `schemes.rs` | `cargo test -p telepad-gui` |
 | The window on a real system: it opens and draws | `scripts/try-window.sh` (CI, on machines without a graphics card) | `sh scripts/try-window.sh target/release/telepad` |
-| The runtime without a window, against a live SSH server | `crates/telepad-runtime/src/lib.rs` (`Rig`) | `cargo test -p telepad-runtime live_` with `TELEPAD_TEST_SSH` |
+| The runtime without a window, against a live SSH server | `crates/telepad-runtime/src/tests.rs` (`Rig`) | `cargo test -p telepad-runtime live_` with `TELEPAD_TEST_SSH` |
 | Live services | env vars: `TELEPAD_TEST_SSH` (the `tests/sshd` lab image), `TELEPAD_TEST_MYSQL`, `TELEPAD_TEST_PG`, `TELEPAD_TEST_KEYGEN`, … | `cargo test` with the variable set |
 
 `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and

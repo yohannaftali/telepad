@@ -26,12 +26,12 @@ outside libraries: [DEPENDENCIES.md](../DEPENDENCIES.md)
 | `src/core.rs` | `Core`: `State` + `Runtime`. `send(Msg)` is the only way into `update()`; it notifies the views. `GpuiWindow` is the `telepad_runtime::Window` (its calls come from any thread and go through a channel) |
 | `src/shell.rs` | Top bar, sidebar, status bar, settings menu, what a page shows (`content`); asks before closing |
 | `src/desk.rs` | `Desk`, the workspace: inner windows with tabs, move / resize (`Drag`), snap layouts, the strip of minimized windows; geometry is in pure functions with tests. `PageView`: each window's page as a cached view (#296); the focused one is built at once after a change, the others after a pause (`LATER`, `LATEST`) |
-| `src/clock.rs` | The time pages show: `now()` / `since(t)`; a page that read it is built again every second (`Watch`), others only when the model changes |
+| `src/clock.rs` | The time pages show: `now()` / `since(t)`; a page that read it is built again every second (`Watch`), others only when the model changes; `short`: how every age is written |
 | `src/perf.rs` | `TELEPAD_PERF=1`: frames, their time and the pages built, once a second on stderr; counts for `tests_perf.rs` |
 | `src/picker.rs` | Searchable dropdowns: workspaces, open windows |
 | `src/pages.rs` | Title, icon, closing message and first size of every page |
 | `src/dialogs.rs` | Dialogs drawn while the model asks for them |
-| `src/ui.rs` | What pages build with: `P` (model, drafts, `send`, `edit`), `Field` (a text field bound to a draft), `Act` buttons by risk, `Dialog`, `tool`, `Part` |
+| `src/ui.rs` | What pages build with: `P` (model, drafts, `send`, `edit`), `Field` (a text field bound to a draft), `Act` buttons by risk, `Dialog`, `tool`, `Part`, `Framed` (rounded border), `lines` (a long page as a virtual list) |
 | `src/table.rs` | The table every page uses: `Table::new` (cells as text, state in `Drafts::tables`) and `Table::controlled`; filter row, value list, fitted widths, pager, row drag, exports |
 | `src/turn.rs` | `Spinner` and `Fan`: svgs turned by the window in the painted scene (`with_timed_transformation`), no view built again; 8 steps a second where the processor draws |
 | `src/menu.rs` | Right-click menus as a list of `Item`s with submenus; the window shows one (`Core::menu`) |
@@ -51,7 +51,7 @@ outside libraries: [DEPENDENCIES.md](../DEPENDENCIES.md)
 | `src/database_structure.rs`, `src/database_dialogs.rs` | The structure editor; every dialog (exact SQL before anything runs, export, import, dumps, SQL files) |
 | `src/portainer.rs` | Portainers, Portainer - [name], Stack page (containers, compose file, review), Variables, and their dialogs |
 | `src/docker.rs`, `src/cluster.rs` | Docker / Podman, Kubernetes and Docker Swarm pages, and their sections of a host page |
-| `src/theme.rs` | Telepad's light and dark colours as gpui-kit's theme |
+| `src/theme.rs` | Telepad's light and dark colours as gpui-kit's theme; `Palette`: colours by role as `Ink`s, which only this file makes; `brand`: colours of system logos |
 | `src/icons.rs`, `src/assets.rs` | Phosphor glyphs (also as SVG for menus), system logos |
 | `src/tests.rs` | Headless window tests (`#[gpui_kit::test]`): the real pages clicked, typed into and dragged |
 | `src/tests_perf.rs` | What a change builds again, and (ignored, `--release`) how long a redraw takes with 60 hosts |
