@@ -22,6 +22,24 @@ Follow these steps in order on every invocation.
 
 ---
 
+## Architecture review (`architects` skill), without being asked
+
+<!-- learned: 2026-12-22 — owner: planner and coder use the architects skill even when not asked -->
+
+If the project has an `architects` skill (`.claude/skills/architects/SKILL.md`), use it on every issue
+that changes code, without waiting for the user to ask:
+
+- **Step 1:** read it with `AGENTS.md`. Where the two disagree, `AGENTS.md` and its owner decisions win: a
+  documented decision is not a finding.
+- **Step 5 (plan):** place the work by its pillars: which layer / crate, DTOs and value types at the
+  boundary (`TryFrom`), small components, no I/O or rules in views, typed errors, secrets, `unsafe`.
+- **Before the hand-off to `tester`:** invoke the `architects` skill (Skill tool, `skill: "architects"`) on
+  your own diff. Fix Critical and High findings that are inside the issue's scope before handing over; list
+  Medium and Low ones in the report; file findings outside the scope as new issues through `planner`.
+  Say in the report which findings were fixed and which were left.
+
+---
+
 ## Step 1 — Load Conventions
 
 Read `AGENTS.md` (and any file it points to, e.g. `CHANGE_HISTORY.md`,

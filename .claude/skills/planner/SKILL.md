@@ -22,6 +22,22 @@ Follow these steps in order on every invocation.
 
 ---
 
+## Architecture check (`architects` skill), without being asked
+
+<!-- learned: 2026-12-22 — owner: planner and coder use the architects skill even when not asked -->
+
+If the project has an `architects` skill (`.claude/skills/architects/SKILL.md`), read it before writing an
+issue that changes code, without waiting for the user to ask, and:
+
+- add an **Architecture** section (EN/ID like the rest) that says where the work belongs: layer / crate,
+  DTOs and value types at the boundary, components, typed errors, secrets; and acceptance criteria for it
+  (e.g. "no I/O in views", "errors the code branches on are typed variants");
+- say so in the issue when the request as asked would break one of its pillars, and propose the way that
+  does not;
+- where `AGENTS.md` and its owner decisions disagree with the skill, follow `AGENTS.md`.
+
+---
+
 ## Step 1 — Load Workspace Context
 
 **Before reading anything below, sync with `main`:**
