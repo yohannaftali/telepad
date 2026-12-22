@@ -41,8 +41,16 @@ pub struct PageView {
     pages: Pages,
     /// The page shows the time ([`crate::clock`]) as last built.
     reads_clock: Rc<Cell<bool>>,
+    /// Changes not drawn yet, and when the first of them came ([`LATER`]).
+    pending: Option<(u64, std::time::Instant)>,
     _subs: [Subscription; 2],
 }
+
+/// The focused window shows a change in the same frame. The others follow
+/// once changes pause for this long, at the latest after [`LATEST`], all in
+/// one frame: a key press costs one page (#296).
+const LATER: std::time::Duration = std::time::Duration::from_millis(50);
+const LATEST: std::time::Duration = std::time::Duration::from_millis(250);
 
 impl PageView {
     fn new(core: &Entity<Core>, win: Win, pages: Pages, cx: &mut Context<Self>) -> Self {
@@ -50,8 +58,43 @@ impl PageView {
             win,
             pages,
             reads_clock: Rc::default(),
+            pending: None,
             _subs: [
-                cx.observe(core, |_, _, cx| cx.notify()),
+                cx.observe(core, |v, core, cx| {
+                    if core.read(cx).state.model.ws.focused == Some(v.win) {
+                        v.pending = None;
+                        cx.notify();
+                        return;
+                    }
+                    match &mut v.pending {
+                        Some((n, _)) => *n += 1,
+                        None => {
+                            v.pending = Some((0, std::time::Instant::now()));
+                            cx.spawn(async move |this, cx| {
+                                let mut seen = 0;
+                                loop {
+                                    cx.background_executor().timer(LATER).await;
+                                    let done = this.update(cx, |v, cx| {
+                                        let Some((n, first)) = v.pending else {
+                                            return true;
+                                        };
+                                        if n == seen || first.elapsed() >= LATEST {
+                                            v.pending = None;
+                                            cx.notify();
+                                            return true;
+                                        }
+                                        seen = n;
+                                        false
+                                    });
+                                    if done.unwrap_or(true) {
+                                        break;
+                                    }
+                                }
+                            })
+                            .detach();
+                        }
+                    }
+                }),
                 cx.observe_global::<crate::core::Clock>(|v, cx| {
                     if v.reads_clock.get() {
                         cx.notify();

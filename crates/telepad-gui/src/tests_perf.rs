@@ -192,10 +192,20 @@ fn only_what_changed_is_built_again(cx: &mut TestAppContext) {
     redraw(w, cx, |cx| cx.notify(docker));
     let built = crate::perf::take_pages();
     assert_eq!(built.keys().collect::<Vec<_>>(), ["Docker"], "{built:?}");
-    // The model changed: every page shown, once.
+    // The model changed: the focused window at once, the others a moment
+    // later in one frame, each once.
+    let focused = cx.read(|cx| core.read(cx).state.model.ws.focused);
+    assert_eq!(focused, Some(Win::Overview));
     redraw(w, cx, |cx| core.update(cx, |_, cx| cx.notify()));
     let built = crate::perf::take_pages();
-    assert_eq!(built.len(), 6, "{built:?}");
+    assert_eq!(built.keys().collect::<Vec<_>>(), ["Overview"], "{built:?}");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(60));
+    cx.run_until_parked();
+    cx.update_window(w, |_, w, cx| frame(w, cx)).expect("open");
+    let built = crate::perf::take_pages();
+    assert_eq!(built.len(), 5, "{built:?}");
+    assert!(!built.contains_key("Overview"), "{built:?}");
     assert!(built.values().all(|&n| n == 1), "{built:?}");
     // A second passed: the pages that show ages ("12s ago") only.
     redraw(w, cx, |cx| cx.set_global(crate::core::Clock));
@@ -235,4 +245,24 @@ fn a_docker_stack_folds_and_opens(cx: &mut TestAppContext) {
     assert!(!shows(w, cx), "folded");
     crate::tests::click(w, "stack0", cx);
     assert!(shows(w, cx), "open again");
+}
+
+#[gpui_kit::test]
+fn host_cards_build_only_what_shows(cx: &mut TestAppContext) {
+    let (w, core, _) = big_with(cx, &[Win::Overview]);
+    core.update(cx, |c, cx| {
+        c.state.drafts.overview_cards = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let found = |w: AnyWindowHandle, cx: &mut TestAppContext, label: &str| {
+        cx.update_window(w, |_, w, cx| {
+            w.render_frame(cx);
+            w.render_frame(cx);
+            w.try_find_by_label(label).is_some()
+        })
+        .expect("open")
+    };
+    assert!(found(w, cx, "Host node-01"), "the first card shows");
+    assert!(!found(w, cx, "Host node-60"), "the last is not built");
 }

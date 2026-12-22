@@ -406,8 +406,9 @@ impl Ed {
         let subs = vec![
             keys,
             cx.observe_in(&core, window, |ed, _, window, cx| {
+                // Drawn again with its page (`desk::PageView`, #296): a
+                // notify here would draw it at once even while unfocused.
                 ed.sync(window, cx);
-                cx.notify();
             }),
             cx.subscribe_in(&find, window, |ed, input, e, window, cx| match e {
                 InputEvent::Change => {

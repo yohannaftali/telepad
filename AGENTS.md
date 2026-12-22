@@ -130,7 +130,7 @@ telepad-gui ──► telepad-runtime ──► telepad-app ──► telepad-co
 | `src/main.rs` | Arguments (`--config`, `--db`, `--prefs`, `--history`, `--update-db`, `--open-ssh <alias>`), the X11 fallback, opens the window; no console window in Windows release builds |
 | `src/core.rs` | `Core`: `State` + `Runtime`. `send(Msg)` is the only way into `update()`; it notifies the views. `GpuiWindow` is the `telepad_runtime::Window` (its calls come from any thread and go through a channel) |
 | `src/shell.rs` | Top bar, sidebar, status bar, settings menu, what a page shows (`content`); asks before closing |
-| `src/desk.rs` | `Desk`, the workspace: inner windows with tabs, move / resize (`Drag`), snap layouts, the strip of minimized windows; geometry is in pure functions with tests. `PageView` (#296): each window's page as a cached view, built again on a model change, its own notify, or each second if it shows the time |
+| `src/desk.rs` | `Desk`, the workspace: inner windows with tabs, move / resize (`Drag`), snap layouts, the strip of minimized windows; geometry is in pure functions with tests. `PageView` (#296): each window's page as a cached view, built again on a model change (focused window at once, the others after a pause), its own notify, or each second if it shows the time |
 | `src/clock.rs`, `src/perf.rs` | #296: `clock::now` / `since` for time on screen (`Watch` marks the page); `TELEPAD_PERF=1` frame and page times on stderr |
 | `src/picker.rs` | Searchable dropdowns: workspaces, open windows |
 | `src/pages.rs` | Title, icon, closing message and first size of every page |
@@ -139,7 +139,7 @@ telepad-gui ──► telepad-runtime ──► telepad-app ──► telepad-co
 | `src/table.rs` | The table every page uses: `Table::new` (cells as text, state in `Drafts::tables`) and `Table::controlled`; filter row, value list, fitted widths, pager, row drag, exports |
 | `src/turn.rs` | `Spinner` and `Fan`: svgs turned by the window in the painted scene (`with_timed_transformation`, #296), nothing built again; 8 steps a second where the processor draws |
 | `src/menu.rs` | Right-click menus as a list of `Item`s with submenus; the window shows one (`Core::menu`) |
-| `src/hosts.rs` | Hosts page: table and cards, cells, a host's right-click menu |
+| `src/hosts.rs` | Hosts page: table and cards (`Cards`: a `list` of card lines, only those on screen built, #296), cells, a host's right-click menu |
 | `src/host.rs` | Host page and My Computer: buttons, system, maintenance, usage, disks, network, sensors, graphics, ports, applications |
 | `src/host_editor.rs` | Dialogs: add / edit a host with Remote Desktop settings, import, paste, how a container runs |
 | `src/sets.rs` | Groups, Clusters, Hosts - [name] and their dialogs |

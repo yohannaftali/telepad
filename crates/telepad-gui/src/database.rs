@@ -115,7 +115,7 @@ impl Browser {
                     cx.default_global::<Dbs>().0.remove(&id);
                 });
             }
-            cx.notify();
+            // Drawn again with its page (`desk::PageView`, #296).
         });
         Self {
             core,

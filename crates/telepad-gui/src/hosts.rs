@@ -8,6 +8,7 @@ use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -645,24 +646,131 @@ fn cell(p: &P<'_>, h: &HostState, i: usize, key: SortKey, grip: bool) -> Option<
     })
 }
 
-/// One card per host, wrapping to the page's width.
+/// One card per host, wrapping to the page's width. Only the lines of cards
+/// on screen are built (#296).
 pub fn cards(p: &P<'_>, rows: &[usize]) -> AnyElement {
     if rows.is_empty() {
         return p.note("No hosts match the search.").into_any_element();
     }
+    // What changes a card's height: measured again when it changes.
+    let shape: Vec<(usize, u64)> = rows
+        .iter()
+        .map(|&i| {
+            let h = &p.m.hosts[i];
+            let r = h.report.as_ref();
+            let bits = [
+                r.is_some(),
+                r.is_some_and(|r| r.cpu_usage_pct.is_some()),
+                r.is_some_and(|r| r.memory.is_some()),
+                r.is_some_and(|r| fullest_disk(r).is_some()),
+                h.entry.hostname.is_empty() && h.entry.note.is_empty(),
+                h.entry.set(SetKind::Group).is_empty() && h.entry.set(SetKind::Cluster).is_empty(),
+            ]
+            .iter()
+            .fold(0u64, |a, &b| a << 1 | u64::from(b));
+            (i, bits | (state_flags(h).len() as u64) << 8)
+        })
+        .collect();
     div()
-        .id("cards")
         .flex_1()
         .min_h_0()
-        .overflow_y_scroll()
-        .child(
+        .size_full()
+        .child(Cards {
+            core: p.core.clone(),
+            shape: Rc::new(shape),
+        })
+        .into_any_element()
+}
+
+/// Width of a card and the gap between cards.
+const CARD_W: f32 = 310.0;
+const CARD_GAP: f32 = 8.0;
+
+#[derive(IntoElement)]
+struct Cards {
+    core: Entity<crate::core::Core>,
+    /// Host index and what decides its card's height.
+    shape: Rc<Vec<(usize, u64)>>,
+}
+
+struct CardList {
+    list: ListState,
+    room: f32,
+    seen: u64,
+}
+
+impl RenderOnce for Cards {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let st = window.use_keyed_state("cards", cx, |_, _| CardList {
+            list: ListState::new(0, ListAlignment::Top, px(800.)),
+            room: 0.0,
+            seen: 0,
+        });
+        let room = st.read(cx).room;
+        let per_line = (((room + CARD_GAP) / (CARD_W + CARD_GAP)).floor() as usize).max(1);
+        let lines = self.shape.len().div_ceil(per_line);
+        let sig = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (per_line, &*self.shape).hash(&mut h);
+            h.finish()
+        };
+        let state = st.update(cx, |s, _| {
+            if s.seen != sig {
+                s.seen = sig;
+                if s.list.item_count() == lines {
+                    s.list.remeasure_items(0..lines);
+                } else {
+                    s.list.splice(0..s.list.item_count(), lines);
+                }
+            }
+            s.list.clone()
+        });
+        let (core, shape) = (self.core, self.shape);
+        let items = gpui_kit::list(state.clone(), move |n: usize, _, cx| {
+            let p = P::new(&core, cx);
+            let from = n * per_line;
+            let to = (from + per_line).min(shape.len());
             div()
                 .flex()
-                .flex_wrap()
-                .gap_2()
-                .children(rows.iter().map(|&i| card(p, i))),
-        )
-        .into_any_element()
+                .gap(px(CARD_GAP))
+                .pb(px(CARD_GAP))
+                .children(
+                    shape
+                        .get(from..to)
+                        .unwrap_or_default()
+                        .iter()
+                        .filter(|(i, _)| *i < p.m.hosts.len())
+                        .map(|&(i, _)| card(&p, i)),
+                )
+                .into_any_element()
+        });
+        let track = st.clone();
+        div()
+            .id("cards")
+            .relative()
+            .size_full()
+            .child(items.size_full())
+            .vertical_scrollbar(&state)
+            .child(
+                canvas(
+                    move |b, _, cx| {
+                        track.update(cx, |s, cx| {
+                            let w: f32 = b.size.width.into();
+                            // Room for the scroll bar.
+                            let w = w - 12.0;
+                            if (s.room - w).abs() > 0.5 {
+                                s.room = w;
+                                cx.notify();
+                            }
+                        });
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+    }
 }
 
 fn card(p: &P<'_>, i: usize) -> AnyElement {

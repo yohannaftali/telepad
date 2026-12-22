@@ -200,8 +200,9 @@ impl Fm {
                 }
             }),
             cx.observe_in(&core, window, |f, _, window, cx| {
+                // Drawn again with its page (`desk::PageView`, #296): a
+                // notify here would draw it at once even while unfocused.
                 f.sync(window, cx);
-                cx.notify();
             }),
             cx.subscribe_in(&search, window, |f, input, e, _, cx| match e {
                 InputEvent::Change => {

@@ -224,19 +224,24 @@ Telepad uses few entities and keeps the pages plain functions.
   `with_animation` for something that turns: both build the page again for every step (#296).
 - **When something is drawn again (#296).** Every inner window's page is a `desk::PageView`,
   drawn `.cached()`: GPUI keeps what it painted until the view is told otherwise. A page view is
-  built again when `Core` notifies (the model or the drafts changed), when something inside it
-  notifies (a field, a fold, a table's own state), and once a second only if it showed the time
+  built again when `Core` notifies (the model or the drafts changed) — the focused window in the
+  same frame, the others once changes pause for 50 ms (at the latest 250 ms), together, so a key
+  press costs one page —, when something inside it notifies (a field, a fold, a table's own state:
+  that page at once), and once a second only if it showed the time
   when it was last built: read the time for something shown with `clock::now()` /
   `clock::since(t)` (`hosts::ago` does), never `Instant::now()`, or the age stands still. The
-  top bar, a spinner or another window leave it as it is. The runtime's tick draws nothing when it
+  top bar, a spinner or another window leave it as it is. Views inside a page (`Fm`, `Ed`,
+  `Browser`) observe `Core` only to prepare what they draw, without `cx.notify`: they are drawn
+  again with their page. The runtime's tick draws nothing when it
   changed nothing (`Runtime::frame` says so), and background results are drawn at most ten times
   a second (`core.rs: FRAME_GAP`).
 - **Long lists build only what shows**: a table of many rows is `Kind::Fill` (`uniform_list`);
   a page of parts of different heights uses `list` with a `ListState` kept in a keyed state, measured
   again only when its lines change (measuring asks for another frame). The Docker / Podman page is
-  one: a stack's head and each of its hosts are lines.
+  one (a stack's head and each of its hosts are lines), and the Hosts cards (a line of as many cards
+  as fit the width).
 - **`TELEPAD_PERF=1`** prints, once a second on stderr, the frames drawn, their time and which pages
-  were built and how long they took. `cargo test --release -p telepad-gui perf -- --ignored
+  were built and how long they took; `TELEPAD_PERF=2` every frame. `cargo test --release -p telepad-gui perf -- --ignored
   --nocapture` times a redraw with 60 made-up hosts and 600 containers; `tests_perf.rs` also counts
   which pages a change builds.
 - **Linux.** Without hardware Vulkan (virtual machines) `main` starts Telepad again on X11

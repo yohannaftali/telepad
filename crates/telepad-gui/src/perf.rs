@@ -1,6 +1,6 @@
 //! `TELEPAD_PERF=1` (#296): once a second, on stderr, how many frames were
-//! drawn, how long they took and which pages were built again. Costs nothing
-//! when it is off.
+//! drawn, how long they took and which pages were built again; `2`: every
+//! frame. Costs nothing when it is off.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -9,9 +9,18 @@ use std::time::{Duration, Instant};
 
 use telepad_app::workspace::Win;
 
+fn level() -> u8 {
+    static LEVEL: OnceLock<u8> = OnceLock::new();
+    *LEVEL.get_or_init(|| {
+        std::env::var("TELEPAD_PERF")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(0)
+    })
+}
+
 fn on() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("TELEPAD_PERF").is_some_and(|v| v != "0"))
+    level() > 0
 }
 
 #[derive(Default)]
@@ -37,6 +46,9 @@ pub fn page_drawn(win: Win) {
     #[cfg(test)]
     COUNT.with(|c| *c.borrow_mut().entry(format!("{win:?}")).or_default() += 1);
     if on() {
+        if level() >= 2 {
+            eprintln!("telepad frame: built {win:?}");
+        }
         STATS.with(|s| *s.borrow_mut().pages.entry(format!("{win:?}")).or_default() += 1);
     }
 }
@@ -71,6 +83,9 @@ pub fn frame_end() {
         let now = Instant::now();
         if let Some(t) = s.frame.take() {
             let took = now - t;
+            if level() >= 2 {
+                eprintln!("telepad frame: {:.1} ms", took.as_secs_f64() * 1000.0);
+            }
             s.frames += 1;
             s.total += took;
             s.longest = s.longest.max(took);
