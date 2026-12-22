@@ -469,7 +469,7 @@ OS password store (Windows Credential Manager, macOS Keychain, Linux Secret Serv
 
 | Column / control | What it shows / does |
 |---|---|
-| **Add Portainer…** | Name (one line, up to 64 characters, unique ignoring case), **Host** (hosts that run a `portainer/portainer` container are listed first with their published port, e.g. *web1 · Portainer on 9443 (https)*), **Port** on that host, **HTTPS** and the **API token** (hidden as you type). **Test** reads it with these settings without saving; **Save** stores it (a new Portainer needs a token) |
+| **Add Portainer…** | Name (one line, up to 64 characters, unique ignoring case), **Host** (hosts that run a `portainer/portainer` container are listed first with their published port, e.g. *web1 · Portainer on 9443 (https)*), **Port** on that host, **HTTPS** and the **API token** (hidden as you type). **Test** reads it with these settings without saving; **Save** stores it (a new Portainer needs a token; *Saving…* while the token goes to the password store, the window stays usable) |
 | **Refresh all** | Reads every Portainer again |
 | Name, Host, Port | As registered (port with http / https) |
 | Version, Environments, Stacks | From the last good read |
@@ -1460,7 +1460,8 @@ RDP** in their right-click menu too.
 Windows the section has **Password** fields and **Save in Credential Manager**: Windows
 keeps it as `TERMSRV/<address>` for the user (`DOMAIN\user`), exactly where Remote
 Desktop's own *Remember me* puts it, so **Open RDP** logs in without asking. The section
-shows whether one is saved; **Forget** removes it. Telepad never reads it back. On macOS
+shows whether one is saved (*checking…* while Windows answers, *saving…* after a click, the buttons
+wait meanwhile); **Forget** removes it. Telepad never reads it back. On macOS
 and Linux the client asks and keeps it in its own keychain.
 
 When an SSH check fails, the error says whether the host still answers ping or has its SSH

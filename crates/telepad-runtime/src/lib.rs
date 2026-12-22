@@ -11,6 +11,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+mod vault;
+
 use telepad_app::db::{DbEffect, DbId, DbJob, DbMsg};
 use telepad_app::editor::{EdMsg, Load};
 use telepad_app::files::{FileOp, FmEffect, FmId, FmMsg, Mode, Side};
@@ -19,7 +21,7 @@ use telepad_app::{Effect, Msg, PingJob, State};
 use telepad_core::authorized_keys;
 use telepad_core::collector::{self, Collector, Reach, SshSettings, reach};
 use telepad_core::db::client::{CancelSlot, Session};
-use telepad_core::db::{detect, secret, tunnel};
+use telepad_core::db::{detect, tunnel};
 use telepad_core::history;
 use telepad_core::prefs::{self, Prefs, WorkspacePrefs};
 use telepad_core::store;
@@ -72,6 +74,8 @@ pub struct Runtime {
     sec_cancel: Arc<Mutex<std::collections::BTreeSet<u64>>>,
     /// Effects run so far: a tick that ran none changed nothing (#296).
     ran: u64,
+    /// The OS password store, used only from worker threads (#299).
+    vault: Arc<dyn vault::Vault>,
 }
 
 /// Security jobs running at once (#237, #238, #240).
@@ -628,6 +632,7 @@ impl Runtime {
             sec_slots: Arc::new((Mutex::new(SEC_JOBS), std::sync::Condvar::new())),
             sec_cancel: Arc::new(Mutex::new(Default::default())),
             ran: 0,
+            vault: Arc::new(vault::OsVault),
         };
         match open_workspace(cli_config, cli_db) {
             Ok(ws) => {
@@ -908,32 +913,47 @@ impl Runtime {
                 ));
                 Some(Msg::RdpSaved(r))
             }
-            Effect::RdpCredCheck { address } => Some(Msg::RdpCredState {
-                saved: platform::rdp_credential_saved(&address),
-                address,
-                result: Ok(String::new()),
-            }),
+            // Windows Credential Manager, off the UI thread (#299).
+            Effect::RdpCredCheck { address } => {
+                let v = self.vault.clone();
+                self.background(move || Msg::RdpCredState {
+                    saved: v.rdp_saved(&address),
+                    address,
+                    result: Ok(String::new()),
+                });
+                None
+            }
             Effect::RdpCredSave {
                 address,
                 user,
                 password,
             } => {
-                let r = platform::save_rdp_credential(&address, &user, password.expose())
-                    .map(|()| format!("Saved in Windows Credential Manager for {user}"));
-                Some(Msg::RdpCredState {
-                    saved: platform::rdp_credential_saved(&address),
-                    address,
-                    result: r,
-                })
+                let v = self.vault.clone();
+                self.background(move || {
+                    let r = v
+                        .rdp_save(&address, &user, password.expose())
+                        .map(|()| format!("Saved in Windows Credential Manager for {user}"));
+                    Msg::RdpCredState {
+                        saved: v.rdp_saved(&address),
+                        address,
+                        result: r,
+                    }
+                });
+                None
             }
             Effect::RdpCredForget { address } => {
-                let r = platform::forget_rdp_credential(&address)
-                    .map(|()| "Removed from Windows Credential Manager".to_string());
-                Some(Msg::RdpCredState {
-                    saved: platform::rdp_credential_saved(&address),
-                    address,
-                    result: r,
-                })
+                let v = self.vault.clone();
+                self.background(move || {
+                    let r = v
+                        .rdp_forget(&address)
+                        .map(|()| "Removed from Windows Credential Manager".to_string());
+                    Msg::RdpCredState {
+                        saved: v.rdp_saved(&address),
+                        address,
+                        result: r,
+                    }
+                });
+                None
             }
             Effect::PickRdpFile => {
                 let path = rfd::FileDialog::new()
@@ -2742,10 +2762,11 @@ impl Runtime {
                     .as_ref()
                     .and_then(|ws| ws.store.db_profile(&key).ok().flatten());
                 let want = profile.as_ref().is_some_and(|p| p.save_password);
+                let v = self.vault.clone();
                 self.background(move || {
-                    let store = secret::available();
+                    let store = v.available();
                     let saved_password =
-                        want && store.is_ok() && matches!(secret::load(&key), Ok(Some(_)));
+                        want && store.is_ok() && matches!(v.db_load(&key), Ok(Some(_)));
                     Msg::Db(DbMsg::Loaded {
                         id,
                         profile,
@@ -2789,14 +2810,14 @@ impl Runtime {
                     old.stop.store(true, Ordering::Relaxed);
                     cancel(&old.cancel);
                 }
-                let (tx, win) = (self.tx.clone(), self.win.clone());
+                let (tx, win, v) = (self.tx.clone(), self.win.clone(), self.vault.clone());
                 thread::spawn(move || {
                     let send = |m: Msg| {
                         let _ = tx.send(m);
                         win.repaint();
                     };
                     if use_saved_password {
-                        match secret::load(&profile.key) {
+                        match v.db_load(&profile.key) {
                             Ok(Some(p)) => login.password = p,
                             Ok(None) => {}
                             Err(e) => {
@@ -2819,12 +2840,12 @@ impl Runtime {
                         };
                     if profile.save_password {
                         if !password.is_empty()
-                            && let Err(e) = secret::save(&profile.key, &password)
+                            && let Err(e) = v.db_save(&profile.key, &password)
                         {
                             send(Msg::Notice(format!("Password not saved: {e}")));
                         }
                     } else {
-                        let _ = secret::forget(&profile.key);
+                        let _ = v.db_forget(&profile.key);
                     }
                     send(Msg::Db(DbMsg::Connected {
                         id,
@@ -3051,9 +3072,10 @@ impl Runtime {
                 .map(|e| Msg::Notice(format!("Cannot save the database connection: {e}"))),
             DbEffect::Forget { id, key } => {
                 let removed = self.with_store(|s| s.delete_db_profile(&key));
+                let v = self.vault.clone();
                 self.background(move || {
-                    let result = removed.and_then(|()| match secret::available() {
-                        Ok(()) => secret::forget(&key),
+                    let result = removed.and_then(|()| match v.available() {
+                        Ok(()) => v.db_forget(&key),
                         Err(_) => Ok(()),
                     });
                     Msg::Db(DbMsg::Forgotten { id, result })
@@ -3230,39 +3252,31 @@ impl Runtime {
         match e {
             PtEffect::Save { old, p, token } => {
                 let ws = self.ws.as_mut()?;
-                let mut r = ws
+                let saved = ws
                     .store
                     .save_portainer(old.as_deref(), &p)
                     .map_err(|e| e.to_string());
-                if r.is_ok() {
-                    // A rename moves the saved token along (names differing
-                    // only in case share one entry).
-                    let renamed = old.as_deref().filter(|o| !o.eq_ignore_ascii_case(&p.name));
-                    let stored = match (&token, renamed) {
-                        (Some(t), Some(o)) => {
-                            pc::save_token(&p.name, t).and_then(|()| pc::forget_token(o))
-                        }
-                        (Some(t), None) => pc::save_token(&p.name, t),
-                        (None, Some(o)) => pc::load_token(o).and_then(|t| match t {
-                            Some(t) => {
-                                pc::save_token(&p.name, &t).and_then(|()| pc::forget_token(o))
-                            }
-                            None => Ok(()),
-                        }),
-                        (None, None) => Ok(()),
-                    };
-                    r = stored.map_err(|e| format!("Saved, but the token was not stored: {e}"));
-                }
-                Some(Msg::Portainer(PtMsg::Saved(r)))
+                // The token moves in the password store off the UI thread (#299).
+                let v = self.vault.clone();
+                self.background(move || {
+                    let r = saved.and_then(|()| {
+                        let renamed = old.as_deref().filter(|o| !o.eq_ignore_ascii_case(&p.name));
+                        vault::move_token(&*v, &p.name, token.as_ref(), renamed)
+                            .map_err(|e| format!("Saved, but the token was not stored: {e}"))
+                    });
+                    Msg::Portainer(PtMsg::Saved(r))
+                });
+                None
             }
             PtEffect::Delete(name) => {
                 let ws = self.ws.as_mut()?;
-                let r = ws
-                    .store
-                    .delete_portainer(&name)
-                    .map_err(|e| e.to_string())
-                    .and_then(|()| pc::forget_token(&name));
-                Some(Msg::Portainer(PtMsg::Saved(r)))
+                let removed = ws.store.delete_portainer(&name).map_err(|e| e.to_string());
+                let v = self.vault.clone();
+                self.background(move || {
+                    let r = removed.and_then(|()| v.token_forget(&name));
+                    Msg::Portainer(PtMsg::Saved(r))
+                });
+                None
             }
             PtEffect::PickEnvFile { editor } => {
                 // A native file dialog: the one blocking call allowed here.
@@ -3299,8 +3313,9 @@ impl Runtime {
             }
             PtEffect::Read { p, host, accept } => {
                 let s = self.ssh.clone()?;
+                let v = self.vault.clone();
                 self.background(move || {
-                    let result = match pc::load_token(&p.name) {
+                    let result = match v.token_load(&p.name) {
                         Ok(Some(t)) => pc::read(&s, &host, &p, &t, accept.as_deref()),
                         Ok(None) => Err(pc::ReadError::NoToken),
                         Err(e) => Err(pc::ReadError::Other(format!("password store: {e}"))),
@@ -3319,8 +3334,9 @@ impl Runtime {
                 stack,
             } => {
                 let s = self.ssh.clone()?;
+                let v = self.vault.clone();
                 self.background(move || {
-                    let result = token_conn(&s, &host, &p)
+                    let result = token_conn(&*v, &s, &host, &p)
                         .and_then(|c| c.stack_containers(&stack))
                         .map_err(|e| e.to_string());
                     Msg::Portainer(PtMsg::StackContainers { editor, result })
@@ -3334,8 +3350,9 @@ impl Runtime {
                 stack,
             } => {
                 let s = self.ssh.clone()?;
+                let v = self.vault.clone();
                 self.background(move || {
-                    let result = token_conn(&s, &host, &p).and_then(|c| c.stack(stack));
+                    let result = token_conn(&*v, &s, &host, &p).and_then(|c| c.stack(stack));
                     Msg::Portainer(PtMsg::StackLoaded {
                         editor,
                         result: Box::new(result),
@@ -3351,10 +3368,11 @@ impl Runtime {
                 title,
             } => {
                 let s = self.ssh.clone()?;
+                let v = self.vault.clone();
                 let log = self.history.as_ref().map(|(tx, _)| tx.clone());
                 self.background(move || {
                     let started = std::time::Instant::now();
-                    let result = token_conn(&s, &host, &p)
+                    let result = token_conn(&*v, &s, &host, &p)
                         .and_then(|c| c.act(&act))
                         .map_err(|e| e.to_string());
                     let (method, path) = act.request();
@@ -3385,11 +3403,12 @@ impl Runtime {
                 summary,
             } => {
                 let s = self.ssh.clone()?;
+                let v = self.vault.clone();
                 let log = self.history.as_ref().map(|(tx, _)| tx.clone());
                 self.background(move || {
                     let started = std::time::Instant::now();
                     let result =
-                        token_conn(&s, &host, &p).and_then(|c| c.update_stack(&upd, expect));
+                        token_conn(&*v, &s, &host, &p).and_then(|c| c.update_stack(&upd, expect));
                     // A stack changed meanwhile sent nothing: not logged.
                     if !matches!(result, Err(pc::ReadError::Changed)) {
                         let r = result.clone().map_err(|e| e.to_string());
@@ -3408,10 +3427,11 @@ impl Runtime {
             }
             PtEffect::Test { p, host, token } => {
                 let s = self.ssh.clone()?;
+                let v = self.vault.clone();
                 self.background(move || {
                     let token = match token {
                         Some(t) => Ok(Some(t)),
-                        None => pc::load_token(&p.name),
+                        None => v.token_load(&p.name),
                     };
                     let r = match token {
                         Ok(Some(t)) => match pc::read(&s, &host, &p, &t, None) {
@@ -3992,12 +4012,13 @@ fn export(ws: &Workspace, path: &Path) -> Result<usize, String> {
 
 /// A connection to a Portainer with its saved token (#173).
 fn token_conn(
+    v: &dyn vault::Vault,
     s: &telepad_core::collector::SshSettings,
     host: &telepad_core::config::HostEntry,
     p: &telepad_core::portainer::Portainer,
 ) -> Result<telepad_core::portainer::Conn, telepad_core::portainer::ReadError> {
     use telepad_core::portainer as pc;
-    let token = match pc::load_token(&p.name) {
+    let token = match v.token_load(&p.name) {
         Ok(Some(t)) => t,
         Ok(None) => return Err(pc::ReadError::NoToken),
         Err(e) => return Err(pc::ReadError::Other(format!("password store: {e}"))),
@@ -4165,6 +4186,124 @@ mod tests {
             let v = f.pane(side).sorted(true, "");
             v.iter().map(|e| e.name.as_str()).collect()
         }
+    }
+
+    /// A password store that answers slowly (a locked keyring) and notes the
+    /// thread each call came from.
+    struct SlowVault {
+        threads: std::sync::Mutex<Vec<thread::ThreadId>>,
+    }
+
+    impl SlowVault {
+        fn wait(&self) {
+            if let Ok(mut t) = self.threads.lock() {
+                t.push(thread::current().id());
+            }
+            thread::sleep(Duration::from_millis(400));
+        }
+    }
+
+    impl vault::Vault for SlowVault {
+        fn available(&self) -> Result<(), String> {
+            self.wait();
+            Ok(())
+        }
+        fn db_load(&self, _: &str) -> Result<Option<telepad_core::db::Secret>, String> {
+            self.wait();
+            Ok(None)
+        }
+        fn db_save(&self, _: &str, _: &telepad_core::db::Secret) -> Result<(), String> {
+            self.wait();
+            Ok(())
+        }
+        fn db_forget(&self, _: &str) -> Result<(), String> {
+            self.wait();
+            Ok(())
+        }
+        fn token_load(&self, _: &str) -> Result<Option<telepad_core::db::Secret>, String> {
+            self.wait();
+            Ok(None)
+        }
+        fn token_save(&self, _: &str, _: &telepad_core::db::Secret) -> Result<(), String> {
+            self.wait();
+            Ok(())
+        }
+        fn token_forget(&self, _: &str) -> Result<(), String> {
+            self.wait();
+            Ok(())
+        }
+        fn rdp_saved(&self, _: &str) -> bool {
+            self.wait();
+            true
+        }
+        fn rdp_save(&self, _: &str, _: &str, _: &str) -> Result<(), String> {
+            self.wait();
+            Ok(())
+        }
+        fn rdp_forget(&self, _: &str) -> Result<(), String> {
+            self.wait();
+            Ok(())
+        }
+    }
+
+    /// #299: the password store is never asked on the UI thread; the answers
+    /// come back as messages.
+    #[test]
+    fn the_password_store_is_asked_off_the_ui_thread() {
+        use telepad_app::portainer::{PtEffect, PtMsg};
+        let config = std::env::temp_dir().join(format!("telepad-vault-{}", std::process::id()));
+        std::fs::write(&config, "").unwrap();
+        let mut rig = Rig::new(&config.display().to_string(), "vault");
+        let slow = Arc::new(SlowVault {
+            threads: Default::default(),
+        });
+        rig.rt.vault = slow.clone();
+        let effects = [
+            Effect::RdpCredCheck {
+                address: "192.0.2.10".into(),
+            },
+            Effect::RdpCredSave {
+                address: "192.0.2.10".into(),
+                user: "admin".into(),
+                password: telepad_core::db::Secret::new("x"),
+            },
+            Effect::RdpCredForget {
+                address: "192.0.2.10".into(),
+            },
+            Effect::Db(DbEffect::Forget {
+                id: 1,
+                key: "made-up".into(),
+            }),
+            Effect::Portainer(PtEffect::Delete("made-up".into())),
+        ];
+        let start = Instant::now();
+        for e in effects {
+            assert!(rig.rt.run(e).is_none(), "answered later, not at once");
+        }
+        assert!(
+            start.elapsed() < Duration::from_millis(300),
+            "the UI thread waited {:?}",
+            start.elapsed()
+        );
+        let mut answers = Vec::new();
+        while answers.len() < 5 {
+            match rig.rt.rx.recv_timeout(Duration::from_secs(10)) {
+                Ok(
+                    m @ (Msg::RdpCredState { .. }
+                    | Msg::Db(DbMsg::Forgotten { .. })
+                    | Msg::Portainer(PtMsg::Saved(_))),
+                ) => answers.push(m),
+                Ok(_) => {}
+                Err(e) => panic!("only {} answers: {e}", answers.len()),
+            }
+        }
+        let me = thread::current().id();
+        let threads = slow.threads.lock().unwrap();
+        assert!(!threads.is_empty());
+        assert!(threads.iter().all(|t| *t != me), "asked on the UI thread");
+        drop(threads);
+        let _ = std::fs::remove_file(&config);
+        let _ = std::fs::remove_dir_all(&rig.dir);
     }
 
     /// Against the lab hosts of `TELEPAD_TEST_SSH` / `TELEPAD_TEST_SSH2`

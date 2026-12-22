@@ -207,6 +207,10 @@ fn the_rdp_password_goes_to_the_credential_manager_never_into_telepad() {
         ed.rdp_cred_pass.is_empty() && ed.rdp_cred_pass2.is_empty(),
         "fields cleared"
     );
+    // The answer comes from a worker thread (#299): until then Save and Forget
+    // wait.
+    assert!(ed.rdp_cred_busy);
+    assert!(send(&mut s, Msg::EditorRdpCredForget).is_empty());
     send(
         &mut s,
         Msg::RdpCredState {
@@ -216,6 +220,7 @@ fn the_rdp_password_goes_to_the_credential_manager_never_into_telepad() {
         },
     );
     assert_eq!(s.drafts.editor.as_ref().unwrap().rdp_cred_saved, Some(true));
+    assert!(!s.drafts.editor.as_ref().unwrap().rdp_cred_busy);
     let fx = send(&mut s, Msg::EditorRdpCredForget);
     assert!(matches!(&fx[..], [Effect::RdpCredForget { address }] if address == "198.51.100.7"));
 }
