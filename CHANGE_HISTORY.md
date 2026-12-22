@@ -2,6 +2,9 @@
 
 Newest first.
 
+## [2026-12-22] — #300 tested and merged
+- Pull request #307; every criterion passed (tester found two more text checks in the runtime, fixed with `SftpError` / `Sftp::alive`); CI green on Windows, Ubuntu, macOS, db-live, files-live.
+
 ## [2026-12-22] — refactor(core): typed errors instead of matching error text (#300)
 - `telepad-core/src/files/error.rs`: `FileError` (`Cancelled`, `NeedPassword`, `WrongPassword`, `Other`; `after(cancel, text)` decides "cancelled" by the flag). `transfer::plan`, `transfer::Event::Done`, `between::run` events and `archive::extract` return it; app `FmMsg::Planned` / `Finished` / `ArchiveDone` carry it and match variants (`NEED_PASSWORD` / `WRONG_PASSWORD` constants gone).
 - `db::JobError` (`NoFile`, `Cancelled`, `Other`) for `DbMsg::Exported` / `Dumped` (`dump::run` decides "cancelled" by its stop flag) instead of the texts "cancelled-dialog" / "cancelled".
