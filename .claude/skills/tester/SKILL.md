@@ -186,8 +186,11 @@ use the manual path. Don't burn the session on retries.
    - **keyboard only**: Enter submits, Esc closes, arrows / Home / End move
      in lists, Tab reaches every control, a dialog takes and gives back focus;
    - **light and dark** theme: text readable, nothing invisible;
-   - **narrow window** (~900 px wide): nothing overlaps or is cut without a
-     way to see it;
+   - **narrow window** (~900 px wide) and an inner window at its minimum
+     size: nothing overlaps or is cut without a way to see it, tables shrink
+     or scroll, dialogs keep their buttons on screen;
+   - **display scale** 100 % and 200 % (or the window moved between two
+     monitors): sharp, nothing clipped or too small to click;
    - **names**: icon-only buttons have a tooltip and an accessible name (UI
      Automation finds them by name);
    - **risky actions** are coloured and ask first, naming exactly what will

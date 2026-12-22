@@ -50,6 +50,8 @@ and add a **UI/UX** section (EN/ID) with acceptance criteria for:
 - keys and focus (Enter / Esc / arrows / Tab, focus in dialogs), hover / disabled feedback;
 - the project's components and theme tokens in light and dark, no colour literals;
 - accessible names and status not by colour alone; text overflow in narrow windows;
+- DPI (sharp and usable at 100 / 150 / 200 %, across monitors) and responsive layout (minimum window
+  sizes, dialogs that fit, tables that shrink / scroll / switch to a compact mode);
 - risky actions coloured and confirmed; the user manual updated with screenshots from demo data.
 
 Where `AGENTS.md` and its owner decisions disagree with the skill, follow `AGENTS.md`.

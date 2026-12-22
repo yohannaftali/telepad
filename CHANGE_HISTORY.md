@@ -2,6 +2,10 @@
 
 Newest first.
 
+## [2026-12-22] — gpui-ux: DPI awareness, responsive windows and tables
+- `.claude/skills/gpui-ux/SKILL.md`: new standards 2 (DPI: logical pixels, rem-based text measuring, crisp icons, per-monitor awareness, checks at 100 / 150 / 200 %) and 3 (responsive: layout by measured width, minimum window sizes, dialogs that fit and scroll, tables with content widths that shrink / scroll / turn compact, wrapping toolbars, pane minimums); High severity for scale or size failures. `references/telepad.md`: how Telepad does it (`desk::fit`, `fill_widths`, `pager::NARROW`, cards per line) and the known gaps (#297, Hosts OS column).
+- Planner's UI criteria, coder's Build step and tester's window checklist name DPI and responsive layout.
+
 ## [2026-12-22] — gpui-ux: semantic colours only, hex values only in the theme
 - `.claude/skills/gpui-ux/SKILL.md`: hex values live only in the theme / palette / scheme files; the app names colours by role (success, warning, danger, info, accent, muted, surface, border, text…), never by hue or value; a hue-named palette is a finding; new roles get light and dark values. Audit severity for colour findings.
 - `references/telepad.md`: `Palette` hue names mapped to roles until #301 renames them.

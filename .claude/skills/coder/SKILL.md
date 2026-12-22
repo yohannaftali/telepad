@@ -50,8 +50,8 @@ window shows or how it is used, comply with it without waiting for the user to a
 - **Step 1:** read it (and its `references/<project>.md`) with `AGENTS.md`; the project's components,
   tokens, keymap and decisions win over its generic examples.
 - **Step 6 (implement):** build in its Build mode: the project's components and theme tokens (light and
-  dark), all 4 states (loading, empty, error, populated), hover / focus / disabled feedback, keys and
-  focus, accessible names, overflow safety, risky actions coloured and confirmed.
+  dark), all 4 states (loading, empty, error, populated), DPI-aware and responsive layout (windows,
+  dialogs, tables), hover / focus / disabled feedback, keys and focus, accessible names, overflow safety, risky actions coloured and confirmed.
 - **Before the hand-off to `tester`:** invoke `gpui-ux` in diff audit mode (Skill tool,
   `skill: "gpui-ux"`, `args: "audit diff"`) on the changed UI files, next to the `architects` review. Fix
   High findings inside the issue's scope first; list the rest in the report; file out-of-scope ones

@@ -47,6 +47,22 @@ maps the skill's standards to them.
 | Spinner / fan | `turn::Spinner`, `turn::Fan` |
 | Icons | `icons::*` (Phosphor glyphs) and `icons::label(icon, text)`; never icons from elsewhere |
 
+## DPI and responsive layout
+
+- DPI: GPUI scales logical `px(…)` by the window's scale factor (the owner works on a 5K monitor at 200 %
+  beside a 100 % one). Table text widths are measured with the text system at `window.rem_size()`
+  (`table.rs: Grid::measure`); keep it that way. Check that `telepad.exe` declares per-monitor v2 DPI
+  awareness (GPUI's Windows platform / `build.rs`) when touching the manifest.
+- Inner windows: `desk.rs: fit` keeps them at least 320 × 200, inside the workspace and with the title bar
+  reachable; snap layouts and Arrange (`tile_rects`, `stack_rects`) size them to the workspace.
+- Tables: `crate::table` samples up to 300 rows for column widths (`fill_widths`: wanted / least widths,
+  `Col::keep()` for names, `.grow()` columns take the rest, short columns fill), user-dragged widths are
+  kept, cut cells show a tooltip, sideways scroll when the sum is wider. Pagers switch to continuous mode
+  below `pager::NARROW` (768 px, #152). Hosts cards: as many per line as fit the measured width.
+- Known gaps: #297 (a file window in a small Telepad window gets no list height and its status row
+  overlaps the panel tabs); the Hosts table's OS column cuts error texts to a few letters in a narrow
+  window.
+
 ## States
 
 - Model fields carry them: `loading`, `error`, `updated`, `busy`. Pages say *why* something is empty:
