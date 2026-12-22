@@ -123,11 +123,15 @@ fn main() -> ExitCode {
     if hunt && aliases.iter().any(|a| a == "all") {
         aliases.clear();
     }
-    let hosts: Vec<_> = match ws.store.hosts() {
-        Ok(h) => h
-            .into_iter()
-            .filter(|h| !h.unmonitored || !aliases.is_empty())
-            .collect(),
+    let hosts: Vec<_> = match ws.store.checked_hosts() {
+        Ok((h, refused)) => {
+            if !refused.is_empty() {
+                eprintln!("left out, their name is not a valid alias: {refused:?}");
+            }
+            h.into_iter()
+                .filter(|h| !h.unmonitored || !aliases.is_empty())
+                .collect()
+        }
         Err(e) => {
             eprintln!("{e}");
             return ExitCode::from(2);

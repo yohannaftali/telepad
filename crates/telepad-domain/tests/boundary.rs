@@ -3,13 +3,17 @@
 
 use std::path::Path;
 
-const NOT_IN_CODE: [&str; 6] = [
+const NOT_IN_CODE: [&str; 10] = [
     "std::fs",
     "std::process",
     "std::net::Tcp",
     "std::net::Udp",
     "std::env::var",
     "SystemTime::now",
+    "Instant::now",
+    ".canonicalize()",
+    ".exists()",
+    "current_dir()",
 ];
 
 /// The libraries the two crates may name; all of them only compute.
