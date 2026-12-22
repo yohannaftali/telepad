@@ -183,7 +183,7 @@ impl SshSettings {
         {
             a.extend(["-i".into(), id.display().to_string()]);
         }
-        a.push(host.alias.clone());
+        a.push(host.alias.to_string());
         a
     }
 }
@@ -348,11 +348,11 @@ fn run(
 /// connection". Up when either answers (Windows Server blocks ping by default).
 pub fn probe_rdp(host: &HostEntry, timeout: Duration) -> Result<HostReport, ReadError> {
     let target = if host.hostname.is_empty() {
-        &host.alias
+        host.alias.as_str()
     } else {
-        &host.hostname
+        host.hostname.as_str()
     };
-    let ping_target = target.clone();
+    let ping_target = target.to_string();
     let pinger = thread::spawn(move || platform::ping(&ping_target, Duration::from_secs(2)));
     let rdp = tcp_open(target, host.port, timeout);
     let ping_ms = pinger.join().ok().flatten();
@@ -367,7 +367,7 @@ pub fn probe_rdp(host: &HostEntry, timeout: Duration) -> Result<HostReport, Read
         ));
     }
     Ok(HostReport {
-        hostname: target.clone(),
+        hostname: target.to_string(),
         os_type: "Windows".into(),
         os_name: "Windows".into(),
         os_pretty: "Windows (Remote Desktop)".into(),
@@ -519,7 +519,7 @@ impl Collector {
             return;
         };
         for j in new_jobs {
-            if inflight.insert(j.host.alias.clone()) {
+            if inflight.insert(j.host.alias.to_string()) {
                 jobs.push_back(j);
             }
         }
@@ -551,18 +551,18 @@ fn worker(
             }
         };
         let alias = job.host.alias.clone();
-        if tx.send(Update::Started(alias.clone())).is_err() {
+        if tx.send(Update::Started(alias.to_string())).is_err() {
             return;
         }
         notify();
         let t = Instant::now();
         let o = collect(&s, &job.host, job.scope);
         if let Ok(mut f) = q.in_flight.lock() {
-            f.remove(&alias);
+            f.remove(alias.as_str());
         }
         if tx
             .send(Update::Done {
-                alias,
+                alias: alias.to_string(),
                 result: o.result.map(Box::new),
                 scope: o.scope,
                 reach: o.reach,
@@ -582,7 +582,7 @@ mod tests {
 
     #[test]
     fn proxied_hosts_are_not_checked_directly() {
-        let mut h = HostEntry::new("db");
+        let mut h = HostEntry::new("db".parse().unwrap());
         h.hostname = "198.51.100.7".into();
         h.options.push(("ProxyJump".into(), "bastion".into()));
         // No ping, no connect: the answer comes before any network use.
@@ -607,7 +607,7 @@ mod tests {
 
     #[test]
     fn messages_tell_ping_blocked_hosts_apart() {
-        let h = HostEntry::new("web");
+        let h = HostEntry::new("web".parse().unwrap());
         assert!(Reach::Port.up() && Reach::Ping(1.0).up() && !Reach::Silent.up());
         assert_eq!(
             reach_text(Reach::Port, &h),
@@ -733,7 +733,7 @@ mod tests {
             connect_timeout: Duration::from_secs(8),
             total_timeout: Duration::from_secs(40),
         };
-        let a = bmc_setup_args(&s, &HostEntry::new("docker02"));
+        let a = bmc_setup_args(&s, &HostEntry::new("docker02".parse().unwrap()));
         assert_eq!(a[0], "-t");
         let at = a.iter().position(|x| x == "docker02").unwrap();
         assert_eq!(a[at + 1], "echo");
@@ -752,7 +752,7 @@ mod tests {
         let mut s = SshSettings::new(PathBuf::from("cfg"));
         s.fallback_identity = Some(PathBuf::from("key"));
         let mut h = HostEntry {
-            alias: "nas01".into(),
+            alias: "nas01".parse().unwrap(),
             ..Default::default()
         };
         let a = s.args(&h, true);
@@ -824,7 +824,7 @@ mod tests {
 
     #[test]
     fn a_silent_host_is_unreachable_whatever_ssh_said() {
-        let h = HostEntry::new("web01");
+        let h = HostEntry::new("web01".parse().unwrap());
         let e = || ssh_error("ssh: connect: Connection timed out", Some(255));
         let silent = e().after(Reach::Silent, &h);
         assert_eq!(silent.kind, ReadErrorKind::Unreachable);

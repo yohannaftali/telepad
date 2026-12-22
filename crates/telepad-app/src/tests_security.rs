@@ -2,11 +2,11 @@
 
 use std::time::{Duration, Instant};
 
-use telepad_core::collector::{Reach, Scope, Update};
-use telepad_core::config::{Access, HostEntry};
-use telepad_core::model::HostReport;
-use telepad_core::security::ioc::IocKind;
-use telepad_core::security::{Settings, Severity, Stored};
+use telepad_domain::collector::{Reach, Scope, Update};
+use telepad_domain::config::{Access, HostEntry};
+use telepad_domain::model::HostReport;
+use telepad_domain::security::ioc::IocKind;
+use telepad_domain::security::{Settings, Severity, Stored};
 
 use crate::security::{Job, ScEffect, ScMsg, SecTab};
 use crate::*;
@@ -15,7 +15,7 @@ fn host(id: i64, alias: &str) -> HostEntry {
     HostEntry {
         id: Some(id),
         hostname: format!("192.0.2.{id}"),
-        ..HostEntry::new(alias)
+        ..HostEntry::new(alias.parse().unwrap())
     }
 }
 
@@ -24,6 +24,7 @@ fn state(hosts: Vec<HostEntry>, now: Instant) -> State {
     update(
         &mut s,
         Msg::HostsLoaded {
+            refused: vec![],
             hosts: Ok(hosts),
             ssh_config_error: None,
         },
@@ -75,7 +76,7 @@ fn report(queue: u32, with_slow: bool) -> HostReport {
         LIVE.replace("COUNT", &queue.to_string()),
         if with_slow { SLOW } else { "" }
     );
-    telepad_core::parse::parse_report(&text)
+    telepad_domain::parse::parse_report(&text, |_| None)
 }
 
 fn collect(s: &mut State, alias: &str, r: HostReport, scope: Scope, now: Instant) -> Vec<Effect> {
@@ -137,11 +138,9 @@ fn a_read_produces_findings_and_a_flag_that_accepting_removes() {
         e.iter()
             .any(|x| matches!(x, ScEffect::SaveAccept(a) if a.note == "known build tool"))
     );
-    assert!(
-        e.iter().any(
-            |x| matches!(x, ScEffect::Log(l) if l.kind == telepad_core::history::Kind::Security)
-        )
-    );
+    assert!(e.iter().any(
+        |x| matches!(x, ScEffect::Log(l) if l.kind == telepad_domain::history::Kind::Security)
+    ));
     assert!(
         crate::security::flag(&s.model, "web-01").is_none(),
         "accepted Fail no longer flags"
@@ -193,7 +192,7 @@ fn approve_all_then_new_items_fail_until_approved() {
     // A new crontab line arrives with the next slow read.
     let mut r = report(3, true);
     r.sec_slow.as_mut().unwrap().startup.push(
-        telepad_core::security::baseline::Entry::parse(
+        telepad_domain::security::baseline::Entry::parse(
             "L|cron|/etc/cron.d/backup|*/5 * * * * root /usr/local/bin/sync",
         )
         .unwrap(),
@@ -389,10 +388,10 @@ fn iocs_are_validated_imported_and_matched_against_connections() {
     let fx = sec(
         &mut s,
         ScMsg::IocPicked(Ok((
-            telepad_core::security::ioc::Imported {
+            telepad_domain::security::ioc::Imported {
                 iocs: ["192.0.2.66", "192.0.2.67"]
                     .iter()
-                    .map(|v| telepad_core::security::ioc::Ioc {
+                    .map(|v| telepad_domain::security::ioc::Ioc {
                         kind: IocKind::Ip,
                         value: v.to_string(),
                         source: "feed.txt".into(),
@@ -439,7 +438,7 @@ fn a_hunt_searches_ssh_hosts_collects_hits_and_can_be_cancelled() {
         "no IOCs yet"
     );
     s.model.security.iocs =
-        vec![telepad_core::security::ioc::Ioc::new(IocKind::Name, "zz.jsp").unwrap()];
+        vec![telepad_domain::security::ioc::Ioc::new(IocKind::Name, "zz.jsp").unwrap()];
     let all = crate::security::hunt_hosts(&s.model, &s.drafts.security);
     assert_eq!(all, vec!["web-01".to_string(), "db-01".to_string()]);
     let fx = sec(&mut s, ScMsg::HuntStart(all), now);
@@ -451,7 +450,7 @@ fn a_hunt_searches_ssh_hosts_collects_hits_and_can_be_cancelled() {
                 job: Job::Hunt,
                 data,
                 ..
-            } => Some((host.alias.clone(), data.clone())),
+            } => Some((host.alias.to_string(), data.clone())),
             _ => None,
         })
         .collect();
@@ -502,6 +501,7 @@ fn helper_setup_opens_a_terminal_and_renames_carry_security_state() {
     let fx = update(
         &mut s,
         Msg::HostsLoaded {
+            refused: vec![],
             hosts: Ok(vec![host(1, "web-02")]),
             ssh_config_error: None,
         },
@@ -521,14 +521,29 @@ fn rules_are_kept_and_what_is_wrong_with_the_local_file_is_shown() {
         &mut s,
         ScMsg::Loaded {
             stored: Ok(Stored::default()),
-            rules: telepad_core::security::profiles::merged(None).0,
+            rules: vec![telepad_domain::security::profiles::Rule {
+                id: "monitor".into(),
+                profile: "mailsuite".into(),
+                title: "Monitor".into(),
+                severity: "warn".into(),
+                file: "/opt/*/monitor.conf".into(),
+                template: None,
+                running: None,
+                unsafe_text: "eval".into(),
+                safe: None,
+                regex: false,
+                min_version: None,
+                max_version: None,
+                reference: "https://example.com".into(),
+                source: "shipped".into(),
+            }],
             rules_error: Some("security_rules.toml: rule bad id".into()),
             now: 1,
         },
         now,
     );
     assert!(s.model.security.rules_error.is_some());
-    assert!(!s.model.security.rules.is_empty());
+    assert_eq!(s.model.security.rules[0].id, "monitor");
 }
 
 #[test]
@@ -768,12 +783,13 @@ fn certificate_thresholds_and_host_options_are_checked_and_saved() {
 fn certificate_reads_come_back_from_update_db() {
     let now = Instant::now();
     let mut s = State::default();
-    let read =
-        telepad_core::certs::parse(&telepad_core::security::parse::runs(&certs_output()).remove(0));
-    let loaded = telepad_core::strategy::SecurityLoaded {
+    let read = telepad_domain::certs::parse(
+        &telepad_domain::security::parse::runs(&certs_output()).remove(0),
+    );
+    let loaded = telepad_domain::strategy::SecurityLoaded {
         jobs: vec![(
             "mx-01".into(),
-            telepad_core::security::JobRead::Certs(read),
+            telepad_domain::security::JobRead::Certs(read),
             1_797_200_000,
         )],
         ..Default::default()
@@ -782,6 +798,7 @@ fn certificate_reads_come_back_from_update_db() {
     update(
         &mut s,
         Msg::HostsLoaded {
+            refused: vec![],
             hosts: Ok(vec![host(1, "mx-01")]),
             ssh_config_error: None,
         },

@@ -199,7 +199,7 @@ mod tests {
 
     #[test]
     fn reach_checks_the_ssh_port_of_the_host_name() {
-        let mut h = HostEntry::new("web");
+        let mut h = HostEntry::new("web".parse().unwrap());
         assert_eq!(reach_target(&h), "web");
         assert_eq!(ssh_port(&h), 22);
         h.hostname = "192.0.2.10".into();

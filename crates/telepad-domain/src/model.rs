@@ -443,7 +443,7 @@ pub enum PortainerRole {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum Manager {
-    /// Deployed as a Portainer stack (compose files under /data/compose/<id>).
+    /// Deployed as a Portainer stack (compose files under `/data/compose/<id>`).
     Portainer { stack_id: String },
     /// `docker compose up` run by hand in `dir`.
     Compose { dir: String, files: String },

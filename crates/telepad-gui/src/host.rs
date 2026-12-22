@@ -176,7 +176,7 @@ fn buttons(p: &P<'_>, h: &HostState, i: usize) -> Div {
             .child(
                 p.act("files", Act::Edit, icons::FOLDER, "Open files…")
                     .tooltip("This computer and the host side by side: browse and copy files")
-                    .on_click(p.send(Msg::Files(FmMsg::Open(alias.clone())))),
+                    .on_click(p.send(Msg::Files(FmMsg::Open(alias.to_string())))),
             )
             .child(
                 p.button("copy-ssh", icons::COPY, "Copy ssh command")
@@ -206,7 +206,7 @@ fn buttons(p: &P<'_>, h: &HostState, i: usize) -> Div {
         };
         b = b.child(p.button("pause", glyph, text).tooltip(tip).on_click(p.send(
             Msg::PauseHosts {
-                aliases: vec![alias.clone()],
+                aliases: vec![alias.to_string()],
                 paused: !paused,
             },
         )));
@@ -244,7 +244,7 @@ fn buttons(p: &P<'_>, h: &HostState, i: usize) -> Div {
             .child(
                 p.button("security", icons::SHIELD, &text)
                     .tooltip("This host's security findings")
-                    .on_click(p.send(Msg::Security(ScMsg::OpenHost(alias.clone())))),
+                    .on_click(p.send(Msg::Security(ScMsg::OpenHost(alias.to_string())))),
             )
             .child(
                 p.button("logins", icons::ROWS, "Log info")
@@ -252,7 +252,9 @@ fn buttons(p: &P<'_>, h: &HostState, i: usize) -> Div {
                         "Who logged in over SSH, with which key, from where and when (the host's \
                          systemd journal, read without sudo)",
                     )
-                    .on_click(p.send(Msg::Logins(telepad_app::logins::LgMsg::Open(alias.clone())))),
+                    .on_click(p.send(Msg::Logins(telepad_app::logins::LgMsg::Open(
+                        alias.to_string(),
+                    )))),
             );
     }
     b

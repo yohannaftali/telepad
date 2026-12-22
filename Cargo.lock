@@ -9092,7 +9092,7 @@ dependencies = [
 name = "telepad-app"
 version = "0.11.1"
 dependencies = [
- "telepad-core",
+ "telepad-domain",
 ]
 
 [[package]]

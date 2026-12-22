@@ -401,7 +401,7 @@ fn by_key(p: &P<'_>, k: &KeysDraft) -> Vec<AnyElement> {
         p.m.hosts
             .iter()
             .filter(|h| key_selectable(&h.entry))
-            .map(|h| h.entry.alias.clone())
+            .map(|h| h.entry.alias.to_string())
             .collect();
     let list: Rc<Vec<KeyHolders>> = Rc::new(
         all.into_iter()
@@ -773,12 +773,12 @@ fn host_picker(p: &P<'_>, k: &KeysDraft) -> Vec<AnyElement> {
         let e = &m.hosts[i].entry;
         let id = e.id?;
         let target = if e.hostname.is_empty() {
-            &e.alias
+            e.alias.as_str()
         } else {
-            &e.hostname
+            e.hostname.as_str()
         };
         let who = if e.user.is_empty() {
-            target.clone()
+            target.to_string()
         } else {
             format!("{}@{target}", e.user)
         };
@@ -787,7 +787,7 @@ fn host_picker(p: &P<'_>, k: &KeysDraft) -> Vec<AnyElement> {
             wrap()
                 .child(
                     Checkbox::new(("ak-host", i))
-                        .label(e.alias.clone())
+                        .label(e.alias.to_string())
                         .checked(k.selected.contains(&id) && key_selectable(e))
                         .disabled(locked || !key_selectable(e))
                         .on_click(send_box(Msg::KeysToggle(id))),
@@ -858,7 +858,7 @@ fn all_accounts(p: &P<'_>) -> Vec<AnyElement> {
         };
         let alias = &h.entry.alias;
         for k in &s.keys {
-            let approved = match p.m.security.baselines.get(alias) {
+            let approved = match p.m.security.baselines.get(alias.as_str()) {
                 None => "not yet",
                 Some(b) if b.is_empty() => "not yet",
                 Some(b) if b.diff(&key_item(k)) == Diff::Same => "yes",
@@ -866,7 +866,7 @@ fn all_accounts(p: &P<'_>) -> Vec<AnyElement> {
             };
             no_shell.push(!k.login_shell());
             cells.push(vec![
-                alias.clone(),
+                alias.to_string(),
                 k.user.clone(),
                 k.shell.clone(),
                 k.kind.clone(),

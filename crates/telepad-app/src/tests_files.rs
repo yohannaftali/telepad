@@ -3,10 +3,10 @@
 use std::collections::BTreeSet;
 use std::time::Instant;
 
-use telepad_core::config::HostEntry;
-use telepad_core::files::error::FileError;
-use telepad_core::files::transfer::{Decision, Direction, Event, Item};
-use telepad_core::files::{Entry, Kind, local_join};
+use telepad_domain::config::HostEntry;
+use telepad_domain::files::error::FileError;
+use telepad_domain::files::transfer::{Decision, Direction, Event, Item};
+use telepad_domain::files::{Entry, Kind, local_join};
 
 use crate::files::*;
 use crate::{Effect, Msg, State, update};
@@ -16,10 +16,11 @@ fn state() -> State {
     update(
         &mut s,
         Msg::HostsLoaded {
+            refused: vec![],
             hosts: Ok(vec![HostEntry {
                 id: Some(1),
                 hostname: "192.0.2.10".into(),
-                ..HostEntry::new("web1")
+                ..HostEntry::new("web1".parse().unwrap())
             }]),
             ssh_config_error: None,
         },
@@ -792,7 +793,7 @@ fn rename_of_one_item_keeps_an_unchanged_name() {
 
 #[test]
 fn delete_counts_folders_first_and_reports_per_item_errors() {
-    use telepad_core::files::ops::{Measure, Report};
+    use telepad_domain::files::ops::{Measure, Report};
     let (mut s, id) = opened(Mode::Sftp);
     let side = Side::Local;
     send(
@@ -1088,7 +1089,7 @@ fn row_clicks_select_like_a_file_manager() {
 #[test]
 fn transfer_settings_are_saved_and_used_by_copies() {
     // #131: mode, new and updated only, excluded folders.
-    use telepad_core::files::transfer::{Options, TransferMode};
+    use telepad_domain::files::transfer::{Options, TransferMode};
     let (mut s, id) = opened(Mode::Sftp);
     send(
         &mut s,
@@ -1170,7 +1171,7 @@ fn transfer_settings_are_saved_and_used_by_copies() {
 
 #[test]
 fn synchronize_previews_then_copies_both_ways_and_deletes() {
-    use telepad_core::files::compare::{Gone, SyncDir, SyncPlan, SyncRequest};
+    use telepad_domain::files::compare::{Gone, SyncDir, SyncPlan, SyncRequest};
     let (mut s, id) = opened(Mode::Sftp);
     send(&mut s, FmMsg::SyncOpen(id));
     let v = fs(&s).sync.clone().unwrap();
@@ -1449,7 +1450,7 @@ fn status_row_counts_and_keeps_the_space_of_its_folder() {
         text(&s, &["site"]),
         "2 of 3 items · 1 selected (1 folder not counted)"
     );
-    let space = Some(telepad_core::files::Space { free: 1, total: 2 });
+    let space = Some(telepad_domain::files::Space { free: 1, total: 2 });
     let msg = |path: &str| FmMsg::Space {
         id,
         side,
@@ -1562,7 +1563,7 @@ fn a_path_is_split_into_its_folders() {
 fn favorites_and_visited_folders_are_kept_per_computer() {
     let (mut s, id) = opened(Mode::Sftp);
     let side = Side::Remote;
-    let saved = |fx: &[FmEffect]| -> Vec<(String, telepad_core::files::places::Places)> {
+    let saved = |fx: &[FmEffect]| -> Vec<(String, telepad_domain::files::places::Places)> {
         fx.iter()
             .filter_map(|e| match e {
                 FmEffect::SavePlaces { alias, places } => Some((alias.clone(), places.clone())),
@@ -1571,7 +1572,7 @@ fn favorites_and_visited_folders_are_kept_per_computer() {
             .collect()
     };
     // Opened folders are remembered under the computer they are on.
-    let local = telepad_core::config::LOCAL_ALIAS;
+    let local = telepad_domain::config::LOCAL_ALIAS;
     assert_eq!(s.model.file_places[local].recent, ["/home/me"]);
     assert_eq!(s.model.file_places["web1"].recent, ["/home/ops"]);
     let v = saved(&listed(&mut s, id, side, "/srv", &["www"]));
@@ -1633,9 +1634,10 @@ fn favorites_follow_a_renamed_host_and_not_a_deleted_one() {
     let path = "/srv".to_string();
     send(&mut s, FmMsg::AddFavorite { id, side, path });
     let mut host = s.model.hosts[0].entry.clone();
-    host.alias = "web-renamed".into();
+    host.alias = "web-renamed".parse().unwrap();
     let load = |s: &mut State, hosts| {
         let msg = Msg::HostsLoaded {
+            refused: vec![],
             hosts: Ok(hosts),
             ssh_config_error: None,
         };
@@ -1654,12 +1656,12 @@ fn favorites_follow_a_renamed_host_and_not_a_deleted_one() {
 }
 
 /// The one PlanBetween of these effects: (from, to, job).
-fn planned_job(fx: &[FmEffect]) -> (String, String, telepad_core::files::between::Job) {
+fn planned_job(fx: &[FmEffect]) -> (String, String, telepad_domain::files::between::Job) {
     let v: Vec<_> = fx
         .iter()
         .filter_map(|e| match e {
             FmEffect::PlanBetween { from, to, job, .. } => {
-                Some((from.alias.clone(), to.alias.clone(), job.clone()))
+                Some((from.alias.to_string(), to.alias.to_string(), job.clone()))
             }
             _ => None,
         })
@@ -1672,7 +1674,7 @@ fn planned_job(fx: &[FmEffect]) -> (String, String, telepad_core::files::between
 fn copied_and_cut_items_are_pasted_into_the_folder_shown() {
     let (mut s, id) = opened(Mode::Sftp);
     let (l, r) = (Side::Local, Side::Remote);
-    let local = telepad_core::config::LOCAL_ALIAS;
+    let local = telepad_domain::config::LOCAL_ALIAS;
     assert!(
         send(
             &mut s,
@@ -1772,7 +1774,7 @@ fn a_move_runs_after_its_questions_and_lists_both_folders() {
     send(&mut s, FmMsg::AskAll { id, decision });
     let fx = send(&mut s, FmMsg::AskStart(id));
     assert!(matches!(&fx[..], [FmEffect::RunBetween { decisions, .. }] if decisions.len() == 1));
-    let outcome = telepad_core::files::between::Outcome {
+    let outcome = telepad_domain::files::between::Outcome {
         copied: 1,
         kept: vec!["/home/me/site".into()],
         ..Default::default()
@@ -1824,7 +1826,7 @@ fn moves_inside_one_computer_keep_every_byte_and_folder() {
         &mut s,
         FmMsg::OptionsLoaded {
             id,
-            opts: telepad_core::files::transfer::Options {
+            opts: telepad_domain::files::transfer::Options {
                 newer_only: true,
                 exclude: vec!["logs".into()],
                 ..Default::default()
@@ -1889,9 +1891,10 @@ fn items_move_between_the_windows_of_two_hosts() {
     let host = |n: i64| HostEntry {
         id: Some(n),
         hostname: "192.0.2.10".into(),
-        ..HostEntry::new(&format!("web{n}"))
+        ..HostEntry::new(format!("web{n}").parse().unwrap())
     };
     let msg = Msg::HostsLoaded {
+        refused: vec![],
         hosts: Ok(vec![host(1), host(2)]),
         ssh_config_error: None,
     };
@@ -1962,16 +1965,16 @@ fn items_move_between_the_windows_of_two_hosts() {
     }
 }
 
-fn renamed(from: &str, to: &str) -> telepad_core::files::undo::Change {
-    telepad_core::files::undo::Change::Renamed {
+fn renamed(from: &str, to: &str) -> telepad_domain::files::undo::Change {
+    telepad_domain::files::undo::Change::Renamed {
         from: from.into(),
         to: to.into(),
         as_left: None,
     }
 }
 
-fn report(changes: Vec<telepad_core::files::undo::Change>) -> telepad_core::files::ops::Report {
-    telepad_core::files::ops::Report {
+fn report(changes: Vec<telepad_domain::files::undo::Change>) -> telepad_domain::files::ops::Report {
+    telepad_domain::files::ops::Report {
         done: changes.len(),
         changes,
         ..Default::default()
@@ -2035,7 +2038,7 @@ fn operations_are_undone_and_made_again_by_name() {
 
     // Refused: said why, written down, and not offered again.
     send(&mut s, FmMsg::Undo(id));
-    let result = Ok(telepad_core::files::ops::Report {
+    let result = Ok(telepad_domain::files::ops::Report {
         errors: vec!["/home/ops/old.txt: it was changed since".into()],
         ..Default::default()
     });
@@ -2080,7 +2083,7 @@ fn a_move_by_rename_can_be_undone() {
     };
     planned_job(&send(&mut s, m));
     let transfer = fs(&s).transfers[0].id;
-    let outcome = telepad_core::files::between::Outcome {
+    let outcome = telepad_domain::files::between::Outcome {
         copied: 1,
         renamed: vec![renamed("/home/ops/notes.txt", "/home/ops/logs/notes.txt")],
         ..Default::default()
@@ -2137,7 +2140,7 @@ fn local_deletes_go_to_the_bin_and_ask_when_it_refuses() {
     ));
     let e = entry("notes.txt", false, 5, 100);
     let result = Ok((
-        telepad_core::files::ops::Report {
+        telepad_domain::files::ops::Report {
             refused: vec![(e, "the item is too large for the Recycle Bin".into())],
             ..Default::default()
         },
@@ -2192,7 +2195,7 @@ fn several_items_are_renamed_by_rule() {
     let l = batch_preview(fs(&s), &d).unwrap().unwrap();
     assert!(l.iter().all(|l| l.state.conflict()), "both x: {l:?}");
     assert!(send(&mut s, FmMsg::Confirm(id)).is_empty(), "no conflicts");
-    draft(&mut s).batch = telepad_core::files::batch::Rules {
+    draft(&mut s).batch = telepad_domain::files::batch::Rules {
         number: true,
         ..Default::default()
     };
@@ -2214,10 +2217,10 @@ fn several_items_are_renamed_by_rule() {
     );
     // One failed: the other is written down, selected and can be undone.
     let result = Ok((
-        telepad_core::files::ops::Report {
+        telepad_domain::files::ops::Report {
             done: 1,
             errors: vec!["site: denied".into()],
-            changes: vec![telepad_core::files::undo::Change::RenamedMany {
+            changes: vec![telepad_domain::files::undo::Change::RenamedMany {
                 dir: "/home/me".into(),
                 items: vec![("notes.txt".into(), "notes_002.txt".into(), None)],
             }],
@@ -2474,7 +2477,7 @@ fn tabs_are_saved_with_the_layout_and_come_back() {
 #[test]
 fn the_shelf_collects_and_copies_into_a_folder() {
     let (mut s, id) = opened(Mode::Sftp);
-    let local = telepad_core::config::LOCAL_ALIAS;
+    let local = telepad_domain::config::LOCAL_ALIAS;
     select(&mut s, Side::Local, &["notes.txt", "site"]);
     send(
         &mut s,
@@ -2518,7 +2521,7 @@ fn the_shelf_collects_and_copies_into_a_folder() {
         .iter()
         .filter_map(|e| match e {
             FmEffect::PlanBetween { from, to, job, .. } => {
-                Some((from.alias.clone(), to.alias.clone(), job.clone()))
+                Some((from.alias.to_string(), to.alias.to_string(), job.clone()))
             }
             _ => None,
         })
@@ -2547,7 +2550,7 @@ fn previews(fx: &[FmEffect]) -> Vec<(u64, String, u64)> {
 
 #[test]
 fn previews_read_what_they_need_and_only_the_latest_counts() {
-    use telepad_core::files::preview::{self, Shown};
+    use telepad_domain::files::preview::{self, Shown};
     let (mut s, id) = opened(Mode::Sftp);
     let side = Side::Remote;
     let files = vec![
@@ -2587,7 +2590,7 @@ fn previews_read_what_they_need_and_only_the_latest_counts() {
     // An answer for an older preview is dropped.
     let text = Shown::Text {
         text: "x".into(),
-        lang: telepad_core::files::syntax::Lang::Plain,
+        lang: telepad_domain::files::syntax::Lang::Plain,
         charset: "UTF-8".into(),
         part: true,
     };
@@ -2611,7 +2614,7 @@ fn previews_read_what_they_need_and_only_the_latest_counts() {
     ));
     // Only part of a text was read: Load anyway reads up to the editor's limit.
     let v = previews(&send(&mut s, FmMsg::PreviewFull(id)));
-    assert_eq!(v[0].2, telepad_core::files::text::MAX_EDIT);
+    assert_eq!(v[0].2, telepad_domain::files::text::MAX_EDIT);
     // Folders are listed; the host's files are never opened here.
     assert_eq!(
         previews(&send(&mut s, open("logs", false)))[0].1,
@@ -2667,8 +2670,8 @@ fn the_preview_pane_waits_until_the_selection_rests() {
     assert_eq!(d.preview_due(None, at(700)), None);
 }
 
-fn hit(path: &str, is_dir: bool) -> telepad_core::files::search::Hit {
-    telepad_core::files::search::Hit {
+fn hit(path: &str, is_dir: bool) -> telepad_domain::files::search::Hit {
+    telepad_domain::files::search::Hit {
         path: path.into(),
         name: path.rsplit('/').next().unwrap().into(),
         is_dir,
@@ -2695,7 +2698,7 @@ fn searches(fx: &[FmEffect]) -> Vec<(u64, Side, String, String)> {
 
 #[test]
 fn a_search_runs_below_the_pane_folder_and_only_the_latest_counts() {
-    use telepad_core::files::search::Stats;
+    use telepad_domain::files::search::Stats;
     let (mut s, id) = opened(Mode::Sftp);
     let side = Side::Remote;
     assert!(
@@ -2801,7 +2804,7 @@ fn a_search_runs_below_the_pane_folder_and_only_the_latest_counts() {
 
 #[test]
 fn search_results_open_their_folder_the_editor_a_copy_or_the_shelf() {
-    use telepad_core::files::search::Stats;
+    use telepad_domain::files::search::Stats;
     let (mut s, id) = opened(Mode::Sftp);
     let side = Side::Remote;
     send(&mut s, FmMsg::SearchShow { id, side });
@@ -2839,14 +2842,14 @@ fn search_results_open_their_folder_the_editor_a_copy_or_the_shelf() {
     let fx = send(&mut s, FmMsg::SearchCopy { id, index: 1 });
     let job = fx.iter().find_map(|e| match e {
         FmEffect::PlanBetween { from, to, job, .. } => {
-            Some((from.alias.clone(), to.alias.clone(), job.clone()))
+            Some((from.alias.to_string(), to.alias.to_string(), job.clone()))
         }
         _ => None,
     });
     let (from, to, job) = job.expect("a copy is planned");
     assert_eq!(
         (from.as_str(), to.as_str()),
-        ("web1", telepad_core::config::LOCAL_ALIAS)
+        ("web1", telepad_domain::config::LOCAL_ALIAS)
     );
     assert_eq!((job.dest.as_str(), job.mv), ("/home/me", false));
     send(&mut s, FmMsg::SearchShelf { id, index: 0 });
@@ -2879,7 +2882,7 @@ fn this_computer_searches_after_a_pause_in_the_typing() {
 
 #[test]
 fn calculate_size_counts_selected_folders_until_the_next_listing() {
-    use telepad_core::files::usage::Node;
+    use telepad_domain::files::usage::Node;
     let (mut s, id) = opened(Mode::Sftp);
     let side = Side::Remote;
     select(&mut s, side, &["logs", "notes.txt"]);
@@ -2932,7 +2935,7 @@ fn calculate_size_counts_selected_folders_until_the_next_listing() {
 
 #[test]
 fn disk_use_runs_on_a_click_and_walks_its_tree() {
-    use telepad_core::files::usage::{Node, Scan};
+    use telepad_domain::files::usage::{Node, Scan};
     let (mut s, id) = opened(Mode::Sftp);
     let side = Side::Remote;
     assert!(
@@ -3044,7 +3047,7 @@ fn disk_use_runs_on_a_click_and_walks_its_tree() {
 
 #[test]
 fn checksums_are_made_on_a_click_and_stop_with_the_dialog() {
-    use telepad_core::files::checksum::Sums;
+    use telepad_domain::files::checksum::Sums;
     let (mut s, id) = opened(Mode::Sftp);
     let side = Side::Remote;
     select(&mut s, side, &["notes.txt"]);
@@ -3124,9 +3127,9 @@ fn checksums_are_made_on_a_click_and_stop_with_the_dialog() {
 fn with_archive() -> (
     State,
     FmId,
-    std::sync::Arc<telepad_core::files::archive::Index>,
+    std::sync::Arc<telepad_domain::files::archive::Index>,
 ) {
-    use telepad_core::files::archive::{Format, Index, Item, ItemKind};
+    use telepad_domain::files::archive::{Format, Index, Item, ItemKind};
     let (mut s, id) = opened(Mode::Sftp);
     let mut v = vec![
         entry("backup.zip", false, 4096, 7),
@@ -3260,7 +3263,7 @@ fn an_archive_opens_as_a_read_only_folder_and_closes_again() {
 
 #[test]
 fn extraction_plans_asks_about_existing_files_then_runs() {
-    use telepad_core::files::archive::{Decision, Plan, Report};
+    use telepad_domain::files::archive::{Decision, Plan, Report};
     let (mut s, id, ix) = with_archive();
     let side = Side::Remote;
     send(
@@ -3365,7 +3368,7 @@ fn extraction_plans_asks_about_existing_files_then_runs() {
 
 #[test]
 fn an_encrypted_archive_asks_for_a_password_that_is_not_kept() {
-    use telepad_core::files::archive::Plan;
+    use telepad_domain::files::archive::Plan;
     let (mut s, id, ix) = with_archive();
     let side = Side::Remote;
     // Extract here without opening: the archive is opened first.
@@ -3439,7 +3442,7 @@ fn an_encrypted_archive_asks_for_a_password_that_is_not_kept() {
 
 #[test]
 fn compress_asks_a_name_and_writes_next_to_the_selection() {
-    use telepad_core::files::archive::{Format, Report};
+    use telepad_domain::files::archive::{Format, Report};
     let (mut s, id) = opened(Mode::Sftp);
     let side = Side::Remote;
     select(&mut s, side, &["logs"]);
@@ -3847,7 +3850,7 @@ fn a_long_copy_tells_when_it_ends() {
 
 #[test]
 fn a_folder_keeps_its_view_and_those_below_take_it() {
-    use telepad_core::files::view::{GroupBy, Look, Mode as ViewMode};
+    use telepad_domain::files::view::{GroupBy, Look, Mode as ViewMode};
     let (mut s, id) = opened(Mode::Sftp);
     let side = Side::Remote;
     let col = SortCol::Size;
@@ -3886,7 +3889,7 @@ fn a_folder_keeps_its_view_and_those_below_take_it() {
 
 #[test]
 fn thumbnails_are_off_for_a_host_until_switched_on() {
-    use telepad_core::files::view::Thumb;
+    use telepad_domain::files::view::Thumb;
     let (mut s, id) = opened(Mode::Sftp);
     let side = Side::Remote;
     let mut v = vec![

@@ -890,7 +890,7 @@ mod tests {
     #[test]
     fn subsystem_args_put_the_alias_before_sftp() {
         let s = SshSettings::new(std::path::PathBuf::from("/tmp/telepad.ssh_config"));
-        let h = HostEntry::new("web1");
+        let h = HostEntry::new("web1".parse().unwrap());
         let a = sftp_args(&s, &h);
         assert_eq!(
             &a[a.len() - 3..],

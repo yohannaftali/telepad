@@ -2,8 +2,8 @@
 
 use std::time::Instant;
 
-use telepad_core::authorized_keys::{HostKeys, KeyAction, KeyOutcome, parse_authorized_keys};
-use telepad_core::config::{Access, HostEntry};
+use telepad_domain::authorized_keys::{HostKeys, KeyAction, KeyOutcome, parse_authorized_keys};
+use telepad_domain::config::{Access, HostEntry};
 
 use crate::*;
 
@@ -37,7 +37,7 @@ fn host(id: i64, alias: &str) -> HostEntry {
     HostEntry {
         id: Some(id),
         hostname: format!("192.0.2.{id}"),
-        ..HostEntry::new(alias)
+        ..HostEntry::new(alias.parse().unwrap())
     }
 }
 
@@ -48,6 +48,7 @@ fn state() -> State {
     update(
         &mut s,
         Msg::HostsLoaded {
+            refused: vec![],
             hosts: Ok(vec![host(1, "web1"), host(2, "db1"), rdp]),
             ssh_config_error: None,
         },
@@ -74,7 +75,7 @@ fn opening_the_page_reads_every_ssh_host_once() {
     let mut s = state();
     let fx = update(&mut s, Msg::KeysOpen, Instant::now());
     let hosts = fx.iter().find_map(|e| match e {
-        Effect::ListKeys(h) => Some(h.iter().map(|h| h.alias.clone()).collect::<Vec<_>>()),
+        Effect::ListKeys(h) => Some(h.iter().map(|h| h.alias.to_string()).collect::<Vec<_>>()),
         _ => None,
     });
     assert_eq!(

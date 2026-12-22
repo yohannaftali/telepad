@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use telepad_core::config::HostEntry;
-use telepad_core::local_keys::{Format, GenType, LocalKey, Target};
+use telepad_domain::config::HostEntry;
+use telepad_domain::local_keys::{Format, GenType, LocalKey, Target};
 
 use crate::mykeys::{MkEffect, MkMsg, PassMode};
 use crate::{Effect, KeysTab, Msg, State, update};
@@ -14,11 +14,12 @@ fn state() -> State {
     update(
         &mut s,
         Msg::HostsLoaded {
+            refused: vec![],
             hosts: Ok(vec![HostEntry {
                 id: Some(1),
                 hostname: "192.0.2.10".into(),
                 identity_file: Some("~/.ssh/work_ed25519".into()),
-                ..HostEntry::new("web1")
+                ..HostEntry::new("web1".parse().unwrap())
             }]),
             ssh_config_error: None,
         },

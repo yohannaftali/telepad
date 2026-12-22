@@ -4,15 +4,15 @@
 
 use std::path::PathBuf;
 
-use telepad_core::config_bundle::{
+use telepad_domain::config_bundle::{
     AreaChange, Bundle, ConfigFile, DbConnection, Manifest, Problem, TelepadConfig,
 };
-use telepad_core::files::places::Places;
-use telepad_core::history::Entry;
-use telepad_core::prefs::WorkspacePrefs;
-use telepad_core::store::{ImportMode, ThemePref, UiPrefs};
-use telepad_core::strategy::Strategy;
-use telepad_core::update::UpdateConfig;
+use telepad_domain::files::places::Places;
+use telepad_domain::history::Entry;
+use telepad_domain::prefs::WorkspacePrefs;
+use telepad_domain::store::{ImportMode, ThemePref, UiPrefs};
+use telepad_domain::strategy::Strategy;
+use telepad_domain::update::UpdateConfig;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CfgTab {

@@ -38,7 +38,7 @@ pub(crate) fn ping_all(hosts: &[PingJob]) -> Vec<(String, Reach)> {
                 .iter()
                 .map(|j| {
                     (
-                        j.host.alias.clone(),
+                        j.host.alias.to_string(),
                         s.spawn(move || reach(&j.host, j.port, Duration::from_secs(3))),
                     )
                 })

@@ -2,11 +2,11 @@
 
 use std::time::Instant;
 
-use telepad_core::config::HostEntry;
-use telepad_core::config_bundle::{self as cb, Bundle, Manifest, NamedLayout, TelepadConfig};
-use telepad_core::prefs::{Current, WorkspacePrefs};
-use telepad_core::store::{ImportMode, ThemePref, UiPrefs};
-use telepad_core::update::UpdateConfig;
+use telepad_domain::config::HostEntry;
+use telepad_domain::config_bundle::{self as cb, Bundle, Manifest, NamedLayout, TelepadConfig};
+use telepad_domain::prefs::{Current, WorkspacePrefs};
+use telepad_domain::store::{ImportMode, ThemePref, UiPrefs};
+use telepad_domain::update::UpdateConfig;
 
 use crate::config::{Applied, CfgEffect, CfgMsg, CfgTab, Read, Source};
 use crate::workspace::Win;
@@ -34,10 +34,11 @@ fn started() -> State {
     update(
         &mut s,
         Msg::HostsLoaded {
+            refused: vec![],
             hosts: Ok(vec![HostEntry {
                 id: Some(1),
                 hostname: "192.0.2.10".into(),
-                ..HostEntry::new("web-01")
+                ..HostEntry::new("web-01".parse().unwrap())
             }]),
             ssh_config_error: None,
         },
@@ -50,7 +51,7 @@ fn cfg(m: &crate::Model) -> TelepadConfig {
     let mut c = TelepadConfig::default();
     c.inventory.hosts = vec![HostEntry {
         hostname: "192.0.2.10".into(),
-        ..HostEntry::new("web-01")
+        ..HostEntry::new("web-01".parse().unwrap())
     }];
     c.settings.insert("ui_theme".into(), "system".into());
     c.workspaces = (&m.wss).into();
@@ -233,7 +234,7 @@ fn an_imported_zip_switches_mode_and_lists_what_to_do_by_hand() {
     c.inventory.hosts.push(HostEntry {
         hostname: "198.51.100.5".into(),
         identity_file: Some("~/.ssh/no-such-key-226".into()),
-        ..HostEntry::new("app-01")
+        ..HostEntry::new("app-01".parse().unwrap())
     });
     c.workspaces.custom.push(NamedLayout {
         label: "Night".into(),

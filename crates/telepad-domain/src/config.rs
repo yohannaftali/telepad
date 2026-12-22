@@ -1,6 +1,8 @@
 //! Hosts and the text of an OpenSSH config: parsed, checked and written. Files
 //! are read by `telepad_core::config`.
 
+pub use crate::alias::{Alias, LOCAL_ALIAS};
+
 use serde::{Deserialize, Serialize};
 
 /// Marker comment that keeps a host in the file but out of monitoring.
@@ -128,42 +130,51 @@ impl Access {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HostEntry {
     /// Database row id; `None` for hosts not saved yet.
     #[serde(skip)]
     pub id: Option<i64>,
-    pub alias: String,
+    pub alias: Alias,
+    #[serde(default)]
     pub hostname: String,
+    #[serde(default)]
     pub user: String,
+    #[serde(default)]
     pub port: u16,
+    #[serde(default)]
     pub identity_file: Option<String>,
     /// Description shown under the alias, e.g. "Web server in rack 2".
-    #[serde(rename = "description")]
+    #[serde(default, rename = "description")]
     pub note: String,
     /// Other ssh options for this host, in order (`KexAlgorithms +x`, ...).
+    #[serde(default)]
     pub options: Vec<(String, String)>,
     /// Kept in the inventory and ssh config, but not polled.
+    #[serde(default)]
     pub unmonitored: bool,
     /// SSH (default) or RDP-only Windows host; for RDP, `port` is the RDP port.
+    #[serde(default)]
     pub access: Access,
     /// Name of the host's group (#144); empty = ungrouped.
-    #[serde(skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub group: String,
     /// Name of the host's cluster (#145); empty = none. Independent of the group.
-    #[serde(skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub cluster: String,
 }
 
-/// Name of this computer in file windows, database windows and history
-/// (#129, My Computer). It has a space, so no inventory alias can be it.
-pub const LOCAL_ALIAS: &str = "This computer";
+/// This computer, until told which host.
+impl Default for HostEntry {
+    fn default() -> Self {
+        Self::local()
+    }
+}
 
 impl HostEntry {
     /// This computer (#129): never saved, never in the ssh config.
     pub fn local() -> Self {
-        Self::new(LOCAL_ALIAS)
+        Self::new(Alias::this_computer())
     }
 
     /// The entry is this computer, not a host reached over SSH.
@@ -180,22 +191,31 @@ impl HostEntry {
         })
     }
 
-    pub fn new(alias: &str) -> Self {
+    pub fn new(alias: Alias) -> Self {
         Self {
-            alias: alias.to_string(),
+            id: None,
+            alias,
+            hostname: String::new(),
+            user: String::new(),
             port: 22,
-            ..Default::default()
+            identity_file: None,
+            note: String::new(),
+            options: Vec::new(),
+            unmonitored: false,
+            access: Access::Ssh,
+            group: String::new(),
+            cluster: String::new(),
         }
     }
 
     pub fn target(&self) -> String {
         let host = if self.hostname.is_empty() {
-            &self.alias
+            self.alias.as_str()
         } else {
             &self.hostname
         };
         if self.user.is_empty() {
-            host.clone()
+            host.to_string()
         } else {
             format!("{}@{}", self.user, host)
         }
@@ -218,14 +238,6 @@ impl HostEntry {
 
     /// Problems that would make this entry unusable or unsafe to write out.
     pub fn validate(&self) -> Result<(), String> {
-        let ok_alias = |s: &str| {
-            !s.is_empty()
-                && s.chars()
-                    .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
-        };
-        if !ok_alias(&self.alias) {
-            return Err("Alias must be letters, digits, '.', '_' or '-' (no spaces)".into());
-        }
         if self.access == Access::Rdp && self.hostname.trim().is_empty() {
             return Err("An RDP host needs a HostName / IP".into());
         }
@@ -282,6 +294,22 @@ pub struct Inventory {
     /// Registered Portainer servers (#171; JSON only, never a token).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub portainers: Vec<crate::portainer::Portainer>,
+    /// Hosts whose name is no [`Alias`], each with the reason: never saved.
+    #[serde(skip)]
+    pub refused: Vec<String>,
+}
+
+impl Inventory {
+    /// `name` as an alias; a name that is none is noted as refused.
+    pub fn alias(&mut self, name: &str) -> Option<Alias> {
+        match name.parse() {
+            Ok(a) => Some(a),
+            Err(e) => {
+                self.refused.push(format!("{name}: {e}"));
+                None
+            }
+        }
+    }
 }
 
 pub fn parse(text: &str) -> Vec<HostEntry> {
@@ -336,9 +364,13 @@ pub fn parse_inventory(text: &str) -> Inventory {
                 inv.hosts.append(&mut current);
                 let note = pending_note.join(" · ");
                 pending_note.clear();
-                current = value
+                let names: Vec<&str> = value
                     .split_whitespace()
                     .filter(|a| !a.contains(['*', '?', '!']))
+                    .collect();
+                current = names
+                    .iter()
+                    .filter_map(|a| inv.alias(a))
                     .map(|a| HostEntry {
                         note: note.clone(),
                         group: tagged[0].clone(),
@@ -357,7 +389,7 @@ pub fn parse_inventory(text: &str) -> Inventory {
                 unmonitored = false;
                 rdp = false;
                 tagged = Default::default();
-                raw_block = current.is_empty();
+                raw_block = names.is_empty();
                 if raw_block {
                     if !note.is_empty() {
                         global.push(format!("# {note}"));
@@ -565,15 +597,26 @@ Host a
 
     #[test]
     fn rejects_injection_in_fields() {
-        let mut h = HostEntry::new("ok");
+        let mut h = HostEntry::new("ok".parse().unwrap());
         assert!(h.validate().is_ok());
         h.hostname = "10.0.0.1\nProxyCommand calc".into();
         assert!(h.validate().is_err());
-        let mut h = HostEntry::new("bad alias");
-        assert!(h.validate().is_err());
-        h.alias = "ok".into();
+        let mut h = HostEntry::new("ok".parse().unwrap());
         h.options = vec![("Match".into(), "all".into())];
         assert!(h.validate().is_err());
+    }
+
+    #[test]
+    fn a_name_that_is_no_alias_is_refused_not_kept() {
+        let inv = parse_inventory(
+            "Host web\n  HostName 192.0.2.1\nHost a/b\n  HostName 192.0.2.2\nHost db\n",
+        );
+        let names: Vec<&str> = inv.hosts.iter().map(|h| h.alias.as_str()).collect();
+        assert_eq!(names, ["web", "db"]);
+        assert_eq!(inv.hosts[0].hostname, "192.0.2.1");
+        assert_eq!(inv.refused.len(), 1);
+        assert!(inv.refused[0].starts_with("a/b: Alias must be"));
+        assert!(inv.global.is_empty(), "{}", inv.global);
     }
 
     #[test]

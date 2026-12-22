@@ -5,6 +5,7 @@
 //! knows a window; the time and the home folder are parameters. JSON, TOML
 //! and SQLite belong to `telepad-core`, which has a module of the same name
 //! wherever a type here is read or written, and passes these types on.
+pub mod alias;
 pub mod authorized_keys;
 pub mod certs;
 pub mod cluster;

@@ -186,7 +186,7 @@ fn collect_impl(slow: bool) -> Result<HostReport, String> {
         r.listeners = parse_netstat(&out, names);
     }
     r.maintenance.reboot_required = Some(reboot_pending());
-    r.maintenance.today = Some(crate::eol::today());
+    r.maintenance.today = Some(today());
     r.security = Some(security::read_security(run));
     if slow {
         (r.maintenance.updates, r.maintenance.last_update) = security::read_update(run);
@@ -447,6 +447,14 @@ pub fn db_targets(report: &HostReport) -> Vec<crate::db::DbTarget> {
 /// the home folder.
 pub fn open_terminal() -> Result<(), String> {
     platform::open_local_shell().map_err(|e| format!("cannot open a terminal: {e}"))
+}
+
+/// This computer's date (UTC), as the remote script's `date +%F` gives it.
+fn today() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    crate::eol::iso_from_days(secs.div_euclid(86_400))
 }
 
 #[cfg(test)]

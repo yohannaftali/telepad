@@ -19,11 +19,11 @@ fn lab() -> Option<(SshSettings, HostEntry, HostEntry)> {
     let cfg = PathBuf::from(it.next()?);
     let a = HostEntry {
         identity_file: Some("set in the config".into()),
-        ..HostEntry::new(it.next()?)
+        ..HostEntry::new(it.next()?.parse().ok()?)
     };
     let b = HostEntry {
         identity_file: Some("set in the config".into()),
-        ..HostEntry::new(it.next()?)
+        ..HostEntry::new(it.next()?.parse().ok()?)
     };
     Some((SshSettings::new(cfg), a, b))
 }
@@ -562,7 +562,7 @@ fn copies_and_moves_between_hosts() {
     // Without a second host: two connections to the first.
     let two = std::env::var("TELEPAD_TEST_SSH2").map_or(one.clone(), |a| HostEntry {
         identity_file: Some("set in the config".into()),
-        ..HostEntry::new(&a)
+        ..HostEntry::new(a.parse().unwrap())
     });
     let no = AtomicBool::new(false);
     let mut a = Sftp::connect(&s, &one).unwrap();

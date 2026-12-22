@@ -932,7 +932,7 @@ mod tests {
         assert_eq!(token_key("Main"), "portainer:main");
         let host = HostEntry {
             hostname: "192.0.2.20".into(),
-            ..HostEntry::new("docker1")
+            ..HostEntry::new("docker1".parse().unwrap())
         };
         let p = Portainer {
             name: "Main".into(),
@@ -959,9 +959,9 @@ mod tests {
         );
         let other = HostEntry {
             hostname: "192.0.2.21".into(),
-            ..HostEntry::new("docker2")
+            ..HostEntry::new("docker2".parse().unwrap())
         };
-        let edge = HostEntry::new("edge-box");
+        let edge = HostEntry::new("edge-box".parse().unwrap());
         let hosts = vec![host.clone(), other, edge];
         let alias = |e: &Environment| env_host(e, "docker1", &hosts).map(|h| h.alias.clone());
         assert_eq!(alias(&envs[0]).as_deref(), Some("docker1"), "local socket");

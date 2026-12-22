@@ -7,4 +7,4 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-telepad-core.workspace = true
+telepad-domain.workspace = true

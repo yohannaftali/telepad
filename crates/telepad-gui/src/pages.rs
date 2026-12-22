@@ -13,7 +13,7 @@ pub fn title(m: &Model, w: Win) -> (&'static str, String) {
         m.files
             .iter()
             .find(|s| s.id == id)
-            .map(|s| s.host.alias.clone())
+            .map(|s| s.host.alias.to_string())
             .unwrap_or_default()
     };
     match w {

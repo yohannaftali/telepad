@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
-use telepad_core::config::{HostSet, SetKind, check_set_name};
+use telepad_domain::config::{HostSet, SetKind, check_set_name};
 
 use crate::msg::Effect;
 use crate::state::{HostState, Model};
@@ -390,7 +390,7 @@ pub(crate) fn update(
             let ids: Vec<i64> = m
                 .hosts
                 .iter()
-                .filter(|h| aliases.contains(&h.entry.alias))
+                .filter(|h| aliases.iter().any(|a| *a == h.entry.alias))
                 .filter_map(|h| h.entry.id)
                 .collect();
             if !ids.is_empty() {

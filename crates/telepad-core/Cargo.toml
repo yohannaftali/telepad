@@ -1,6 +1,6 @@
 [package]
 name = "telepad-core"
-description = "Telepad core: host inventory, OpenSSH collection, parsers and self-update (no GUI)."
+description = "Telepad core: the I/O of the domain - host inventory in SQLite, OpenSSH, files, databases, Portainer, self-update (no GUI)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

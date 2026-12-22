@@ -92,7 +92,7 @@ pub fn apply_all(
         for _ in 0..workers.clamp(1, hosts.len().max(1)) {
             s.spawn(|| {
                 while let Some(h) = hosts.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    done(h.alias.clone(), apply(settings, h, action, key, group));
+                    done(h.alias.to_string(), apply(settings, h, action, key, group));
                 }
             });
         }
@@ -129,7 +129,7 @@ pub fn list_all(
         for _ in 0..workers.clamp(1, hosts.len().max(1)) {
             s.spawn(|| {
                 while let Some(h) = hosts.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    done(h.alias.clone(), list(settings, h));
+                    done(h.alias.to_string(), list(settings, h));
                 }
             });
         }
@@ -213,7 +213,7 @@ mod tests {
     fn rdp_hosts_and_the_login_key_are_refused() {
         let s = SshSettings::new("missing-config".into());
         let key = PublicKey::parse(&fake_key(3, "")).unwrap();
-        let mut rdp = HostEntry::new("win01");
+        let mut rdp = HostEntry::new("win01".parse().unwrap());
         rdp.access = Access::Rdp;
         assert!(matches!(
             apply(&s, &rdp, KeyAction::Add, &key, None),
@@ -224,7 +224,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let id = dir.join("id_test");
         std::fs::write(id.with_extension("pub"), fake_key(3, "telepad@example.com")).unwrap();
-        let mut host = HostEntry::new("web01");
+        let mut host = HostEntry::new("web01".parse().unwrap());
         host.identity_file = Some(id.display().to_string());
         let found = login_keys(&s, &host);
         assert!(found.iter().any(|(_, k)| k.same_key(&key)));
@@ -250,7 +250,7 @@ mod tests {
         let id = dir.join("id_nopub");
         std::fs::write(&id, text.as_bytes()).unwrap();
         let s = SshSettings::new("missing-config".into());
-        let mut host = HostEntry::new("web01");
+        let mut host = HostEntry::new("web01".parse().unwrap());
         host.identity_file = Some(id.display().to_string());
         let found = login_keys(&s, &host);
         let hit = found.iter().find(|(_, k)| k.same_key(&want));

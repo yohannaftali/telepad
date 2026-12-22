@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use telepad_core::config::HostEntry;
+use telepad_domain::config::HostEntry;
 
 use crate::hostsync::*;
 use crate::{Effect, Msg, State, update};
@@ -14,7 +14,7 @@ fn host(id: i64, alias: &str, ip: &str, user: &str) -> HostEntry {
         id: Some(id),
         hostname: ip.into(),
         user: user.into(),
-        ..HostEntry::new(alias)
+        ..HostEntry::new(alias.parse().unwrap())
     }
 }
 
@@ -25,6 +25,7 @@ fn opened() -> State {
     update(
         &mut s,
         Msg::HostsLoaded {
+            refused: vec![],
             hosts: Ok(vec![
                 host(1, "alpha", "192.0.2.1", "ops"),
                 host(2, "bravo", "192.0.2.2", "root"),
@@ -67,7 +68,7 @@ fn hs(s: &State) -> &HostSync {
     s.model.host_sync.as_ref().unwrap()
 }
 
-fn states(s: &State) -> Vec<(String, telepad_core::hostsync::RowState)> {
+fn states(s: &State) -> Vec<(String, telepad_domain::hostsync::RowState)> {
     hs(s)
         .rows
         .iter()
@@ -96,7 +97,7 @@ fn apply_effect(s: &mut State) -> (Option<String>, Vec<HostEntry>, Vec<i64>) {
 
 #[test]
 fn shows_both_sides_matched_by_alias() {
-    use telepad_core::hostsync::RowState::*;
+    use telepad_domain::hostsync::RowState::*;
     let s = opened();
     assert_eq!(
         states(&s),
@@ -115,7 +116,7 @@ fn shows_both_sides_matched_by_alias() {
 
 #[test]
 fn copies_one_by_one_and_applies_both_sides() {
-    use telepad_core::hostsync::RowState::*;
+    use telepad_domain::hostsync::RowState::*;
     let mut s = opened();
     send(&mut s, HsMsg::ToConfig(vec!["charlie".into()]));
     send(

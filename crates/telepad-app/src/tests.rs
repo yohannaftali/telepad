@@ -1,11 +1,11 @@
 use std::time::{Duration, Instant};
 
-use telepad_core::collector::{Reach, ReadError, ReadErrorKind, Scope, Update};
-use telepad_core::config::{Access, HostEntry, Inventory};
-use telepad_core::model::HostReport;
-use telepad_core::store::{ImportMode, ImportSummary, UiPrefs};
-use telepad_core::strategy::Strategy;
-use telepad_core::update::{CHECK_EVERY, Check, UpdateConfig};
+use telepad_domain::collector::{Reach, ReadError, ReadErrorKind, Scope, Update};
+use telepad_domain::config::{Access, HostEntry, Inventory};
+use telepad_domain::model::HostReport;
+use telepad_domain::store::{ImportMode, ImportSummary, UiPrefs};
+use telepad_domain::strategy::Strategy;
+use telepad_domain::update::{CHECK_EVERY, Check, UpdateConfig};
 
 use crate::*;
 
@@ -13,7 +13,7 @@ fn host(id: i64, alias: &str) -> HostEntry {
     HostEntry {
         id: Some(id),
         hostname: format!("192.0.2.{id}"),
-        ..HostEntry::new(alias)
+        ..HostEntry::new(alias.parse().unwrap())
     }
 }
 
@@ -39,6 +39,7 @@ fn loaded(s: &mut State, hosts: Vec<HostEntry>, now: Instant) -> Vec<Effect> {
     update(
         s,
         Msg::HostsLoaded {
+            refused: vec![],
             hosts: Ok(hosts),
             ssh_config_error: None,
         },
@@ -49,7 +50,7 @@ fn loaded(s: &mut State, hosts: Vec<HostEntry>, now: Instant) -> Vec<Effect> {
 fn collect_aliases(fx: &[Effect]) -> Vec<String> {
     fx.iter()
         .filter_map(|e| match e {
-            Effect::Collect(jobs) => Some(jobs.iter().map(|j| j.host.alias.clone())),
+            Effect::Collect(jobs) => Some(jobs.iter().map(|j| j.host.alias.to_string())),
             _ => None,
         })
         .flatten()
@@ -61,7 +62,7 @@ fn check(version: &str, newer: bool) -> Check {
         version: version.into(),
         notes: None,
         page_url: String::new(),
-        asset: Some(telepad_core::update::Asset {
+        asset: Some(telepad_domain::update::Asset {
             name: "telepad.zip".into(),
             url: "https://github.com/x/y/releases/download/v1/telepad.zip".into(),
             size: 1,
@@ -96,7 +97,7 @@ fn fatal_and_bad_update_settings_are_reported() {
 
     // Newer-schema fatal error sets default update config and lets FatalUpdate check + install.
     let mut s = State::default();
-    let newer = telepad_core::store::NewerSchema {
+    let newer = telepad_domain::store::NewerSchema {
         path: "telepad.db".into(),
         kind: "schema",
         found: 9,
@@ -109,7 +110,7 @@ fn fatal_and_bad_update_settings_are_reported() {
     assert!(s.model.fatal.as_deref().unwrap().contains("unchanged"));
     let fx = update(&mut s, Msg::FatalUpdate, Instant::now());
     assert!(
-        matches!(&fx[..], [Effect::CheckUpdate(c)] if c.repo == telepad_core::update::DEFAULT_REPO)
+        matches!(&fx[..], [Effect::CheckUpdate(c)] if c.repo == telepad_domain::update::DEFAULT_REPO)
     );
     let fx = update(
         &mut s,
@@ -131,7 +132,7 @@ fn fatal_and_bad_update_settings_are_reported() {
                 compact_host_list: false,
                 group_by_status: true,
                 overview_cards: true,
-                theme: telepad_core::store::ThemePref::Dark,
+                theme: telepad_domain::store::ThemePref::Dark,
                 ..Default::default()
             },
             strategy: Ok(Default::default()),
@@ -148,7 +149,7 @@ fn fatal_and_bad_update_settings_are_reported() {
     );
     assert!(s.drafts.group_by_status);
     assert!(s.drafts.overview_cards);
-    assert_eq!(s.drafts.theme, telepad_core::store::ThemePref::Dark);
+    assert_eq!(s.drafts.theme, telepad_domain::store::ThemePref::Dark);
 }
 
 #[test]
@@ -264,7 +265,7 @@ fn automatic_refresh_reads_static_and_slow_facts_only_when_due() {
         os_pretty: "Ubuntu 24.04 LTS".into(),
         kernel: "6.8.0".into(),
         uptime_secs: Some(1000),
-        maintenance: telepad_core::model::Maintenance {
+        maintenance: telepad_domain::model::Maintenance {
             updates: Some(4),
             ..Default::default()
         },
@@ -403,7 +404,7 @@ fn a_host_without_ping_reply_is_only_pinged_until_it_answers() {
 
 #[test]
 fn docker_overview_groups_containers_of_all_hosts_by_stack() {
-    use telepad_core::model::Container;
+    use telepad_domain::model::Container;
     let t0 = Instant::now();
     let (mut s, _) = started(t0);
     loaded(
@@ -497,7 +498,7 @@ fn update_check_repeats_every_six_hours_but_not_while_checking() {
         checks(&update(
             &mut s,
             Msg::Tick { busy: 0 },
-            t0 + telepad_core::update::RETRY_AFTER_FAILURE / 2
+            t0 + telepad_domain::update::RETRY_AFTER_FAILURE / 2
         )),
         0,
         "a failed check is retried after 30 minutes, not sooner"
@@ -657,7 +658,7 @@ fn import_previews_applies_and_keeps_dialog_on_failure() {
     let t0 = Instant::now();
     let (mut s, _) = started(t0);
     let inv = Inventory {
-        hosts: vec![HostEntry::new("web01")],
+        hosts: vec![HostEntry::new("web01".parse().unwrap())],
         global: String::new(),
         ..Default::default()
     };
@@ -756,8 +757,11 @@ fn pasted_text_goes_to_the_import_preview_with_skipped_lines() {
     let fx = update(&mut s, Msg::PasteApply, t0);
     assert!(matches!(&fx[..], [Effect::ReadPasted(t)] if t == "one two three"));
     let read = |hosts: &[&str], problem: &str| Msg::PasteRead {
-        inventory: telepad_core::config::Inventory {
-            hosts: hosts.iter().map(|a| HostEntry::new(a)).collect(),
+        inventory: telepad_domain::config::Inventory {
+            hosts: hosts
+                .iter()
+                .map(|a| HostEntry::new(a.parse().unwrap()))
+                .collect(),
             ..Default::default()
         },
         problems: vec![problem.into()],
@@ -795,7 +799,7 @@ fn dragging_a_host_reorders_keeps_selection_and_saves_the_order() {
         s.model
             .hosts
             .iter()
-            .map(|h| h.entry.alias.clone())
+            .map(|h| h.entry.alias.to_string())
             .collect()
     };
 
@@ -942,7 +946,7 @@ fn clone_copies_only_connection_settings() {
         port: 2222,
         identity_file: Some("~/.ssh/id_ops".into()),
         note: "web".into(),
-        ..HostEntry::new("web32")
+        ..HostEntry::new("web32".parse().unwrap())
     };
     let ed = Editor::clone_of(&src);
     assert_eq!(ed.entry.id, None);
@@ -958,7 +962,7 @@ fn clone_copies_only_connection_settings() {
 
 #[test]
 fn switching_access_moves_a_default_port_only() {
-    let mut ed = Editor::new(HostEntry::new("x"));
+    let mut ed = Editor::new(HostEntry::new("x".parse().unwrap()));
     ed.set_access(Access::Rdp);
     assert_eq!(ed.port, "3389");
     ed.port = "2222".into();
@@ -974,7 +978,7 @@ fn filter_matches_names_addresses_and_containers() {
     assert!(matches_filter("192.0.2.1", &h));
     assert!(!matches_filter("nginx", &h));
     let mut r = HostReport::default();
-    r.docker.containers.push(telepad_core::model::Container {
+    r.docker.containers.push(telepad_domain::model::Container {
         name: "nginx-proxy".into(),
         ..Default::default()
     });
@@ -983,7 +987,7 @@ fn filter_matches_names_addresses_and_containers() {
 }
 
 fn report(cpu: f32, mem_used_pct: f32, temp: Option<f32>, running: usize) -> HostReport {
-    use telepad_core::model::{Container, Memory, Sensor, SensorKind};
+    use telepad_domain::model::{Container, Memory, Sensor, SensorKind};
     let mut r = HostReport {
         cpu_usage_pct: Some(cpu),
         memory: Some(Memory {
@@ -1231,7 +1235,7 @@ fn editor_offers_keys_from_ssh_dir_and_browse_starts_at_current_key() {
 
 #[test]
 fn maintenance_flags_are_ordered_by_severity_and_sortable() {
-    use telepad_core::model::Maintenance;
+    use telepad_domain::model::Maintenance;
     let today = Some("2026-11-17".to_string());
     let eol = Maintenance {
         today: today.clone(),
@@ -1281,7 +1285,7 @@ fn maintenance_flags_are_ordered_by_severity_and_sortable() {
 
 #[test]
 fn theme_choice_is_saved_once_per_change() {
-    use telepad_core::store::ThemePref;
+    use telepad_domain::store::ThemePref;
     let t0 = Instant::now();
     let (mut s, _) = started(t0);
     assert_eq!(
@@ -1312,8 +1316,8 @@ fn theme_choice_is_saved_once_per_change() {
 
 #[test]
 fn docker_actions_open_terminals_and_portainer_stacks_are_refused() {
-    use telepad_core::docker_actions::{ContainerAction, RunInfo, StackAction};
-    use telepad_core::model::{Container, HostReport};
+    use telepad_domain::docker_actions::{ContainerAction, RunInfo, StackAction};
+    use telepad_domain::model::{Container, HostReport};
     let t0 = Instant::now();
     let (mut s, _) = started(t0);
     let id = |n: u8| format!("{:064x}", n);
@@ -1410,9 +1414,9 @@ fn docker_actions_open_terminals_and_portainer_stacks_are_refused() {
 
 #[test]
 fn swarm_actions_cluster_flag_and_cluster_shown_once() {
-    use telepad_core::cluster::{Cluster, Swarm, SwarmNode, SwarmService};
-    use telepad_core::docker_actions::{NodeAction, ServiceAction};
-    use telepad_core::model::HostReport;
+    use telepad_domain::cluster::{Cluster, Swarm, SwarmNode, SwarmService};
+    use telepad_domain::docker_actions::{NodeAction, ServiceAction};
+    use telepad_domain::model::HostReport;
     let t0 = Instant::now();
     let (mut s, _) = started(t0);
     let swarm = |manager: bool| Swarm {
@@ -1512,7 +1516,7 @@ fn swarm_actions_cluster_flag_and_cluster_shown_once() {
 
 #[test]
 fn failed_update_check_is_retried_after_half_an_hour() {
-    use telepad_core::update::RETRY_AFTER_FAILURE;
+    use telepad_domain::update::RETRY_AFTER_FAILURE;
     let t0 = Instant::now();
     let (mut s, fx) = started(t0);
     assert!(fx.iter().any(|e| matches!(e, Effect::CheckUpdate(_))));
@@ -1536,7 +1540,7 @@ fn failed_update_check_is_retried_after_half_an_hour() {
 
 #[test]
 fn automatic_install_only_when_enabled_and_installable() {
-    use telepad_core::update::{Asset, Check};
+    use telepad_domain::update::{Asset, Check};
     let t0 = Instant::now();
     let check = |asset: bool| Check {
         version: "99.0.0".into(),
@@ -1635,7 +1639,7 @@ fn key_window_selects_all_listed_ssh_hosts_and_toggles() {
 
 #[test]
 fn key_run_needs_a_valid_key_hosts_and_the_typed_word() {
-    use telepad_core::authorized_keys::{KeyAction, KeyOutcome};
+    use telepad_domain::authorized_keys::{KeyAction, KeyOutcome};
     let t0 = Instant::now();
     let mut s = keys_state(t0);
 
@@ -1713,7 +1717,7 @@ fn key_run_needs_a_valid_key_hosts_and_the_typed_word() {
 
 #[test]
 fn cluster_pages_group_hosts_by_cluster() {
-    use telepad_core::cluster::{Cluster, Kube, Swarm};
+    use telepad_domain::cluster::{Cluster, Kube, Swarm};
     let t0 = Instant::now();
     let (mut s, _) = started(t0);
     loaded(
@@ -1764,4 +1768,21 @@ fn cluster_pages_group_hosts_by_cluster() {
     // No cluster at all: the page is empty.
     s.model.hosts[3].report = report(Cluster::default());
     assert!(cluster_rows(&s.model, ClusterKind::Kube).is_empty());
+}
+
+#[test]
+fn hosts_left_out_of_the_database_are_named() {
+    let now = Instant::now();
+    let (mut s, _) = started(now);
+    update(
+        &mut s,
+        Msg::HostsLoaded {
+            hosts: Ok(vec![]),
+            refused: vec!["bad alias".into()],
+            ssh_config_error: None,
+        },
+        now,
+    );
+    let said = s.model.message.as_ref().map_or("", |(t, _)| t);
+    assert!(said.contains("bad alias"), "{said}");
 }

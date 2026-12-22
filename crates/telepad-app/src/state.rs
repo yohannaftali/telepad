@@ -6,13 +6,13 @@ use std::time::{Duration, Instant};
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use telepad_core::authorized_keys::{KeyAction, KeyOutcome};
-use telepad_core::collector::Scope;
-use telepad_core::config::{Access, HostEntry, HostSet, Inventory, SetKind};
-use telepad_core::model::HostReport;
-use telepad_core::store::{self, ImportMode, ImportSummary, ThemePref, UiPrefs};
-use telepad_core::strategy::Strategy;
-use telepad_core::update::{Check, UpdateConfig};
+use telepad_domain::authorized_keys::{KeyAction, KeyOutcome};
+use telepad_domain::collector::Scope;
+use telepad_domain::config::{Access, HostEntry, HostSet, Inventory, SetKind};
+use telepad_domain::model::HostReport;
+use telepad_domain::store::{self, ImportMode, ImportSummary, ThemePref, UiPrefs};
+use telepad_domain::strategy::Strategy;
+use telepad_domain::update::{Check, UpdateConfig};
 
 /// How long a status-bar message stays visible.
 pub const MESSAGE_TTL: Duration = Duration::from_secs(6);
@@ -38,7 +38,7 @@ pub struct Model {
     pub message: Option<(String, Instant)>,
     pub fatal: Option<String>,
     /// Set when `telepad.db` was written by an incompatible newer Telepad (#180).
-    pub fatal_newer: Option<telepad_core::store::NewerSchema>,
+    pub fatal_newer: Option<telepad_domain::store::NewerSchema>,
     /// Set when `telepad.db` is from a newer Telepad but opened compatibly (#180).
     pub newer_db: Option<i32>,
     /// Host id + alias waiting for delete confirmation.
@@ -66,7 +66,7 @@ pub struct Model {
     pub file_clip: Option<crate::files::Clip>,
     /// Favorites and visited folders per computer whose files were opened
     /// (#249); the key is its alias.
-    pub file_places: std::collections::BTreeMap<String, telepad_core::files::places::Places>,
+    pub file_places: std::collections::BTreeMap<String, telepad_domain::files::places::Places>,
     /// Inner windows of the main window (#77).
     pub ws: crate::workspace::Workspace,
     /// Authorized keys page (#78): what each host's `authorized_keys` holds,
@@ -76,7 +76,7 @@ pub struct Model {
     /// current workspace (layout) or `telepad.db` (sidebar).
     pub ws_saved: (String, bool),
     /// Named workspaces (#94), as in `preference.db`.
-    pub wss: telepad_core::prefs::WorkspacePrefs,
+    pub wss: telepad_domain::prefs::WorkspacePrefs,
     /// `preference.db` is open; when not, nothing is saved there.
     pub prefs_ok: bool,
     /// The workspaces changed since they were last written.
@@ -91,7 +91,7 @@ pub struct Model {
     /// Key pairs on this computer (#101, My keys tab).
     pub my_keys: crate::mykeys::MyKeys,
     /// Saved Remote Desktop settings by alias (#102).
-    pub rdp: std::collections::BTreeMap<String, telepad_core::rdp::RdpSettings>,
+    pub rdp: std::collections::BTreeMap<String, telepad_domain::rdp::RdpSettings>,
     /// What Telepad checks by itself and how often (#122, `update.db`).
     pub strategy: Strategy,
     /// `update.db` is open; when not, nothing is saved there.
@@ -104,7 +104,7 @@ pub struct Model {
     /// Hosts paused one by one (#122), by alias, as in `update.db`.
     pub paused_hosts: BTreeSet<String>,
     /// Facts from `update.db` waiting for their host to be loaded, by alias.
-    pub restored: std::collections::BTreeMap<String, telepad_core::strategy::SavedFacts>,
+    pub restored: std::collections::BTreeMap<String, telepad_domain::strategy::SavedFacts>,
     /// Log info pages (#126), one per host.
     pub logins: Vec<crate::logins::LoginSession>,
     pub logins_next: crate::logins::LogId,
@@ -249,7 +249,7 @@ impl StrategyDraft {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeaveAsk {
     /// Workspace to go to; `None`: Telepad closes.
-    pub to: Option<telepad_core::prefs::Current>,
+    pub to: Option<telepad_domain::prefs::Current>,
     /// Custom workspace deleted after leaving it.
     pub delete: Option<String>,
     /// (window, what is lost).
@@ -346,7 +346,7 @@ pub enum KeysTab {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AkHost {
     Loading,
-    Ready(telepad_core::authorized_keys::HostKeys),
+    Ready(telepad_domain::authorized_keys::HostKeys),
     Failed(String),
 }
 
@@ -356,7 +356,7 @@ pub enum AkHost {
 pub struct KeyHolders {
     pub fingerprint: String,
     /// The first line seen (type, data, comment) and whether Telepad can manage it.
-    pub key: telepad_core::authorized_keys::PublicKey,
+    pub key: telepad_domain::authorized_keys::PublicKey,
     pub supported: bool,
     /// Comments seen for it on any host.
     pub comments: Vec<String>,
@@ -371,7 +371,7 @@ pub struct KeyHolders {
 pub fn key_holders(m: &Model) -> Vec<KeyHolders> {
     let mut out: Vec<KeyHolders> = Vec::new();
     for h in &m.hosts {
-        let Some(AkHost::Ready(hk)) = m.auth_keys.get(&h.entry.alias) else {
+        let Some(AkHost::Ready(hk)) = m.auth_keys.get(h.entry.alias.as_str()) else {
             continue;
         };
         for ak in &hk.keys {
@@ -401,7 +401,7 @@ pub fn key_holders(m: &Model) -> Vec<KeyHolders> {
                 k.groups.push(g.clone());
             }
             if !k.hosts.iter().any(|(a, _)| *a == h.entry.alias) {
-                k.hosts.push((h.entry.alias.clone(), login));
+                k.hosts.push((h.entry.alias.to_string(), login));
             }
         }
     }
@@ -440,7 +440,7 @@ pub struct PasteImport {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunInfoView {
     Loading { host: String, container: String },
-    Ready(telepad_core::docker_actions::RunInfo),
+    Ready(telepad_domain::docker_actions::RunInfo),
 }
 
 impl Default for Drafts {
@@ -495,7 +495,7 @@ pub enum OverviewPage {
 pub struct HostState {
     pub entry: HostEntry,
     pub report: Option<HostReport>,
-    pub error: Option<telepad_core::collector::ReadError>,
+    pub error: Option<telepad_domain::collector::ReadError>,
     pub loading: bool,
     pub updated: Option<Instant>,
     pub elapsed: Option<Duration>,
@@ -544,7 +544,7 @@ impl HostState {
         if self.entry.access == Access::Rdp {
             return Scope::FULL;
         }
-        let due = |t: Option<Seen>, every: telepad_core::strategy::Every| {
+        let due = |t: Option<Seen>, every: telepad_domain::strategy::Every| {
             every.on && t.is_none_or(|t| t.age(now) >= every.every())
         };
         Scope {
@@ -604,7 +604,7 @@ impl Seen {
 /// Add/edit form. Text fields are kept as typed and validated on save.
 #[derive(Debug, Clone)]
 pub struct Editor {
-    pub entry: HostEntry,
+    pub entry: HostText,
     pub port: String,
     pub identity: String,
     pub options: String,
@@ -617,35 +617,65 @@ pub struct Editor {
     pub key_choices: Vec<String>,
     /// Remote Desktop section (#102): on = settings are saved for the host.
     pub rdp_on: bool,
-    pub rdp: telepad_core::rdp::RdpSettings,
+    pub rdp: telepad_domain::rdp::RdpSettings,
     /// Text fields bound to numbers (port, window width / height).
     pub rdp_port: String,
     pub rdp_width: String,
     pub rdp_height: String,
     /// What is saved now (to know whether Save changes it).
-    pub rdp_saved: Option<telepad_core::rdp::RdpSettings>,
+    pub rdp_saved: Option<telepad_domain::rdp::RdpSettings>,
     /// Settings to write once the host itself is saved.
-    pub rdp_pending: Option<Option<telepad_core::rdp::RdpSettings>>,
+    pub rdp_pending: Option<Option<telepad_domain::rdp::RdpSettings>>,
     /// Windows Credential Manager (#108): a password is saved for the
     /// address (`None` while unknown), the two password fields, the result.
     pub rdp_cred_saved: Option<bool>,
-    pub rdp_cred_pass: telepad_core::secret::Secret,
-    pub rdp_cred_pass2: telepad_core::secret::Secret,
+    pub rdp_cred_pass: telepad_domain::secret::Secret,
+    pub rdp_cred_pass2: telepad_domain::secret::Secret,
     pub rdp_cred_note: Option<Result<String, String>>,
     /// Save / Forget is on its way to the password store (#299).
     pub rdp_cred_busy: bool,
 }
 
+/// What the host dialog's text fields hold: any text, until it is saved.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct HostText {
+    /// The host being edited; `None` for a new one.
+    pub id: Option<i64>,
+    pub alias: String,
+    pub hostname: String,
+    pub user: String,
+    pub note: String,
+    pub group: String,
+    pub cluster: String,
+}
+
+impl HostText {
+    pub fn set(&self, kind: SetKind) -> &str {
+        match kind {
+            SetKind::Group => &self.group,
+            SetKind::Cluster => &self.cluster,
+        }
+    }
+
+    pub fn set_mut(&mut self, kind: SetKind) -> &mut String {
+        match kind {
+            SetKind::Group => &mut self.group,
+            SetKind::Cluster => &mut self.cluster,
+        }
+    }
+}
+
 impl Editor {
-    pub fn new(entry: HostEntry) -> Self {
+    /// The dialog for a host that does not exist yet.
+    pub fn empty() -> Self {
         Self {
             cloned_from: None,
-            port: entry.port.to_string(),
-            identity: entry.identity_file.clone().unwrap_or_default(),
-            options: store::options_text(&entry.options),
-            monitored: !entry.unmonitored,
-            access: entry.access,
-            entry,
+            port: Access::Ssh.default_port().to_string(),
+            identity: String::new(),
+            options: String::new(),
+            monitored: true,
+            access: Access::Ssh,
+            entry: HostText::default(),
             error: None,
             confirm_delete: false,
             key_choices: Vec::new(),
@@ -661,6 +691,26 @@ impl Editor {
             rdp_cred_pass2: Default::default(),
             rdp_cred_note: None,
             rdp_cred_busy: false,
+        }
+    }
+
+    pub fn new(entry: HostEntry) -> Self {
+        Self {
+            port: entry.port.to_string(),
+            identity: entry.identity_file.unwrap_or_default(),
+            options: store::options_text(&entry.options),
+            monitored: !entry.unmonitored,
+            access: entry.access,
+            entry: HostText {
+                id: entry.id,
+                alias: entry.alias.into(),
+                hostname: entry.hostname,
+                user: entry.user,
+                note: entry.note,
+                group: entry.group,
+                cluster: entry.cluster,
+            },
+            ..Self::empty()
         }
     }
 
@@ -694,7 +744,7 @@ impl Editor {
     }
 
     /// Fill the Remote Desktop section from saved settings (#102).
-    pub fn set_rdp(&mut self, saved: Option<&telepad_core::rdp::RdpSettings>) {
+    pub fn set_rdp(&mut self, saved: Option<&telepad_domain::rdp::RdpSettings>) {
         self.rdp_saved = saved.cloned();
         self.rdp_on = saved.is_some();
         let r = saved.cloned().unwrap_or_default();
@@ -703,7 +753,7 @@ impl Editor {
         } else {
             r.port.to_string()
         };
-        if let telepad_core::rdp::Screen::Window { width, height } = r.screen {
+        if let telepad_domain::rdp::Screen::Window { width, height } = r.screen {
             self.rdp_width = width.to_string();
             self.rdp_height = height.to_string();
         }
@@ -711,7 +761,7 @@ impl Editor {
     }
 
     /// The Remote Desktop settings the form says (`None` = none saved).
-    pub fn build_rdp(&self) -> Result<Option<telepad_core::rdp::RdpSettings>, String> {
+    pub fn build_rdp(&self) -> Result<Option<telepad_domain::rdp::RdpSettings>, String> {
         if !self.rdp_on {
             return Ok(None);
         }
@@ -726,13 +776,13 @@ impl Editor {
                 .parse()
                 .map_err(|_| "Remote Desktop port must be 1-65535 (or empty)".to_string())?,
         };
-        if let telepad_core::rdp::Screen::Window { .. } = r.screen {
+        if let telepad_domain::rdp::Screen::Window { .. } = r.screen {
             let n = |s: &str| {
                 s.trim()
                     .parse::<u16>()
                     .map_err(|_| "Window size must be numbers".to_string())
             };
-            r.screen = telepad_core::rdp::Screen::Window {
+            r.screen = telepad_domain::rdp::Screen::Window {
                 width: n(&self.rdp_width)?,
                 height: n(&self.rdp_height)?,
             };
@@ -743,17 +793,13 @@ impl Editor {
 
     /// New host with the connection settings (User, Port, IdentityFile) of `src`.
     pub fn clone_of(src: &HostEntry) -> Self {
-        let entry = HostEntry {
-            user: src.user.clone(),
-            port: src.port,
-            identity_file: src.identity_file.clone(),
-            access: src.access,
-            ..HostEntry::new("")
-        };
-        Self {
-            cloned_from: Some(src.alias.clone()),
-            ..Self::new(entry)
-        }
+        let mut ed = Self::empty();
+        ed.cloned_from = Some(src.alias.to_string());
+        ed.entry.user = src.user.clone();
+        ed.port = src.port.to_string();
+        ed.identity = src.identity_file.clone().unwrap_or_default();
+        ed.access = src.access;
+        ed
     }
 
     pub fn title(&self) -> String {
@@ -773,21 +819,26 @@ impl Editor {
     }
 
     pub fn build(&self) -> Result<HostEntry, String> {
-        let mut e = self.entry.clone();
-        e.alias = e.alias.trim().to_string();
-        e.hostname = e.hostname.trim().to_string();
-        e.user = e.user.trim().to_string();
-        e.note = e.note.trim().to_string();
-        e.port = self
+        let port = self
             .port
             .trim()
             .parse()
             .map_err(|_| "Port must be a number 1-65535".to_string())?;
         let id = self.identity.trim();
-        e.identity_file = (!id.is_empty()).then(|| id.to_string());
-        e.options = store::decode_options(&self.options);
-        e.unmonitored = !self.monitored;
-        e.access = self.access;
+        let e = HostEntry {
+            id: self.entry.id,
+            alias: self.entry.alias.trim().parse()?,
+            hostname: self.entry.hostname.trim().to_string(),
+            user: self.entry.user.trim().to_string(),
+            port,
+            identity_file: (!id.is_empty()).then(|| id.to_string()),
+            note: self.entry.note.trim().to_string(),
+            options: store::decode_options(&self.options),
+            unmonitored: !self.monitored,
+            access: self.access,
+            group: self.entry.group.clone(),
+            cluster: self.entry.cluster.clone(),
+        };
         e.validate()?;
         Ok(e)
     }
@@ -888,7 +939,7 @@ impl Model {
 
     /// This host's automatic checks are paused (one by one, #122).
     pub fn host_paused(&self, h: &HostState) -> bool {
-        self.paused_hosts.contains(&h.entry.alias)
+        self.paused_hosts.contains(h.entry.alias.as_str())
     }
 
     pub fn message_at(&self, now: Instant) -> Option<&str> {

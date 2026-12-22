@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
-use crate::config::{self, Access, HostEntry, HostSet, Inventory, SetKind};
+use crate::config::{self, Access, Alias, HostEntry, HostSet, Inventory, SetKind};
 use crate::files::places;
 use crate::json;
 use crate::update::UpdateConfig;
@@ -501,6 +501,12 @@ PRAGMA user_version = {SCHEMA_VERSION};"
     }
 
     pub fn hosts(&self) -> Result<Vec<HostEntry>, StoreError> {
+        Ok(self.checked_hosts()?.0)
+    }
+
+    /// The hosts, and the rows whose name is no alias (the file was changed
+    /// by another program): those never reach the ssh config.
+    pub fn checked_hosts(&self) -> Result<(Vec<HostEntry>, Vec<String>), StoreError> {
         let mut st = self.conn.prepare(
             "SELECT id, alias, hostname, user, port, identity_file, description, options, monitored,
                     access, grp, cluster
@@ -508,9 +514,13 @@ PRAGMA user_version = {SCHEMA_VERSION};"
         )?;
         let rows = st.query_map([], |r| {
             let options: String = r.get(7)?;
-            Ok(HostEntry {
+            let name: String = r.get(1)?;
+            let Ok(alias) = Alias::try_from(name.as_str()) else {
+                return Ok(Err(name));
+            };
+            Ok(Ok(HostEntry {
                 id: Some(r.get(0)?),
-                alias: r.get(1)?,
+                alias,
                 hostname: r.get(2)?,
                 user: r.get(3)?,
                 port: r.get::<_, i64>(4)?.clamp(1, 65535) as u16,
@@ -521,9 +531,16 @@ PRAGMA user_version = {SCHEMA_VERSION};"
                 access: Access::from_db(&r.get::<_, String>(9)?),
                 group: r.get(10)?,
                 cluster: r.get(11)?,
-            })
+            }))
         })?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        let (mut hosts, mut refused) = (Vec::new(), Vec::new());
+        for row in rows {
+            match row? {
+                Ok(h) => hosts.push(h),
+                Err(name) => refused.push(name),
+            }
+        }
+        Ok((hosts, refused))
     }
 
     pub fn global(&self) -> Result<String, StoreError> {
@@ -845,6 +862,7 @@ PRAGMA user_version = {SCHEMA_VERSION};"
                 .map(|&k| Ok((k, self.sets(k)?)))
                 .collect::<Result<_, StoreError>>()?,
             portainers: self.portainers()?,
+            refused: Vec::new(),
         })
     }
 
@@ -981,7 +999,7 @@ PRAGMA user_version = {SCHEMA_VERSION};"
             .conn
             .query_row(
                 "SELECT id FROM hosts WHERE alias = ?1",
-                params![h.alias],
+                params![h.alias.as_str()],
                 |r| r.get(0),
             )
             .optional()?;
@@ -1007,7 +1025,7 @@ PRAGMA user_version = {SCHEMA_VERSION};"
                      WHERE id=?1",
                     params![
                         id,
-                        h.alias,
+                        h.alias.as_str(),
                         h.hostname,
                         h.user,
                         h.port,
@@ -1042,7 +1060,7 @@ PRAGMA user_version = {SCHEMA_VERSION};"
                      VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
                             (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM hosts))",
                     params![
-                        h.alias,
+                        h.alias.as_str(),
                         h.hostname,
                         h.user,
                         h.port,
@@ -1166,20 +1184,7 @@ PRAGMA user_version = {SCHEMA_VERSION};"
             config::check_set_name(kind, name).map_err(StoreError::Invalid)?;
         }
         let tx = self.conn.transaction()?;
-        let probe = HostEntry {
-            group: if kind == SetKind::Group {
-                name.into()
-            } else {
-                String::new()
-            },
-            cluster: if kind == SetKind::Cluster {
-                name.into()
-            } else {
-                String::new()
-            },
-            ..HostEntry::default()
-        };
-        ensure_sets(&tx, &probe)?;
+        ensure_set(&tx, kind, name)?;
         for id in ids {
             tx.execute(
                 &format!(
@@ -1349,6 +1354,9 @@ PRAGMA user_version = {SCHEMA_VERSION};"
         inv: &Inventory,
         mode: ImportMode,
     ) -> Result<ImportSummary, StoreError> {
+        if let Some(e) = inv.refused.first() {
+            return Err(StoreError::Invalid(e.clone()));
+        }
         for h in &inv.hosts {
             h.validate()
                 .map_err(|e| StoreError::Invalid(format!("{}: {e}", h.alias)))?;
@@ -1409,7 +1417,7 @@ PRAGMA user_version = {SCHEMA_VERSION};"
             tx.execute(
                 upsert_sql,
                 params![
-                    h.alias,
+                    h.alias.as_str(),
                     h.hostname,
                     h.user,
                     h.port,
@@ -1532,6 +1540,7 @@ pub fn parse_pasted(text: &str) -> (Inventory, Vec<String>) {
     } else {
         parse_host_lines(t)
     };
+    problems.append(&mut inv.refused);
     inv.hosts.retain(|h| match h.validate() {
         Ok(()) => true,
         Err(e) => {
@@ -1582,11 +1591,14 @@ fn parse_host_lines(t: &str) -> (Inventory, Vec<String>) {
             problems.push(format!("line {n}: alias {alias} appears twice"));
             continue;
         }
+        let Some(name) = inv.alias(alias) else {
+            continue;
+        };
         inv.hosts.push(HostEntry {
             hostname: host.to_string(),
             user: user.to_string(),
             port,
-            ..HostEntry::new(alias)
+            ..HostEntry::new(name)
         });
     }
     (inv, problems)
@@ -1608,15 +1620,13 @@ fn parse_json_import(t: &str) -> Result<Inventory, StoreError> {
         }
         _ => return Err(StoreError::Invalid("no list of hosts in this JSON".into())),
     };
-    let hosts = list
-        .iter()
-        .enumerate()
-        .map(|(i, h)| {
-            host_from_json(h).ok_or_else(|| {
-                StoreError::Invalid(format!("host #{}: needs at least a name or address", i + 1))
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut inv = Inventory::default();
+    for (i, h) in list.iter().enumerate() {
+        let host = host_from_json(h, &mut inv).ok_or_else(|| {
+            StoreError::Invalid(format!("host #{}: needs at least a name or address", i + 1))
+        })?;
+        inv.hosts.extend(host);
+    }
     // Telepad's own export keeps Remote Desktop settings by alias (#102).
     let rdp = match &v {
         serde_json::Value::Object(o) => o
@@ -1642,11 +1652,11 @@ fn parse_json_import(t: &str) -> Result<Inventory, StoreError> {
         _ => Default::default(),
     };
     Ok(Inventory {
-        hosts,
         global,
         rdp,
         sets,
         portainers,
+        ..inv
     })
 }
 
@@ -1667,7 +1677,9 @@ fn field<'a>(
     })
 }
 
-fn host_from_json(v: &serde_json::Value) -> Option<HostEntry> {
+/// `None`: neither a name nor an address. `Some(None)`: the name is no alias
+/// (noted in `inv`).
+fn host_from_json(v: &serde_json::Value, inv: &mut Inventory) -> Option<Option<HostEntry>> {
     let o = v.as_object()?;
     let text = |names: &[&str]| -> Option<String> {
         field(o, names).and_then(|v| match v {
@@ -1694,6 +1706,9 @@ fn host_from_json(v: &serde_json::Value) -> Option<HostEntry> {
         (None, Some(h), None) => (h.clone(), h),
         (None, None, Some(h)) => (h.clone(), h),
         (None, None, None) => return None,
+    };
+    let Some(alias) = inv.alias(&alias) else {
+        return Some(None);
     };
     let access = text(&["access", "type", "protocol"])
         .map(|a| Access::from_db(&a))
@@ -1725,7 +1740,7 @@ fn host_from_json(v: &serde_json::Value) -> Option<HostEntry> {
             .collect(),
         _ => Vec::new(),
     };
-    Some(HostEntry {
+    Some(Some(HostEntry {
         id: None,
         alias,
         hostname,
@@ -1745,21 +1760,25 @@ fn host_from_json(v: &serde_json::Value) -> Option<HostEntry> {
         access,
         group: text(&["group"]).unwrap_or_default(),
         cluster: text(&["cluster"]).unwrap_or_default(),
-    })
+    }))
 }
 
 /// Make sure the group / cluster names `h` uses have an entry (#144).
 fn ensure_sets(conn: &Connection, h: &HostEntry) -> Result<(), StoreError> {
     for kind in SetKind::ALL {
-        let name = h.set(kind);
-        if !name.is_empty() {
-            conn.execute(
-                "INSERT OR IGNORE INTO host_sets(kind, name, position)
-                 VALUES(?1, ?2, (SELECT COALESCE(MAX(position), 0) + 1 FROM host_sets
-                                 WHERE kind = ?1))",
-                params![kind.as_str(), name],
-            )?;
-        }
+        ensure_set(conn, kind, h.set(kind))?;
+    }
+    Ok(())
+}
+
+fn ensure_set(conn: &Connection, kind: SetKind, name: &str) -> Result<(), StoreError> {
+    if !name.is_empty() {
+        conn.execute(
+            "INSERT OR IGNORE INTO host_sets(kind, name, position)
+             VALUES(?1, ?2, (SELECT COALESCE(MAX(position), 0) + 1 FROM host_sets
+                             WHERE kind = ?1))",
+            params![kind.as_str(), name],
+        )?;
     }
     Ok(())
 }
@@ -1845,14 +1864,14 @@ mod tests {
         let mut next = sample();
         next.hosts[1].hostname = "10.0.0.20".into();
         next.hosts.truncate(2);
-        next.hosts.push(HostEntry::new("db"));
+        next.hosts.push(HostEntry::new("db".parse().unwrap()));
         let p = s.preview_import(&next, ImportMode::Merge).unwrap();
         assert_eq!((p.added, p.updated, p.unchanged), (1, 1, 1));
         s.import(&next, ImportMode::Merge).unwrap();
         assert_eq!(s.hosts().unwrap().len(), 3);
 
         let only = Inventory {
-            hosts: vec![HostEntry::new("db")],
+            hosts: vec![HostEntry::new("db".parse().unwrap())],
             global: String::new(),
             ..Default::default()
         };
@@ -1867,10 +1886,15 @@ mod tests {
         let mut s = mem();
         let ids: Vec<i64> = ["a", "b", "c"]
             .iter()
-            .map(|a| s.save_host(&HostEntry::new(a)).unwrap())
+            .map(|a| s.save_host(&HostEntry::new(a.parse().unwrap())).unwrap())
             .collect();
         s.save_order(&[ids[2], ids[0], ids[1]]).unwrap();
-        let order: Vec<String> = s.hosts().unwrap().into_iter().map(|h| h.alias).collect();
+        let order: Vec<String> = s
+            .hosts()
+            .unwrap()
+            .into_iter()
+            .map(|h| h.alias.to_string())
+            .collect();
         assert_eq!(order, ["c", "a", "b"]);
         let cfg = config::to_ssh_config(&s.inventory().unwrap());
         assert!(cfg.find("Host c").unwrap() < cfg.find("Host a").unwrap());
@@ -1879,19 +1903,20 @@ mod tests {
     #[test]
     fn save_validates_and_rejects_duplicate_alias() {
         let s = mem();
-        let id = s.save_host(&HostEntry::new("a")).unwrap();
-        s.save_host(&HostEntry::new("b")).unwrap();
+        let id = s.save_host(&HostEntry::new("a".parse().unwrap())).unwrap();
+        s.save_host(&HostEntry::new("b".parse().unwrap())).unwrap();
         let mut a = s.hosts().unwrap().remove(0);
         assert_eq!(a.id, Some(id));
-        a.alias = "b".into();
+        a.alias = "b".parse().unwrap();
         assert!(s.save_host(&a).is_err());
-        a.alias = "a2".into();
+        a.alias = "a2".parse().unwrap();
         a.unmonitored = true;
         s.save_host(&a).unwrap();
         let got = s.hosts().unwrap();
         assert_eq!(got[0].alias, "a2");
         assert!(got[0].unmonitored);
-        assert!(s.save_host(&HostEntry::new("has space")).is_err());
+        a.hostname = "192.0.2.1\nProxyCommand x".into();
+        assert!(s.save_host(&a).is_err());
         s.delete_host(id).unwrap();
         assert_eq!(s.hosts().unwrap().len(), 1);
     }
@@ -1899,16 +1924,19 @@ mod tests {
     #[test]
     fn host_changes_apply_in_one_transaction() {
         let s = mem();
-        let a = s.save_host(&HostEntry::new("alpha")).unwrap();
-        s.save_host(&HostEntry::new("bravo")).unwrap();
-        let mut a2 = HostEntry::new("alpha");
+        let a = s
+            .save_host(&HostEntry::new("alpha".parse().unwrap()))
+            .unwrap();
+        s.save_host(&HostEntry::new("bravo".parse().unwrap()))
+            .unwrap();
+        let mut a2 = HostEntry::new("alpha".parse().unwrap());
         a2.id = Some(a);
         a2.user = "ops".into();
         // A failing upsert (duplicate alias) rolls the delete back too.
-        let dup = HostEntry::new("bravo");
+        let dup = HostEntry::new("bravo".parse().unwrap());
         assert!(s.apply_host_changes(&[a2.clone(), dup], &[a]).is_err());
         assert_eq!(s.hosts().unwrap().len(), 2);
-        s.apply_host_changes(&[a2, HostEntry::new("charlie")], &[])
+        s.apply_host_changes(&[a2, HostEntry::new("charlie".parse().unwrap())], &[])
             .unwrap();
         let h = s.hosts().unwrap();
         assert_eq!(
@@ -1923,13 +1951,13 @@ mod tests {
             // Favorites follow a rename and go with a delete (#249).
             let mut p = places::Places::default();
             p.add("Web", "/srv/www");
-            let mut h = HostEntry::new("fav-01");
+            let mut h = HostEntry::new("fav-01".parse().unwrap());
             h.hostname = "192.0.2.50".into();
             h.id = Some(s.save_host(&h).unwrap());
             s.set_files_places("fav-01", &p).unwrap();
             s.set_files_places(crate::config::LOCAL_ALIAS, &p).unwrap();
             s.set_files_paths("fav-01", "/l", "/r").unwrap();
-            h.alias = "fav-02".into();
+            h.alias = "fav-02".parse().unwrap();
             s.save_host(&h).unwrap();
             assert_eq!(s.files_places("fav-02").unwrap(), p);
             assert_eq!(s.files_places("fav-01").unwrap(), Default::default());
@@ -1992,7 +2020,7 @@ mod tests {
         };
         let s = mem();
         s.save_host(&crate::config::HostEntry {
-            alias: "web-01".into(),
+            alias: "web-01".parse().unwrap(),
             hostname: "192.0.2.10".into(),
             port: 22,
             ..Default::default()
@@ -2034,7 +2062,7 @@ mod tests {
         );
         // Renaming the host keeps them; deleting it removes them.
         let mut h = s.hosts().unwrap().remove(0);
-        h.alias = "web-02".into();
+        h.alias = "web-02".parse().unwrap();
         s.save_host(&h).unwrap();
         let got = s.security().unwrap();
         assert_eq!(got.accepts[0].alias, "web-02");
@@ -2050,7 +2078,7 @@ mod tests {
     fn certificate_options_and_settings_are_kept() {
         let s = mem();
         s.save_host(&crate::config::HostEntry {
-            alias: "mx-01".into(),
+            alias: "mx-01".parse().unwrap(),
             hostname: "192.0.2.25".into(),
             port: 22,
             ..Default::default()
@@ -2093,7 +2121,7 @@ mod tests {
         let h = s.hosts().unwrap();
         assert_eq!(h[0].alias, "old");
         assert_eq!(h[0].access, Access::Ssh);
-        let mut w = HostEntry::new("win5");
+        let mut w = HostEntry::new("win5".parse().unwrap());
         w.hostname = "198.51.100.5".into();
         w.access = Access::Rdp;
         w.port = 3389;
@@ -2118,12 +2146,12 @@ mod tests {
     #[test]
     fn groups_and_clusters_rename_delete_assign_and_order() {
         let mut s = mem();
-        let mut a = HostEntry::new("web1");
+        let mut a = HostEntry::new("web1".parse().unwrap());
         a.hostname = "192.0.2.10".into();
         a.group = "Office".into();
         a.cluster = "Web".into();
         let a = s.save_host(&a).unwrap();
-        let mut b = HostEntry::new("web2");
+        let mut b = HostEntry::new("web2".parse().unwrap());
         b.group = "Lab".into();
         b.cluster = "Web".into();
         let b = s.save_host(&b).unwrap();
@@ -2181,7 +2209,7 @@ mod tests {
     #[test]
     fn groups_and_clusters_survive_json_and_openssh_export() {
         let mut s = mem();
-        let mut a = HostEntry::new("web1");
+        let mut a = HostEntry::new("web1".parse().unwrap());
         a.group = "Office".into();
         a.cluster = "Ceph 1".into();
         s.save_host(&a).unwrap();
@@ -2264,17 +2292,25 @@ mod tests {
         let mut s = mem();
         let ids: Vec<i64> = ["alpha", "bravo", "charlie", "delta"]
             .iter()
-            .map(|a| s.save_host(&HostEntry::new(a)).unwrap())
+            .map(|a| s.save_host(&HostEntry::new(a.parse().unwrap())).unwrap())
             .collect();
         s.save_order(&[ids[3], ids[1], ids[2], ids[0]]).unwrap();
         let names = |s: &Store| -> Vec<String> {
-            s.hosts().unwrap().into_iter().map(|h| h.alias).collect()
+            s.hosts()
+                .unwrap()
+                .into_iter()
+                .map(|h| h.alias.to_string())
+                .collect()
         };
 
-        let mut bravo = HostEntry::new("bravo");
+        let mut bravo = HostEntry::new("bravo".parse().unwrap());
         bravo.hostname = "192.0.2.21".into();
         let inv = Inventory {
-            hosts: vec![HostEntry::new("echo01"), bravo, HostEntry::new("foxtrot")],
+            hosts: vec![
+                HostEntry::new("echo01".parse().unwrap()),
+                bravo,
+                HostEntry::new("foxtrot".parse().unwrap()),
+            ],
             global: String::new(),
             ..Default::default()
         };
@@ -2290,13 +2326,39 @@ mod tests {
         assert_eq!(names(&s), ["echo01", "bravo", "foxtrot"]);
     }
 
+    /// A row another program wrote: it does not reach the ssh config and does
+    /// not stop the other hosts (#302).
+    #[test]
+    fn a_row_whose_name_is_no_alias_is_left_out_and_named() {
+        let mut s = mem();
+        s.import(&sample(), ImportMode::Merge).unwrap();
+        s.conn
+            .execute(
+                "UPDATE hosts SET alias = 'x' || char(10) || 'ProxyCommand y' WHERE id =
+                 (SELECT MIN(id) FROM hosts)",
+                [],
+            )
+            .unwrap();
+        let (hosts, refused) = s.checked_hosts().unwrap();
+        assert_eq!((hosts.len(), refused.len()), (1, 1));
+        assert!(!config::to_ssh_config(&s.inventory().unwrap()).contains("ProxyCommand y"));
+    }
+
     #[test]
     fn bad_import_changes_nothing() {
         let mut s = mem();
         s.import(&sample(), ImportMode::Merge).unwrap();
         let mut bad = sample();
-        bad.hosts.push(HostEntry::new("bad alias"));
+        bad.hosts[1].hostname = "a\nb".into();
         assert!(s.import(&bad, ImportMode::Replace).is_err());
+        for text in [
+            "Host web1\nHost a/b\n",
+            r#"[{"alias": "web1"}, {"alias": "bad alias"}]"#,
+        ] {
+            let bad = parse_import(text).unwrap();
+            let e = s.import(&bad, ImportMode::Replace).unwrap_err();
+            assert!(e.to_string().contains("Alias must be"), "{e}");
+        }
         assert_eq!(s.hosts().unwrap().len(), 2);
     }
 
@@ -2368,7 +2430,7 @@ mod tests {
     fn rdp_settings_follow_their_host_and_travel_in_json() {
         use crate::rdp::{RdpSettings, Screen};
         let s = mem();
-        let mut w = HostEntry::new("win1");
+        let mut w = HostEntry::new("win1".parse().unwrap());
         w.hostname = "198.51.100.7".into();
         w.access = Access::Rdp;
         w.port = 3389;
@@ -2396,7 +2458,7 @@ mod tests {
         );
         // Rename: the settings follow.
         w.id = Some(id);
-        w.alias = "win2".into();
+        w.alias = "win2".parse().unwrap();
         s.save_host(&w).unwrap();
         assert_eq!(s.rdp_all().unwrap().get("win2"), Some(&r));
         // JSON export / import keeps them.
@@ -2421,7 +2483,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         {
             let s = Store::open(&path).unwrap();
-            s.save_host(&HostEntry::new("a")).unwrap();
+            s.save_host(&HostEntry::new("a".parse().unwrap())).unwrap();
             s.conn
                 .execute_batch("DROP TABLE rdp_settings; PRAGMA user_version = 3;")
                 .unwrap();
@@ -2496,7 +2558,7 @@ mod tests {
             .into_iter()
             .find(|h| h.alias == "web")
             .unwrap();
-        web.alias = "web1".into();
+        web.alias = "web1".parse().unwrap();
         s.save_host(&web).unwrap();
         assert_eq!(s.portainers().unwrap()[0].alias, "web1");
         // JSON export / import: no token field, ever.
@@ -2579,7 +2641,7 @@ mod tests {
         );
         // Replace import without portainers keeps existing host's portainer and unknown table.
         let mut only_web = Inventory {
-            hosts: vec![HostEntry::new("web")],
+            hosts: vec![HostEntry::new("web".parse().unwrap())],
             ..Default::default()
         };
         only_web.hosts[0].hostname = "10.0.0.22".into();

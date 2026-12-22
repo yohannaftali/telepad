@@ -4,13 +4,13 @@
 
 use std::time::{Duration, Instant};
 
-use telepad_core::collector::{Reach, ReadError, Scope, Update as CUpdate};
-use telepad_core::config::HostEntry;
-use telepad_core::db::{DbTarget, Engine, Profile};
-use telepad_core::files::{Entry, Kind};
-use telepad_core::prefs::{Current, WorkspacePrefs};
-use telepad_core::store::UiPrefs;
-use telepad_core::update::UpdateConfig;
+use telepad_domain::collector::{Reach, ReadError, Scope, Update as CUpdate};
+use telepad_domain::config::HostEntry;
+use telepad_domain::db::{DbTarget, Engine, Profile};
+use telepad_domain::files::{Entry, Kind};
+use telepad_domain::prefs::{Current, WorkspacePrefs};
+use telepad_domain::store::UiPrefs;
+use telepad_domain::update::UpdateConfig;
 
 use crate::db::{DbEffect, DbMsg, DbStatus};
 use crate::files::{FmEffect, FmMsg, Mode, Side};
@@ -19,16 +19,17 @@ use crate::*;
 
 fn hosts() -> Msg {
     Msg::HostsLoaded {
+        refused: vec![],
         hosts: Ok(vec![
             HostEntry {
                 id: Some(1),
                 hostname: "192.0.2.10".into(),
-                ..HostEntry::new("web1")
+                ..HostEntry::new("web1".parse().unwrap())
             },
             HostEntry {
                 id: Some(2),
                 hostname: "192.0.2.20".into(),
-                ..HostEntry::new("dock1")
+                ..HostEntry::new("dock1".parse().unwrap())
             },
         ]),
         ssh_config_error: None,
@@ -239,7 +240,7 @@ fn db_token(container: &str) -> String {
     )
 }
 
-fn report_done(alias: &str, result: Result<Box<telepad_core::model::HostReport>, String>) -> Msg {
+fn report_done(alias: &str, result: Result<Box<telepad_domain::model::HostReport>, String>) -> Msg {
     Msg::Collected(CUpdate::Done {
         alias: alias.into(),
         result: result.map_err(ReadError::other),
@@ -314,7 +315,7 @@ fn a_database_without_a_saved_password_waits_on_the_connect_form() {
 #[test]
 fn a_database_that_is_gone_is_left_out_with_a_note() {
     let (mut s, _) = started(&format!("|0|0|{0}|{0}", db_token("removed-db")));
-    let report = telepad_core::model::HostReport::default();
+    let report = telepad_domain::model::HostReport::default();
     update(
         &mut s,
         report_done("dock1", Ok(Box::new(report))),
@@ -365,13 +366,13 @@ fn unsaved_editor(s: &mut State) {
                 tab,
                 load: crate::editor::Load::Open,
                 result: Ok((
-                    telepad_core::files::text::Doc {
+                    telepad_domain::files::text::Doc {
                         text: "127.0.0.1 localhost
 "
                         .into(),
                         ..Default::default()
                     },
-                    telepad_core::files::edit::Stamp {
+                    telepad_domain::files::edit::Stamp {
                         size: 20,
                         mtime: Some(1),
                         nanos: 0,

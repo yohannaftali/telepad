@@ -20,7 +20,7 @@ fn host(id: i64) -> HostState {
     let mut h = HostState::new(HostEntry {
         id: Some(id),
         hostname: format!("192.0.2.{}", id % 250),
-        ..HostEntry::new(&format!("node-{id:02}"))
+        ..HostEntry::new(format!("node-{id:02}").parse().unwrap())
     });
     let containers = (0..10)
         .map(|c| Container {

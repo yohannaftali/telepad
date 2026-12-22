@@ -146,7 +146,7 @@ mod tests {
     fn builds_rsync_arguments() {
         let mut s = SshSettings::new(PathBuf::from("/home/me/my telepad/telepad.ssh_config"));
         s.ssh_program = PathBuf::from("/usr/bin/ssh");
-        let h = HostEntry::new("web1");
+        let h = HostEntry::new("web1".parse().unwrap());
         let opts = super::super::transfer::Options {
             newer_only: true,
             exclude: vec!["node_modules".into()],

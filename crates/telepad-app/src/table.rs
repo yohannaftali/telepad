@@ -5,8 +5,8 @@ use std::cmp::Ordering;
 use std::net::IpAddr;
 use std::time::Instant;
 
-use telepad_core::eol::Support;
-use telepad_core::model::{Container, Disk, HostReport, Maintenance, SensorKind};
+use telepad_domain::eol::Support;
+use telepad_domain::model::{Container, Disk, HostReport, Maintenance, SensorKind};
 
 use crate::state::{HostState, Model, matches_filter};
 

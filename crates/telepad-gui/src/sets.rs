@@ -456,13 +456,13 @@ fn add_hosts(p: &P<'_>) -> Option<Dialog> {
                 let now = shown_name(kind, e.set(kind));
                 Checkbox::new(("add-host", n))
                     .label(format!("{}  ·  {}  ({now})", e.alias, e.hostname))
-                    .checked(a.chosen.contains(&e.alias))
+                    .checked(a.chosen.contains(e.alias.as_str()))
                     .on_click(p.edit(move |d, on: &bool| {
                         if let Some(a) = &mut d.sets.add_hosts {
                             if *on {
-                                a.chosen.insert(alias.clone());
+                                a.chosen.insert(alias.to_string());
                             } else {
-                                a.chosen.remove(&alias);
+                                a.chosen.remove(alias.as_str());
                             }
                         }
                     }))

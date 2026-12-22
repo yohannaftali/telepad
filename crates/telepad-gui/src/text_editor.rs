@@ -140,7 +140,7 @@ fn session(m: &Model, id: u64) -> Option<&FileSession> {
 
 fn place(s: &FileSession, side: Side) -> String {
     match side {
-        Side::Remote if !s.host.is_local() => s.host.alias.clone(),
+        Side::Remote if !s.host.is_local() => s.host.alias.to_string(),
         _ => "this computer".into(),
     }
 }

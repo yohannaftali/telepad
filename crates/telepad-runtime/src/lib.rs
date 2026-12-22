@@ -249,8 +249,13 @@ impl Runtime {
                 let _ = self.tx.send(Msg::RdpLoaded(
                     ws.store.rdp_all().map_err(|e| e.to_string()),
                 ));
+                let (hosts, refused) = match ws.store.checked_hosts() {
+                    Ok((hosts, refused)) => (Ok(hosts), refused),
+                    Err(e) => (Err(e.to_string()), Vec::new()),
+                };
                 Some(Msg::HostsLoaded {
-                    hosts: ws.store.hosts().map_err(|e| e.to_string()),
+                    hosts,
+                    refused,
                     ssh_config_error,
                 })
             }
@@ -265,7 +270,7 @@ impl Runtime {
                 Some(Msg::HostSaved(
                     ws.store
                         .save_host(&entry)
-                        .map(|id| (id, entry.alias.clone()))
+                        .map(|id| (id, entry.alias.to_string()))
                         .map_err(|e| e.to_string()),
                 ))
             }
@@ -370,9 +375,9 @@ impl Runtime {
             }
             Effect::OpenRdp(h) => {
                 let host = if h.hostname.is_empty() {
-                    &h.alias
+                    h.alias.as_str()
                 } else {
-                    &h.hostname
+                    h.hostname.as_str()
                 };
                 // RDP-only hosts keep their RDP port in `port`.
                 let port = if h.access == telepad_core::config::Access::Rdp {
@@ -384,7 +389,7 @@ impl Runtime {
                     .ws
                     .as_ref()
                     .and_then(|ws| ws.store.rdp_all().ok())
-                    .and_then(|mut m| m.remove(&h.alias));
+                    .and_then(|mut m| m.remove(h.alias.as_str()));
                 let text = match saved {
                     Some(r) => match platform::open_rdp_with(&r, host, port, &h.alias) {
                         Ok(not) if not.is_empty() => {

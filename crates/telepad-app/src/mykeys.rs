@@ -5,8 +5,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use telepad_core::local_keys::{self, Format, GenType, LocalKey, Target};
-use telepad_core::secret::Secret;
+use telepad_domain::local_keys::{self, Format, GenType, LocalKey, Target};
+use telepad_domain::secret::Secret;
 
 /// What the tab shows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -160,7 +160,7 @@ fn key<'a>(m: &'a MyKeys, path: &PathBuf) -> Option<&'a LocalKey> {
 }
 
 fn default_path(m: &MyKeys, kind: GenType) -> String {
-    telepad_core::local_keys::next_free(&m.dir, kind.file_stem(), &m.names)
+    telepad_domain::local_keys::next_free(&m.dir, kind.file_stem(), &m.names)
         .to_string_lossy()
         .to_string()
 }
@@ -389,7 +389,7 @@ pub fn used_by(m: &crate::Model, k: &LocalKey) -> Vec<String> {
                     || local_keys::expand_home(f, m.my_keys.home()) == k.path
             })
         })
-        .map(|h| h.entry.alias.clone())
+        .map(|h| h.entry.alias.to_string())
         .collect()
 }
 

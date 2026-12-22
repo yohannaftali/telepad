@@ -196,7 +196,7 @@ mod tests {
 
     #[test]
     fn scp_quotes_the_remote_path() {
-        let h = HostEntry::new("web1");
+        let h = HostEntry::new("web1".parse().unwrap());
         assert_eq!(remote_spec(&h, "/srv/a b"), "web1:'/srv/a b'");
         let s = SshSettings::new(std::path::PathBuf::from("/tmp/c"));
         let up = scp_args(&s, &h, true, "/tmp/x", "/srv/a b");

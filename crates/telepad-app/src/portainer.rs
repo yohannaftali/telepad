@@ -8,11 +8,11 @@
 
 use std::time::Instant;
 
-use telepad_core::portainer::{
+use telepad_domain::portainer::{
     Action, ContainerOp, EnvVar, Portainer, ReadError, Snapshot, StackContainer, StackDetail,
     StackUpdate, check_name,
 };
-use telepad_core::secret::Secret;
+use telepad_domain::secret::Secret;
 
 use crate::msg::Effect;
 use crate::state::Model;
@@ -106,7 +106,7 @@ pub struct StackEditor {
     pub env_id: i64,
     pub name: String,
     /// The stack as in the Portainer's last read (status, kind).
-    pub stack: telepad_core::portainer::Stack,
+    pub stack: telepad_domain::portainer::Stack,
     /// Its environment, as Portainer names it.
     pub env_name: String,
     pub env_kind: i64,
@@ -342,13 +342,13 @@ pub enum PtEffect {
     /// a changed certificate the user accepted.
     Read {
         p: Portainer,
-        host: telepad_core::config::HostEntry,
+        host: telepad_domain::config::HostEntry,
         accept: Option<String>,
     },
     /// The form's Test: `token` typed, or `None` for the saved one.
     Test {
         p: Portainer,
-        host: telepad_core::config::HostEntry,
+        host: telepad_domain::config::HostEntry,
         token: Option<Secret>,
     },
     /// Pin a certificate fingerprint.
@@ -358,14 +358,14 @@ pub enum PtEffect {
     /// The containers of a Stack page's stack (#173, #176).
     Containers {
         p: Portainer,
-        host: telepad_core::config::HostEntry,
+        host: telepad_domain::config::HostEntry,
         editor: EditorId,
-        stack: telepad_core::portainer::Stack,
+        stack: telepad_domain::portainer::Stack,
     },
     /// A confirmed action (#173); logged in `history.db`.
     Act {
         p: Portainer,
-        host: telepad_core::config::HostEntry,
+        host: telepad_domain::config::HostEntry,
         origin: Origin,
         act: Action,
         title: String,
@@ -373,7 +373,7 @@ pub enum PtEffect {
     /// The stack and its compose file for the editor.
     LoadStack {
         p: Portainer,
-        host: telepad_core::config::HostEntry,
+        host: telepad_domain::config::HostEntry,
         editor: EditorId,
         stack: i64,
     },
@@ -381,7 +381,7 @@ pub enum PtEffect {
     /// loaded with (`None` = overwrite whatever is there).
     Update {
         p: Portainer,
-        host: telepad_core::config::HostEntry,
+        host: telepad_domain::config::HostEntry,
         editor: EditorId,
         upd: StackUpdate,
         expect: Option<Option<i64>>,
@@ -1144,7 +1144,7 @@ fn take_vars(m: &mut Model, d: &mut PtDraft, editor: EditorId, text: &str, from:
     if !vars_editable(m, editor) {
         return false;
     }
-    match telepad_core::portainer::parse_env_text(text) {
+    match telepad_domain::portainer::parse_env_text(text) {
         Ok(vars) if vars.is_empty() => {
             set_notice(m, editor, Err(format!("No variables in {from}")));
             false
@@ -1153,7 +1153,7 @@ fn take_vars(m: &mut Model, d: &mut PtDraft, editor: EditorId, text: &str, from:
             let Some(dr) = d.editors.get_mut(&editor) else {
                 return false;
             };
-            let (added, changed) = telepad_core::portainer::merge_env(&mut dr.vars, vars);
+            let (added, changed) = telepad_domain::portainer::merge_env(&mut dr.vars, vars);
             set_notice(
                 m,
                 editor,
@@ -1169,7 +1169,7 @@ fn take_vars(m: &mut Model, d: &mut PtDraft, editor: EditorId, text: &str, from:
 }
 
 /// The Portainer `name` and the host its tunnel goes through.
-fn target(m: &Model, name: &str) -> Option<(Portainer, telepad_core::config::HostEntry)> {
+fn target(m: &Model, name: &str) -> Option<(Portainer, telepad_domain::config::HostEntry)> {
     let p = m.pt(name)?.p.clone();
     let host = m
         .hosts
@@ -1230,13 +1230,13 @@ fn run_action(
 /// The stacks named `name` that run on Telepad host `alias`, in the
 /// registered Portainers' last reads (#176).
 pub fn stack_refs(m: &Model, alias: &str, name: &str) -> Vec<StackRef> {
-    let hosts: Vec<telepad_core::config::HostEntry> =
+    let hosts: Vec<telepad_domain::config::HostEntry> =
         m.hosts.iter().map(|h| h.entry.clone()).collect();
     let mut out = Vec::new();
     for r in &m.portainers {
         let Some(snap) = &r.data else { continue };
         for env in &snap.environments {
-            let on = telepad_core::portainer::env_host(env, &r.p.alias, &hosts)
+            let on = telepad_domain::portainer::env_host(env, &r.p.alias, &hosts)
                 .is_some_and(|h| h.alias == alias);
             if !on {
                 continue;
@@ -1437,7 +1437,7 @@ fn checked_form(m: &Model, f: &PtForm) -> Result<Portainer, String> {
 /// Hosts that run a Portainer server (from their last report), with the
 /// published port: (alias, port, https). HTTPS 9443 first, then HTTP 9000.
 pub fn suggestions(m: &Model) -> Vec<(String, u16, bool)> {
-    use telepad_core::model::PortainerRole;
+    use telepad_domain::model::PortainerRole;
     let mut out = Vec::new();
     for h in &m.hosts {
         let Some(r) = h.shown() else { continue };
@@ -1448,9 +1448,9 @@ pub fn suggestions(m: &Model) -> Vec<(String, u16, bool)> {
             let https = c.published.iter().find(|p| p.container_port == 9443);
             let http = c.published.iter().find(|p| p.container_port == 9000);
             if let Some(p) = https {
-                out.push((h.entry.alias.clone(), p.host_port, true));
+                out.push((h.entry.alias.to_string(), p.host_port, true));
             } else if let Some(p) = http {
-                out.push((h.entry.alias.clone(), p.host_port, false));
+                out.push((h.entry.alias.to_string(), p.host_port, false));
             }
         }
     }

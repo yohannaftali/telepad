@@ -91,7 +91,7 @@ impl Runtime {
                     }
                     if let Some(result) = result {
                         let _ = tx.send(Msg::Security(ScMsg::JobDone {
-                            alias: host.alias.clone(),
+                            alias: host.alias.to_string(),
                             job,
                             hunt,
                             result,

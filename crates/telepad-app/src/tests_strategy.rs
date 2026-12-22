@@ -3,12 +3,12 @@
 
 use std::time::{Duration, Instant};
 
-use telepad_core::collector::{Reach, ReadError, ReadErrorKind, Scope, Update};
-use telepad_core::config::{Access, HostEntry};
-use telepad_core::model::HostReport;
-use telepad_core::store::UiPrefs;
-use telepad_core::strategy::{Facts, Loaded, SavedFacts, SlowFacts, StaticFacts, Strategy};
-use telepad_core::update::UpdateConfig;
+use telepad_domain::collector::{Reach, ReadError, ReadErrorKind, Scope, Update};
+use telepad_domain::config::{Access, HostEntry};
+use telepad_domain::model::HostReport;
+use telepad_domain::store::UiPrefs;
+use telepad_domain::strategy::{Facts, Loaded, SavedFacts, SlowFacts, StaticFacts, Strategy};
+use telepad_domain::update::UpdateConfig;
 
 use crate::workspace::Win;
 use crate::*;
@@ -19,7 +19,7 @@ fn host(id: i64, alias: &str) -> HostEntry {
     HostEntry {
         id: Some(id),
         hostname: format!("192.0.2.{id}"),
-        ..HostEntry::new(alias)
+        ..HostEntry::new(alias.parse().unwrap())
     }
 }
 
@@ -53,6 +53,7 @@ fn load(s: &mut State, hosts: Vec<HostEntry>, now: Instant) -> Vec<Effect> {
     update(
         s,
         Msg::HostsLoaded {
+            refused: vec![],
             hosts: Ok(hosts),
             ssh_config_error: None,
         },
@@ -63,7 +64,7 @@ fn load(s: &mut State, hosts: Vec<HostEntry>, now: Instant) -> Vec<Effect> {
 fn jobs(fx: &[Effect]) -> Vec<(String, Scope)> {
     fx.iter()
         .filter_map(|e| match e {
-            Effect::Collect(j) => Some(j.iter().map(|j| (j.host.alias.clone(), j.scope))),
+            Effect::Collect(j) => Some(j.iter().map(|j| (j.host.alias.to_string(), j.scope))),
             _ => None,
         })
         .flatten()
@@ -73,7 +74,7 @@ fn jobs(fx: &[Effect]) -> Vec<(String, Scope)> {
 fn pinged(fx: &[Effect]) -> Vec<String> {
     fx.iter()
         .filter_map(|e| match e {
-            Effect::Ping(h) => Some(h.iter().map(|h| h.host.alias.clone())),
+            Effect::Ping(h) => Some(h.iter().map(|h| h.host.alias.to_string())),
             _ => None,
         })
         .flatten()
@@ -121,7 +122,7 @@ fn ubuntu() -> HostReport {
         os_id: "ubuntu".into(),
         os_version_id: "24.04".into(),
         kernel: "6.8.0-45-generic".into(),
-        maintenance: telepad_core::model::Maintenance {
+        maintenance: telepad_domain::model::Maintenance {
             updates: Some(7),
             ..Default::default()
         },
@@ -178,7 +179,7 @@ fn last_known_facts_show_at_once_and_are_read_again_only_when_due() {
     };
     let live = HostReport {
         uptime_secs: Some(6000),
-        maintenance: telepad_core::model::Maintenance {
+        maintenance: telepad_domain::model::Maintenance {
             updates: Some(2),
             ..Default::default()
         },
@@ -304,11 +305,11 @@ fn strategy_page_validates_saves_and_resets() {
 fn disabled_tiers_are_never_read_by_themselves() {
     let t0 = Instant::now();
     let st = Strategy {
-        static_info: telepad_core::strategy::Every {
+        static_info: telepad_domain::strategy::Every {
             on: false,
             secs: 24 * H as u32,
         },
-        slow: telepad_core::strategy::Every {
+        slow: telepad_domain::strategy::Every {
             on: false,
             secs: 6 * H as u32,
         },
@@ -328,11 +329,11 @@ fn disabled_tiers_are_never_read_by_themselves() {
 fn with_live_off_due_tiers_still_run_and_failing_hosts_wait_for_the_retry() {
     let t0 = Instant::now();
     let st = Strategy {
-        live: telepad_core::strategy::Every {
+        live: telepad_domain::strategy::Every {
             on: false,
             secs: 60,
         },
-        ping: telepad_core::strategy::Every {
+        ping: telepad_domain::strategy::Every {
             on: false,
             secs: 30,
         },
@@ -639,7 +640,7 @@ fn reached(
 fn ping_jobs(fx: &[Effect]) -> Vec<(String, bool)> {
     fx.iter()
         .filter_map(|e| match e {
-            Effect::Ping(h) => Some(h.iter().map(|j| (j.host.alias.clone(), j.port))),
+            Effect::Ping(h) => Some(h.iter().map(|j| (j.host.alias.to_string(), j.port))),
             _ => None,
         })
         .flatten()

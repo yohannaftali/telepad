@@ -146,7 +146,7 @@ fn main() -> ExitCode {
         }
         hosts
             .into_iter()
-            .filter(|h| aliases.contains(&h.alias))
+            .filter(|h| aliases.iter().any(|a| *a == h.alias))
             .collect()
     };
 
@@ -660,7 +660,11 @@ fn run_security(
         .map(|h| {
             let s = s.clone();
             let rules = rules.clone();
-            let opts = stored.hosts.get(&h.alias).cloned().unwrap_or_default();
+            let opts = stored
+                .hosts
+                .get(h.alias.as_str())
+                .cloned()
+                .unwrap_or_default();
             thread::spawn(move || {
                 let r = collector::collect_one(&s, &h);
                 let integrity = collector::run_security_job(&s, &h, "integrity", &[])
@@ -701,13 +705,17 @@ fn run_security(
             }
         };
         let empty = Default::default();
-        let opts = stored.hosts.get(&h.alias).cloned().unwrap_or_default();
+        let opts = stored
+            .hosts
+            .get(h.alias.as_str())
+            .cloned()
+            .unwrap_or_default();
         let streak = Default::default();
         let findings = sec::evaluate(&sec::Input {
             report: Some(&report),
             integrity: integrity.as_ref(),
             appscan: scan.as_ref(),
-            baseline: baselines.get(&h.alias).unwrap_or(&empty),
+            baseline: baselines.get(h.alias.as_str()).unwrap_or(&empty),
             settings: &stored.settings,
             iocs: &stored.iocs,
             rules: &rules,
@@ -860,7 +868,7 @@ fn run_certs(
             let s = s.clone();
             let data = stored
                 .cert_hosts
-                .get(&h.alias)
+                .get(h.alias.as_str())
                 .map(|o| o.data_lines())
                 .unwrap_or_default();
             thread::spawn(move || {

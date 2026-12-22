@@ -5,8 +5,8 @@
 
 use std::sync::Arc;
 
-use telepad_core::files::archive::{self, Decision, Format};
-use telepad_core::files::{Kind, ops::check_name};
+use telepad_domain::files::archive::{self, Decision, Format};
+use telepad_domain::files::{Kind, ops::check_name};
 
 use crate::files::{
     Busy, Dialog, DialogKind, ExtractJob, ExtractTo, Extraction, FileDraft, FileSession, FmEffect,
@@ -147,7 +147,7 @@ pub fn route(
             } else {
                 format!(
                     "Reading {name} ({}) over SFTP to this computer",
-                    telepad_core::db::human_size(size)
+                    telepad_domain::db::human_size(size)
                 )
             };
             busy(s, side, what, (!s.local_side(side)).then_some(size));

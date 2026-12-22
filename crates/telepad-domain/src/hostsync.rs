@@ -196,7 +196,7 @@ pub fn apply(file: &ConfigFile, changes: &[ConfigChange]) -> Result<String, Stri
     for c in changes {
         match c {
             ConfigChange::Upsert(h) => {
-                if shared.contains(&h.alias) {
+                if shared.contains(h.alias.as_str()) {
                     return Err(format!(
                         "{} is defined on a shared Host line in the file; change it there by hand",
                         h.alias
@@ -355,7 +355,7 @@ pub fn compare(db: &[HostEntry], file: &ConfigFile) -> Vec<Row> {
                 .map(|c| (*c).clone())
                 .or_else(|| {
                     shared
-                        .contains(&d.alias)
+                        .contains(d.alias.as_str())
                         .then(|| all.iter().find(|h| h.alias == d.alias).cloned())
                         .flatten()
                 });
@@ -366,12 +366,12 @@ pub fn compare(db: &[HostEntry], file: &ConfigFile) -> Vec<Row> {
                 Some(_) => RowState::Different,
             };
             Row {
-                alias: d.alias.clone(),
+                alias: d.alias.to_string(),
                 db: Some(d.clone()),
                 cfg: c,
                 state,
                 diff,
-                cfg_read_only: shared.contains(&d.alias),
+                cfg_read_only: shared.contains(d.alias.as_str()),
             }
         })
         .collect();
@@ -391,7 +391,7 @@ pub fn compare(db: &[HostEntry], file: &ConfigFile) -> Vec<Row> {
     for c in cfg {
         if !db.iter().any(|d| d.alias == c.alias) {
             rows.push(Row {
-                alias: c.alias.clone(),
+                alias: c.alias.to_string(),
                 db: None,
                 cfg: Some(c.clone()),
                 state: RowState::OnlyConfig,
@@ -475,7 +475,7 @@ mod tests {
     fn h(alias: &str, ip: &str) -> HostEntry {
         HostEntry {
             hostname: ip.into(),
-            ..HostEntry::new(alias)
+            ..HostEntry::new(alias.parse().unwrap())
         }
     }
 
@@ -526,7 +526,8 @@ mod tests {
                 .unwrap_err()
                 .contains("shared")
         );
-        assert!(apply(&f, &[ConfigChange::Upsert(h("bad alias", "x"))]).is_err());
+        let two_lines = h("web9", "192.0.2.9\nProxyCommand x");
+        assert!(apply(&f, &[ConfigChange::Upsert(two_lines)]).is_err());
     }
 
     #[test]

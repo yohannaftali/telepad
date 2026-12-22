@@ -3,13 +3,13 @@
 
 use std::time::{Duration, Instant};
 
-use telepad_core::authorized_keys::{KeyOutcome, PublicKey};
-use telepad_core::collector::{self, Job, Scope};
-use telepad_core::config::{Access, HostEntry};
-use telepad_core::docker_actions::{ComposeProject, Plan};
-use telepad_core::model::{Container, Manager};
-use telepad_core::store::{ImportMode, ImportSummary};
-use telepad_core::update::{CHECK_EVERY, CURRENT_VERSION, RETRY_AFTER_FAILURE, UpdateConfig};
+use telepad_domain::authorized_keys::{KeyOutcome, PublicKey};
+use telepad_domain::collector::{self, Job, Scope};
+use telepad_domain::config::{Access, HostEntry};
+use telepad_domain::docker_actions::{ComposeProject, Plan};
+use telepad_domain::model::{Container, Manager};
+use telepad_domain::store::{ImportMode, ImportSummary};
+use telepad_domain::update::{CHECK_EVERY, CURRENT_VERSION, RETRY_AFTER_FAILURE, UpdateConfig};
 
 use crate::msg::{Effect, Msg, PingJob};
 use crate::state::{
@@ -168,7 +168,7 @@ pub fn update(state: &mut State, msg: Msg, now: Instant) -> Vec<Effect> {
             match result {
                 Ok(mut r) => {
                     if !slow && let Some(prev) = &l.report {
-                        telepad_core::local::keep_slow(&mut r, prev);
+                        telepad_domain::local::keep_slow(&mut r, prev);
                     }
                     l.report = Some(*r);
                     l.error = None;
@@ -249,14 +249,14 @@ pub fn update(state: &mut State, msg: Msg, now: Instant) -> Vec<Effect> {
             m.ws.open(crate::workspace::Win::Strategy);
         }
         Msg::StrategyReset => {
-            d.strategy.form = telepad_core::strategy::Strategy {
+            d.strategy.form = telepad_domain::strategy::Strategy {
                 paused: m.strategy.paused,
                 ..Default::default()
             };
             d.strategy.error = None;
         }
         Msg::StrategySave => {
-            let form = telepad_core::strategy::Strategy {
+            let form = telepad_domain::strategy::Strategy {
                 paused: m.strategy.paused,
                 ..d.strategy.form
             };
@@ -361,7 +361,7 @@ pub fn update(state: &mut State, msg: Msg, now: Instant) -> Vec<Effect> {
             });
             if let Some((entry, c)) = found {
                 d.run_info = Some(RunInfoView::Loading {
-                    host: entry.alias.clone(),
+                    host: entry.alias.to_string(),
                     container: c.name.clone(),
                 });
                 fx.push(Effect::FetchRunInfo(entry, Box::new(c)));
@@ -525,14 +525,14 @@ pub fn update(state: &mut State, msg: Msg, now: Instant) -> Vec<Effect> {
             }
         }
         Msg::AddHost => {
-            d.editor = Some(Editor::new(HostEntry::new("")));
+            d.editor = Some(Editor::empty());
             fx.push(Effect::FindKeys);
         }
         Msg::Edit(i) => {
             if let Some(h) = m.hosts.get(i) {
                 let mut ed = Editor::new(h.entry.clone());
-                ed.set_rdp(m.rdp.get(&h.entry.alias));
-                if telepad_core::platform::RDP_CREDENTIALS {
+                ed.set_rdp(m.rdp.get(h.entry.alias.as_str()));
+                if telepad_domain::rdp::RDP_CREDENTIALS {
                     fx.push(Effect::RdpCredCheck {
                         address: ed.rdp_address(),
                     });
@@ -545,7 +545,7 @@ pub fn update(state: &mut State, msg: Msg, now: Instant) -> Vec<Effect> {
             if let Some(h) = m.hosts.get(i) {
                 let mut ed = Editor::clone_of(&h.entry);
                 // The copy's settings are new for the clone (saved with it).
-                ed.set_rdp(m.rdp.get(&h.entry.alias));
+                ed.set_rdp(m.rdp.get(h.entry.alias.as_str()));
                 ed.rdp_saved = None;
                 d.editor = Some(ed);
                 fx.push(Effect::FindKeys);
@@ -580,7 +580,7 @@ pub fn update(state: &mut State, msg: Msg, now: Instant) -> Vec<Effect> {
                 match (ed.build(), ed.build_rdp()) {
                     (Ok(e), Ok(r)) => {
                         let host = if e.hostname.is_empty() {
-                            e.alias.clone()
+                            e.alias.to_string()
                         } else {
                             e.hostname.clone()
                         };
@@ -590,7 +590,7 @@ pub fn update(state: &mut State, msg: Msg, now: Instant) -> Vec<Effect> {
                             3389
                         };
                         fx.push(Effect::ExportRdp {
-                            alias: e.alias.clone(),
+                            alias: e.alias.to_string(),
                             text: r.unwrap_or_default().render(&host, port),
                         });
                     }
@@ -668,7 +668,7 @@ pub fn update(state: &mut State, msg: Msg, now: Instant) -> Vec<Effect> {
             if let Some(h) = m.hosts.get(i)
                 && let Some(id) = h.entry.id
             {
-                m.pending_delete = Some((id, h.entry.alias.clone()));
+                m.pending_delete = Some((id, h.entry.alias.to_string()));
             }
         }
         Msg::ConfirmDelete => {
@@ -695,7 +695,7 @@ pub fn update(state: &mut State, msg: Msg, now: Instant) -> Vec<Effect> {
             {
                 fx.push(Effect::DeleteHost {
                     id,
-                    alias: ed.entry.alias,
+                    alias: ed.entry.alias.to_string(),
                 });
             }
         }
@@ -819,7 +819,9 @@ pub fn update(state: &mut State, msg: Msg, now: Instant) -> Vec<Effect> {
                 k.selected = m
                     .hosts
                     .iter()
-                    .filter(|h| aliases.contains(&h.entry.alias) && key_selectable(&h.entry))
+                    .filter(|h| {
+                        aliases.iter().any(|a| *a == h.entry.alias) && key_selectable(&h.entry)
+                    })
                     .filter_map(|h| h.entry.id)
                     .collect();
                 k.tab = crate::state::KeysTab::AddRevoke;
@@ -845,9 +847,10 @@ pub fn update(state: &mut State, msg: Msg, now: Instant) -> Vec<Effect> {
                 return fx;
             };
             let hosts: Vec<HostEntry> = k.chosen(m).into_iter().cloned().collect();
-            let group = match telepad_core::authorized_keys::check_group(&k.group) {
+            let group = match telepad_domain::authorized_keys::check_group(&k.group) {
                 Ok(g)
-                    if g.is_empty() || action != telepad_core::authorized_keys::KeyAction::Add =>
+                    if g.is_empty()
+                        || action != telepad_domain::authorized_keys::KeyAction::Add =>
                 {
                     None
                 }
@@ -866,7 +869,7 @@ pub fn update(state: &mut State, msg: Msg, now: Instant) -> Vec<Effect> {
                 action,
                 fingerprint: key.fingerprint(),
                 comment: key.comment.clone(),
-                results: hosts.iter().map(|h| (h.alias.clone(), None)).collect(),
+                results: hosts.iter().map(|h| (h.alias.to_string(), None)).collect(),
             });
             fx.push(Effect::ApplyKey {
                 action,
@@ -1056,8 +1059,19 @@ pub fn update(state: &mut State, msg: Msg, now: Instant) -> Vec<Effect> {
         Msg::Collected(u) => collected(m, u, now, &mut fx),
         Msg::HostsLoaded {
             hosts,
+            refused,
             ssh_config_error,
         } => {
+            if !refused.is_empty() {
+                say(
+                    m,
+                    now,
+                    format!(
+                        "Hosts left out, their name is not a valid alias: {}",
+                        refused.join(", ")
+                    ),
+                );
+            }
             if let Some(e) = ssh_config_error {
                 say(m, now, e);
             }
@@ -1123,7 +1137,7 @@ pub fn update(state: &mut State, msg: Msg, now: Instant) -> Vec<Effect> {
                             format!(
                                 "Release {} has no {} download.",
                                 c.version,
-                                telepad_core::update::asset_name(&c.version)
+                                telepad_domain::update::asset_name(&c.version)
                             )
                         });
                     }
@@ -1174,7 +1188,7 @@ pub fn update(state: &mut State, msg: Msg, now: Instant) -> Vec<Effect> {
                 _ => None,
             };
             if let Some(alias) = reload {
-                fx.extend(load_keys(m, Some(vec![alias])));
+                fx.extend(load_keys(m, Some(vec![alias.to_string()])));
             }
             let hosts = &m.hosts;
             let entry = |alias: &str| host_of(hosts, alias);
@@ -1281,7 +1295,7 @@ enum Raise {
     EditorOf(String),
     Db(String),
     Logins(String),
-    SetHosts(telepad_core::config::SetKind, String),
+    SetHosts(telepad_domain::config::SetKind, String),
     Host,
     Keys,
     HostSync,
@@ -1360,7 +1374,7 @@ fn autosave(m: &mut Model, d: &crate::Drafts, now: Instant, fx: &mut Vec<Effect>
 }
 
 /// View settings read from `telepad.db` (start, Config page apply #226).
-fn set_ui_prefs(m: &mut Model, d: &mut crate::Drafts, p: &telepad_core::store::UiPrefs) {
+fn set_ui_prefs(m: &mut Model, d: &mut crate::Drafts, p: &telepad_domain::store::UiPrefs) {
     d.compact_host_list = p.compact_host_list;
     d.group_by_status = p.group_by_status;
     d.overview_cards = p.overview_cards;
@@ -1382,7 +1396,7 @@ fn write_prefs(m: &mut Model, now: Instant, fx: &mut Vec<Effect>) {
 /// Open the windows of the current workspace (`<own>` never used yet: the
 /// Hosts page, maximized; `<none>`: nothing).
 fn restore_current(m: &mut Model) {
-    use telepad_core::prefs::Current;
+    use telepad_domain::prefs::Current;
     let layout = m.wss.layout(&m.wss.current).map(str::to_string);
     match (&m.wss.current, layout) {
         (Current::None, _) | (_, None) => m.ws.restore(""),
@@ -1466,7 +1480,7 @@ fn logins(
                 .logins
                 .iter()
                 .find(|s| s.id == id)
-                .map(|s| s.alias.clone())
+                .map(|s| s.alias.to_string())
             else {
                 return fx;
             };
@@ -1510,15 +1524,18 @@ fn logins(
                 .logins
                 .iter()
                 .find(|s| s.id == id)
-                .map(|s| s.alias.clone())
+                .map(|s| s.alias.to_string())
             else {
                 return fx;
             };
             let read = match *result {
-                Ok(out) => match telepad_core::security::parse::runs(&out).into_iter().next() {
+                Ok(out) => match telepad_domain::security::parse::runs(&out)
+                    .into_iter()
+                    .next()
+                {
                     Some(run) => {
                         let empty = Default::default();
-                        Ok(telepad_core::seclog::read(
+                        Ok(telepad_domain::seclog::read(
                             &run,
                             &m.security.settings,
                             m.security.baselines.get(&alias).unwrap_or(&empty),
@@ -1551,13 +1568,13 @@ fn logins(
             let Some(Ok(read)) = &s.events else {
                 return fx;
             };
-            let items = telepad_core::seclog::page_items(read);
+            let items = telepad_domain::seclog::page_items(read);
             let at = m.security.clock;
             let b = m.security.baselines.entry(alias.clone()).or_default();
             for it in &items {
                 b.approve(it, at);
             }
-            let fresh = telepad_core::seclog::LogRead {
+            let fresh = telepad_domain::seclog::LogRead {
                 findings: Vec::new(),
                 ..read.clone()
             };
@@ -1566,8 +1583,8 @@ fn logins(
                 items: items.clone(),
             }));
             fx.push(Effect::Security(crate::security::ScEffect::Log(
-                telepad_core::history::Entry {
-                    kind: telepad_core::history::Kind::Security,
+                telepad_domain::history::Entry {
+                    kind: telepad_domain::history::Kind::Security,
                     host: alias.clone(),
                     title: format!("Approved {} web pages", items.len().saturating_sub(1)),
                     detail: items
@@ -1585,7 +1602,7 @@ fn logins(
                 .get(&alias)
                 .cloned()
                 .unwrap_or_default();
-            let findings = telepad_core::seclog::refind(&fresh, &m.security.settings, &b);
+            let findings = telepad_domain::seclog::refind(&fresh, &m.security.settings, &b);
             m.security
                 .hosts
                 .entry(alias.clone())
@@ -1678,7 +1695,7 @@ fn start_pending_portainers(m: &mut Model, d: &mut crate::Drafts, now: Instant) 
 }
 
 fn start_pending_sets(m: &mut Model, d: &mut crate::Drafts, now: Instant) -> Vec<Effect> {
-    use telepad_core::config::SetKind;
+    use telepad_domain::config::SetKind;
     let mut fx = Vec::new();
     if !m.sets_loaded {
         return fx;
@@ -1838,7 +1855,7 @@ fn start_pending_files(m: &mut Model, d: &mut crate::Drafts, now: Instant) -> Ve
 /// change); one that is gone is left out with a note. A host that could not
 /// be checked gets the saved target (its window shows the connect error).
 fn start_pending_dbs(m: &mut Model, d: &mut crate::Drafts, now: Instant) -> Vec<Effect> {
-    use telepad_core::db::{DbTarget, Engine};
+    use telepad_domain::db::{DbTarget, Engine};
     let mut fx = Vec::new();
     if m.hosts.is_empty() {
         return fx;
@@ -1866,7 +1883,7 @@ fn start_pending_dbs(m: &mut Model, d: &mut crate::Drafts, now: Instant) -> Vec<
         }
         // This computer's databases (#129) are opened as saved: the window
         // shows the connect error when the server is gone.
-        let local = host == telepad_core::config::LOCAL_ALIAS;
+        let local = host == telepad_domain::config::LOCAL_ALIAS;
         let found = m.hosts.iter().find(|h| h.entry.alias == *host);
         let Some(h) = found.or(local.then_some(&m.local)) else {
             m.ws.drop_pending(&key);
@@ -1925,7 +1942,7 @@ fn close_finished_background(m: &mut Model, d: &mut crate::Drafts, now: Instant)
         .files
         .iter()
         .filter(|s| s.background && s.running_transfers() == 0)
-        .map(|s| (s.id, s.host.alias.clone()))
+        .map(|s| (s.id, s.host.alias.to_string()))
         .collect();
     let mut fx = Vec::new();
     for (id, alias) in done {
@@ -2079,7 +2096,7 @@ fn after_whole_state(state: &mut State, mut fx: Vec<Effect>, now: Instant) -> Ve
 
 fn workspaces(state: &mut State, wk: crate::workspace::WkMsg, now: Instant) -> Vec<Effect> {
     use crate::workspace::WkMsg;
-    use telepad_core::prefs::Current;
+    use telepad_domain::prefs::Current;
     let mut fx = Vec::new();
     match wk {
         WkMsg::Switch(to) => {
@@ -2185,7 +2202,7 @@ fn delete_workspace(state: &mut State, label: &str, now: Instant, fx: &mut Vec<E
 /// Yes / Back. `to`: `None` = Telepad closes.
 fn ask_leave(
     state: &mut State,
-    to: Option<telepad_core::prefs::Current>,
+    to: Option<telepad_domain::prefs::Current>,
     delete: Option<String>,
 ) -> bool {
     let (items, background) = leave_losses(state, to.is_none());
@@ -2206,14 +2223,14 @@ fn ask_leave(
 /// file windows with running transfers stay in the background (#99).
 fn switch_to(
     state: &mut State,
-    to: telepad_core::prefs::Current,
+    to: telepad_domain::prefs::Current,
     now: Instant,
     fx: &mut Vec<Effect>,
 ) {
     use crate::files::FmMsg;
     // The current layout is already in its workspace (autosave). Closing
     // the windows below must not change it: nothing is current meanwhile.
-    state.model.wss.current = telepad_core::prefs::Current::None;
+    state.model.wss.current = telepad_domain::prefs::Current::None;
     let files: Vec<_> = state
         .model
         .files
@@ -2415,7 +2432,7 @@ fn automatic(m: &mut Model, busy: usize, now: Instant, fx: &mut Vec<Effect>) {
         for h in m
             .hosts
             .iter()
-            .filter(|h| !h.entry.unmonitored && !m.paused_hosts.contains(&h.entry.alias))
+            .filter(|h| !h.entry.unmonitored && !m.paused_hosts.contains(h.entry.alias.as_str()))
         {
             match h.entry.access {
                 Access::Ssh => ping.push(PingJob {
@@ -2560,8 +2577,8 @@ fn reconcile(m: &mut Model, entries: Vec<HostEntry>, now: Instant, fx: &mut Vec<
         if let Some(p) = &prev
             && p.entry.alias != entry.alias
         {
-            if let Some(f) = m.file_places.remove(&p.entry.alias) {
-                m.file_places.insert(entry.alias.clone(), f);
+            if let Some(f) = m.file_places.remove(p.entry.alias.as_str()) {
+                m.file_places.insert(entry.alias.to_string(), f);
             }
             for s in m.files.iter_mut().filter(|s| s.host.id == entry.id) {
                 s.host = entry.clone();
@@ -2570,12 +2587,12 @@ fn reconcile(m: &mut Model, entries: Vec<HostEntry>, now: Instant, fx: &mut Vec<
         // Renamed: the pause follows the host.
         if let Some(p) = &prev
             && p.entry.alias != entry.alias
-            && m.paused_hosts.remove(&p.entry.alias)
+            && m.paused_hosts.remove(p.entry.alias.as_str())
         {
-            m.paused_hosts.insert(entry.alias.clone());
+            m.paused_hosts.insert(entry.alias.to_string());
             if m.strategy_ok {
                 fx.push(Effect::SaveHostPaused {
-                    alias: entry.alias.clone(),
+                    alias: entry.alias.to_string(),
                     paused: true,
                 });
             }
@@ -2595,12 +2612,12 @@ fn reconcile(m: &mut Model, entries: Vec<HostEntry>, now: Instant, fx: &mut Vec<
             }
             _ => {
                 let mut h = HostState::new(entry);
-                if let Some(f) = m.restored.remove(&h.entry.alias) {
+                if let Some(f) = m.restored.remove(h.entry.alias.as_str()) {
                     restore(&mut h, f, now);
                 }
                 if !h.entry.unmonitored
                     && !m.strategy.paused
-                    && !m.paused_hosts.contains(&h.entry.alias)
+                    && !m.paused_hosts.contains(h.entry.alias.as_str())
                 {
                     to_poll.push(Job {
                         host: h.entry.clone(),
@@ -2618,7 +2635,7 @@ fn reconcile(m: &mut Model, entries: Vec<HostEntry>, now: Instant, fx: &mut Vec<
     m.paused_hosts.retain(|a| aliases.contains(a.as_str()));
     if m.strategy_ok {
         fx.push(Effect::PruneFacts(
-            m.hosts.iter().map(|h| h.entry.alias.clone()).collect(),
+            m.hosts.iter().map(|h| h.entry.alias.to_string()).collect(),
         ));
     }
     m.selected = selected.and_then(|id| m.hosts.iter().position(|h| h.entry.id == Some(id)));
@@ -2632,11 +2649,11 @@ fn reconcile(m: &mut Model, entries: Vec<HostEntry>, now: Instant, fx: &mut Vec<
 
 /// Last known facts from `update.db` for a host loaded for the first time:
 /// shown at once, and their tier is not read again before it is due.
-fn restore(h: &mut HostState, f: telepad_core::strategy::SavedFacts, now: Instant) {
+fn restore(h: &mut HostState, f: telepad_domain::strategy::SavedFacts, now: Instant) {
     if h.entry.access == Access::Rdp {
         return;
     }
-    let mut r = telepad_core::model::HostReport::default();
+    let mut r = telepad_domain::model::HostReport::default();
     if let Some((s, age)) = f.static_info {
         s.apply(&mut r);
         h.static_at = Some(Seen::ago(age, now));
@@ -2697,7 +2714,7 @@ fn collected(m: &mut Model, u: collector::Update, now: Instant, fx: &mut Vec<Eff
                             h.slow_at = Some(Seen::at(now));
                         }
                         if m.strategy_ok && !r.rdp_only && (scope.static_info || scope.slow) {
-                            use telepad_core::strategy::{Facts, SlowFacts, StaticFacts};
+                            use telepad_domain::strategy::{Facts, SlowFacts, StaticFacts};
                             fx.push(Effect::SaveFacts(Facts {
                                 alias: alias.clone(),
                                 static_info: scope.static_info.then(|| StaticFacts::of(&r)),
@@ -2733,7 +2750,7 @@ fn collected(m: &mut Model, u: collector::Update, now: Instant, fx: &mut Vec<Eff
 }
 
 /// The host's Swarm, only on managers (workers cannot change the cluster).
-fn swarm(m: &Model, host: usize) -> Option<(HostEntry, &telepad_core::cluster::Swarm)> {
+fn swarm(m: &Model, host: usize) -> Option<(HostEntry, &telepad_domain::cluster::Swarm)> {
     let h = m.hosts.get(host)?;
     let sw = h.report.as_ref()?.cluster.swarm.as_ref()?;
     sw.manager.then(|| (h.entry.clone(), sw))
@@ -2764,7 +2781,11 @@ fn load_keys(m: &mut Model, aliases: Option<Vec<String>>) -> Option<Effect> {
         .iter()
         .map(|h| &h.entry)
         .filter(|e| key_selectable(e))
-        .filter(|e| aliases.as_ref().is_none_or(|a| a.contains(&e.alias)))
+        .filter(|e| {
+            aliases
+                .as_ref()
+                .is_none_or(|a| a.iter().any(|a| *a == e.alias))
+        })
         .cloned()
         .collect();
     if hosts.is_empty() {
@@ -2772,16 +2793,16 @@ fn load_keys(m: &mut Model, aliases: Option<Vec<String>>) -> Option<Effect> {
     }
     for h in &hosts {
         m.auth_keys
-            .insert(h.alias.clone(), crate::state::AkHost::Loading);
+            .insert(h.alias.to_string(), crate::state::AkHost::Loading);
     }
     Some(Effect::ListKeys(hosts))
 }
 
 /// The inventory entry of `alias`, or this computer (#129) for
-/// [`telepad_core::config::LOCAL_ALIAS`]: file and database windows of My
+/// [`telepad_domain::config::LOCAL_ALIAS`]: file and database windows of My
 /// Computer find their "host" the same way.
 fn host_of(hosts: &[HostState], alias: &str) -> Option<HostEntry> {
-    if alias == telepad_core::config::LOCAL_ALIAS {
+    if alias == telepad_domain::config::LOCAL_ALIAS {
         return Some(HostEntry::local());
     }
     hosts
@@ -2834,24 +2855,24 @@ fn config_load(m: &Model) -> Effect {
 
 /// The loaded configuration with the workspaces and the strategy as the app
 /// holds them now (windows moved, hosts paused since the page loaded).
-fn config_now(m: &Model) -> Option<telepad_core::config_bundle::TelepadConfig> {
+fn config_now(m: &Model) -> Option<telepad_domain::config_bundle::TelepadConfig> {
     let mut c = m.config.current.clone()?;
     c.workspaces = (&m.wss).into();
     let paused: Vec<String> = m.paused_hosts.iter().cloned().collect();
-    c.strategy = telepad_core::config_bundle::StrategyConf::of(&m.strategy, &paused);
+    c.strategy = telepad_domain::config_bundle::StrategyConf::of(&m.strategy, &paused);
     Some(c)
 }
 
 fn config_pending(
     m: &mut Model,
     source: crate::config::Source,
-    config: telepad_core::config_bundle::TelepadConfig,
-    manifest: Option<telepad_core::config_bundle::Manifest>,
-    history: Vec<telepad_core::history::Entry>,
-    mode: telepad_core::store::ImportMode,
+    config: telepad_domain::config_bundle::TelepadConfig,
+    manifest: Option<telepad_domain::config_bundle::Manifest>,
+    history: Vec<telepad_domain::history::Entry>,
+    mode: telepad_domain::store::ImportMode,
 ) {
     let areas = config_now(m)
-        .map(|cur| telepad_core::config_bundle::preview(&cur, &config, mode))
+        .map(|cur| telepad_domain::config_bundle::preview(&cur, &config, mode))
         .unwrap_or_default();
     m.config.error = None;
     m.config.pending = Some(crate::config::Pending {
@@ -2869,8 +2890,8 @@ fn config_pending(
 fn config_msg(state: &mut State, msg: crate::config::CfgMsg, now: Instant) -> Vec<Effect> {
     use crate::config::{CfgEffect, CfgMsg, Form, Source};
     use crate::workspace::Win;
-    use telepad_core::config_bundle::{self as cb, StrategyConf};
-    use telepad_core::store::ImportMode;
+    use telepad_domain::config_bundle::{self as cb, StrategyConf};
+    use telepad_domain::store::ImportMode;
     let mut fx = Vec::new();
     let mut switch = None;
     {
@@ -3058,7 +3079,7 @@ fn config_msg(state: &mut State, msg: crate::config::CfgMsg, now: Instant) -> Ve
                     }
                     m.paused_hosts = after.into_iter().collect();
                     // Favorites of open file windows (#249).
-                    if p.mode == telepad_core::store::ImportMode::Replace {
+                    if p.mode == telepad_domain::store::ImportMode::Replace {
                         m.file_places.clear();
                     }
                     m.file_places.extend(a.places.clone());

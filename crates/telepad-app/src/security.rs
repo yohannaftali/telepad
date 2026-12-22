@@ -1,18 +1,18 @@
 //! Security page (#235-#240): findings of every host, accept marks, the
 //! approved baseline, the IOC list and Hunt, and the daily security jobs.
-//! The rules live in `telepad_core::security`; this module keeps their inputs
+//! The rules live in `telepad_domain::security`; this module keeps their inputs
 //! (settings, accepts, baseline, IOCs, job results) and runs them after each
 //! read. No I/O: storage, SSH and files are [`ScEffect`]s.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
-use telepad_core::config::HostEntry;
-use telepad_core::history;
-use telepad_core::security::baseline::{Baseline, Item};
-use telepad_core::security::ioc::{HuntHit, Imported, Ioc, IocKind};
-use telepad_core::security::profiles::Rule;
-use telepad_core::security::{
+use telepad_domain::config::HostEntry;
+use telepad_domain::history;
+use telepad_domain::security::baseline::{Baseline, Item};
+use telepad_domain::security::ioc::{HuntHit, Imported, Ioc, IocKind};
+use telepad_domain::security::profiles::Rule;
+use telepad_domain::security::{
     self as sec, Accept, AppScan, Finding, HostOpts, Integrity, Settings, Severity, Stored,
 };
 
@@ -116,10 +116,10 @@ pub struct SecModel {
     pub hunt_next: u64,
     /// Certificates (#233, #234): thresholds, per-host options, last read
     /// (with when, Unix s) and its rows.
-    pub cert_settings: telepad_core::certs::CertSettings,
-    pub cert_opts: BTreeMap<String, telepad_core::certs::HostCertOpts>,
-    pub certs: BTreeMap<String, (telepad_core::certs::CertRead, i64)>,
-    pub cert_rows: BTreeMap<String, Vec<telepad_core::certs::Row>>,
+    pub cert_settings: telepad_domain::certs::CertSettings,
+    pub cert_opts: BTreeMap<String, telepad_domain::certs::HostCertOpts>,
+    pub certs: BTreeMap<String, (telepad_domain::certs::CertRead, i64)>,
+    pub cert_rows: BTreeMap<String, Vec<telepad_domain::certs::Row>>,
 }
 
 impl SecModel {
@@ -202,7 +202,7 @@ pub const CERT_WATCH: &str = "cert_watch";
 
 /// Rows of the host's last certificate read and its overview flag.
 pub fn refresh_certs(m: &mut Model, alias: &str) {
-    use telepad_core::certs::{self, Mark};
+    use telepad_domain::certs::{self, Mark};
     let Some((read, _)) = m.security.certs.get(alias) else {
         return;
     };
@@ -536,15 +536,15 @@ pub enum ScEffect {
     },
     /// Write an entry to `history.db`.
     Log(history::Entry),
-    SaveCertSettings(telepad_core::certs::CertSettings),
+    SaveCertSettings(telepad_domain::certs::CertSettings),
     SaveCertHost {
         alias: String,
-        opts: telepad_core::certs::HostCertOpts,
+        opts: telepad_domain::certs::HostCertOpts,
     },
 }
 
 /// Read results restored from `update.db` on start.
-pub fn restore(m: &mut Model, loaded: &telepad_core::strategy::SecurityLoaded) {
+pub fn restore(m: &mut Model, loaded: &telepad_domain::strategy::SecurityLoaded) {
     m.security.baselines = loaded.baselines.clone();
     for (alias, read, at) in &loaded.jobs {
         let h = m.security.hosts.entry(alias.clone()).or_default();
@@ -592,7 +592,9 @@ pub fn refresh(m: &mut Model, alias: &str, now: Instant) {
             .iter()
             .filter(|x| {
                 x.approve.as_ref().is_none_or(|it| {
-                    base.is_none_or(|b| b.diff(it) != telepad_core::security::baseline::Diff::Same)
+                    base.is_none_or(|b| {
+                        b.diff(it) != telepad_domain::security::baseline::Diff::Same
+                    })
                 })
             })
             .cloned(),
@@ -645,7 +647,7 @@ pub fn refresh(m: &mut Model, alias: &str, now: Instant) {
 }
 
 fn refresh_all(m: &mut Model, now: Instant) {
-    let aliases: Vec<String> = m.hosts.iter().map(|h| h.entry.alias.clone()).collect();
+    let aliases: Vec<String> = m.hosts.iter().map(|h| h.entry.alias.to_string()).collect();
     for a in aliases {
         refresh(m, &a, now);
     }
@@ -690,12 +692,12 @@ pub fn on_collected(
     }
     refresh(m, alias, now);
     if slow
-        && entry.access != telepad_core::config::Access::Rdp
+        && entry.access != telepad_domain::config::Access::Rdp
         && let Some(e) = start_job(m, &entry, Job::Certs, now)
     {
         fx.push(crate::Effect::Security(e));
     }
-    if daily && entry.access != telepad_core::config::Access::Rdp {
+    if daily && entry.access != telepad_domain::config::Access::Rdp {
         for job in [Job::Integrity, Job::AppScan] {
             if let Some(e) = start_job(m, &entry, job, now) {
                 fx.push(crate::Effect::Security(e));
@@ -725,11 +727,11 @@ fn start_job(m: &mut Model, entry: &HostEntry, job: Job, now: Instant) -> Option
         Job::Certs => m
             .security
             .cert_opts
-            .get(&alias)
+            .get(alias.as_str())
             .map(|o| o.data_lines())
             .unwrap_or_default(),
     };
-    let h = m.security.hosts.entry(alias).or_default();
+    let h = m.security.hosts.entry(alias.to_string()).or_default();
     if !h.running.insert(job) {
         return None;
     }
@@ -888,7 +890,7 @@ pub fn update(
                             h.appscan = Some((x, at));
                         }
                         Job::Certs => {
-                            let x = telepad_core::certs::parse(&run);
+                            let x = telepad_domain::certs::parse(&run);
                             fx.push(ScEffect::SaveJob {
                                 alias: alias.clone(),
                                 read: sec::JobRead::Certs(x.clone()),
@@ -1169,7 +1171,7 @@ pub fn update(
             let mut hosts = Vec::new();
             for a in &aliases {
                 let Some(e) = entry_of(m, a) else { continue };
-                if e.access == telepad_core::config::Access::Rdp {
+                if e.access == telepad_domain::config::Access::Rdp {
                     continue;
                 }
                 hosts.push(a.clone());
@@ -1270,7 +1272,7 @@ pub fn update(
                     .map_err(|_| format!("{what}: a whole number"))
             };
             let parsed = (|| {
-                let s = telepad_core::certs::CertSettings {
+                let s = telepad_domain::certs::CertSettings {
                     le_warn_days: n(&f[0], "Let's Encrypt warn days")?,
                     warn_days: n(&f[1], "Warn days")?,
                     fail_days: n(&f[2], "Fail days")?,
@@ -1293,7 +1295,7 @@ pub fn update(
         }
         ScMsg::CertHostSave(alias) => {
             let f = d.cert_host.get(&alias).cloned().unwrap_or_default();
-            match telepad_core::certs::HostCertOpts::parse(&f[0], &f[1], &f[2]) {
+            match telepad_domain::certs::HostCertOpts::parse(&f[0], &f[1], &f[2]) {
                 Ok(o) => {
                     d.cert_host_error = None;
                     m.security.cert_opts.insert(alias.clone(), o.clone());
@@ -1326,13 +1328,13 @@ fn wrap(fx: Vec<ScEffect>, mut outer: Vec<crate::Effect>) -> Vec<crate::Effect> 
 pub fn hunt_hosts(m: &Model, d: &SecDraft) -> Vec<String> {
     m.hosts
         .iter()
-        .filter(|h| h.entry.access != telepad_core::config::Access::Rdp)
+        .filter(|h| h.entry.access != telepad_domain::config::Access::Rdp)
         .filter(|h| match &d.hunt_scope {
             HuntScope::All => true,
             HuntScope::Group(g) => h.entry.group == *g,
             HuntScope::Cluster(c) => h.entry.cluster == *c,
-            HuntScope::Selected => d.hunt_hosts.contains(&h.entry.alias),
+            HuntScope::Selected => d.hunt_hosts.contains(h.entry.alias.as_str()),
         })
-        .map(|h| h.entry.alias.clone())
+        .map(|h| h.entry.alias.to_string())
         .collect()
 }
