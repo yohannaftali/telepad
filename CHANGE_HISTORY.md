@@ -2,6 +2,10 @@
 
 Newest first.
 
+## [2026-12-22] — gpui-ux skill added; planner and coder comply with it
+- `.claude/skills/gpui-ux/SKILL.md` (owner's UI/UX skill): gpui 0.3 names, project tokens instead of invented ones, spacing scale with named fixed sizes, light and dark, risk and confirmation, accessibility and wording, cheap `render()` (#296), Build / diff audit / full audit modes. Telepad details in `references/telepad.md` (theme roles, `Palette`, components to use, states, keymap styles, owner decisions, manual and tests).
+- Planner adds a UI/UX section with acceptance criteria to issues that change a window; coder builds with the skill and runs its diff audit before the tester hand-off (personal and repo copies).
+
 ## [2026-12-22] — architects skill: diff mode, evidence, performance and tests pillars
 - `.claude/skills/architects/SKILL.md`: diff mode (short table, coder uses it) and full audit; every finding verified and marked Confirmed / Likely, counts without test code; commands per pillar; severity and score scales; pillars 7 GPUI performance and 8 tests; effort / risk per refactor; open issues reported as "known: #N"; code against the locked versions; a "checked, nothing found" section; proposed issues for planner.
 - Telepad details moved to `.claude/skills/architects/references/telepad.md` (layers, decisions that are not findings, patterns, tests, commands). Coder calls the skill with `args: "diff"`.

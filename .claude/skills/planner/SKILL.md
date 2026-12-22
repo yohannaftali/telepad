@@ -38,6 +38,24 @@ issue that changes code, without waiting for the user to ask, and:
 
 ---
 
+## UI/UX check (`gpui-ux` skill), without being asked
+
+<!-- learned: 2026-12-22 — owner: planner and coder comply with the gpui-ux skill -->
+
+If the project has a `gpui-ux` skill (`.claude/skills/gpui-ux/SKILL.md`), read it (and its
+`references/<project>.md`) before writing an issue that changes what a window shows or how it is used,
+and add a **UI/UX** section (EN/ID) with acceptance criteria for:
+
+- the 4 states (loading, empty with its reason and next step, error with retry, populated);
+- keys and focus (Enter / Esc / arrows / Tab, focus in dialogs), hover / disabled feedback;
+- the project's components and theme tokens in light and dark, no colour literals;
+- accessible names and status not by colour alone; text overflow in narrow windows;
+- risky actions coloured and confirmed; the user manual updated with screenshots from demo data.
+
+Where `AGENTS.md` and its owner decisions disagree with the skill, follow `AGENTS.md`.
+
+---
+
 ## Step 1 — Load Workspace Context
 
 **Before reading anything below, sync with `main`:**

@@ -1,0 +1,67 @@
+# Telepad: what the gpui-ux skill needs to know
+
+`AGENTS.md` and `docs/DEVELOPER_GUIDE.md` ("GPUI as Telepad uses it") are the source of truth; this page
+maps the skill's standards to them.
+
+## Tokens and theme
+
+- Colours by role from gpui-kit's theme: `cx.theme().background`, `.foreground`, `.border`, `.muted`,
+  `.muted_foreground`, `.secondary`, `.popover`, `.list_hover`, `.list_active`, `.ring`, `.sidebar*`,
+  `.status_bar`, `.mono_font_family`, `.is_dark`. Telepad writes its light and dark colours into it in
+  `crates/telepad-gui/src/theme.rs`.
+- Colours by meaning from `theme::pal(cx)`: `red`, `amber`, `green`, `blue`, `cyan`, `purple`, `grey`,
+  `bar` (usage bars), `temp(c)`. A new role goes into `Palette` for both themes; the contrast test in
+  `theme.rs` must still pass.
+- Text helpers on `P`: `p.note(…)` (muted), `p.red(…)`, `p.color(c, …)`, `p.mono(…)`, `p.weak()`,
+  `p.link(id, …)`. Editor colours are the schemes in `schemes.rs`.
+- Known: a few colour literals outside the theme files (`ui.rs`, `table.rs`) are #301.
+
+## Components (use these, not new ones)
+
+| Need | Telepad |
+|---|---|
+| Buttons by risk | `p.act(id, Act::Danger / Edit / Add / Caution, icon, text)`; `p.button(…)`; `tool(…)` small icon with tooltip, `quiet_tool(…)` |
+| Text field | `p.field(id, &draft, |drafts, text| …)` with `.focused()`, `.lazy()`, `.on_enter()`, `.masked()`, `.rows(n)` |
+| Table | `crate::table::Table` (`Table::new` / `Table::controlled`): sort, filter row, value list, pager, exports, right-click menu |
+| Long or variable list | `uniform_list` (table `Kind::Fill`) or `list` with a keyed `ListState` (`docker.rs: Stacks`, `hosts.rs: Cards`) |
+| Dialog | `ui::Dialog` drawn by `dialogs::all` from the model / drafts: centred, dragged by its title, `Esc` closes |
+| Menu | `menu::Item` lists opened with `menu::open` |
+| Fold / section | `ui::Fold`, `ui::wrap()` |
+| Spinner / fan | `turn::Spinner`, `turn::Fan` |
+| Icons | `icons::*` (Phosphor glyphs) and `icons::label(icon, text)`; never icons from elsewhere |
+
+## States
+
+- Model fields carry them: `loading`, `error`, `updated`, `busy`. Pages say *why* something is empty:
+  "No host has reported yet." / "No containers on any host." / "No … matches the search." (see
+  `docker.rs: page`).
+- Errors from effects arrive as `Msg`s and are shown inline (red note) or in the status bar
+  (`Model::message_at`); retries are a button that sends the same `Msg` again.
+
+## Keys and focus
+
+- Six shortcut styles (`keymap.rs`: VS Code, Sublime, JetBrains, Notepad++, Emacs, nano); the editor and
+  the file windows take keys through `cx.intercept_keystrokes` only while their part has focus, no menu is
+  open and no dialog asks.
+- Dialogs: `Esc` answers with their `close` message, `Enter` with the main action where the dialog has one.
+
+## Risk and confirmation (owner decisions)
+
+- Delete / revoke / kill: `Act::Danger` (red), confirmed; the worst ones need a typed word (`add`,
+  `revoke`, a table or database name, `yes` for compose down).
+- Anything that changes a remote host shows the exact command, SQL or file list before it runs
+  (AGENTS.md Conventions).
+
+## Accessibility and tests
+
+- Own interactive elements carry `.role(…)`, `.aria_label(…)` and `.test_support()` (gpui-kit's buttons
+  already do); headless tests in `crates/telepad-gui/src/tests.rs` find them by label.
+- Status is a dot plus text (`hosts.rs: status_dot` with "up / down"), flags are chips with words.
+
+## Done means
+
+- A UI change updates `docs/USER_MANUAL.md` in the same PR; screenshots come from the demo lab, never the
+  real inventory.
+- Behaviour has a test in `telepad-app`; the window part has a headless test where it can.
+- Drawing stays cheap: pages are cached views (`desk::PageView`), time on screen via `clock::now()`,
+  `TELEPAD_PERF=1` to check (#296).

@@ -40,6 +40,25 @@ that changes code, without waiting for the user to ask:
 
 ---
 
+## UI/UX (`gpui-ux` skill), without being asked
+
+<!-- learned: 2026-12-22 — owner: planner and coder comply with the gpui-ux skill -->
+
+If the project has a `gpui-ux` skill (`.claude/skills/gpui-ux/SKILL.md`) and the issue changes what a
+window shows or how it is used, comply with it without waiting for the user to ask:
+
+- **Step 1:** read it (and its `references/<project>.md`) with `AGENTS.md`; the project's components,
+  tokens, keymap and decisions win over its generic examples.
+- **Step 6 (implement):** build in its Build mode: the project's components and theme tokens (light and
+  dark), all 4 states (loading, empty, error, populated), hover / focus / disabled feedback, keys and
+  focus, accessible names, overflow safety, risky actions coloured and confirmed.
+- **Before the hand-off to `tester`:** invoke `gpui-ux` in diff audit mode (Skill tool,
+  `skill: "gpui-ux"`, `args: "audit diff"`) on the changed UI files, next to the `architects` review. Fix
+  High findings inside the issue's scope first; list the rest in the report; file out-of-scope ones
+  through `planner`.
+
+---
+
 ## Step 1 — Load Conventions
 
 Read `AGENTS.md` (and any file it points to, e.g. `CHANGE_HISTORY.md`,
