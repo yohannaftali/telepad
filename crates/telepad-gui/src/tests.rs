@@ -429,7 +429,7 @@ fn a_table_is_copied_as_json(cx: &mut TestAppContext) {
     let text = cx.read(|cx| {
         let fx = &core.read(cx).effects;
         fx.iter().find_map(|e| match e {
-            Effect::CopyText { text, .. } => Some(text.clone()),
+            Effect::CopyJson { data, .. } => Some(telepad_core::table_export::to_json(data)),
             _ => None,
         })
     });

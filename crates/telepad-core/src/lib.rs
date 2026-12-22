@@ -105,20 +105,12 @@ pub fn dotenv_value(dir: &Path, key: &str) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
+/// `~` is this user's home folder.
 pub fn expand_home(p: &str) -> PathBuf {
-    let rest = if p == "~" {
-        Some("")
-    } else {
-        p.strip_prefix("~/").or_else(|| p.strip_prefix("~\\"))
-    };
-    if let Some(rest) = rest {
-        let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
-        if let Some(h) = home {
-            let h = PathBuf::from(h);
-            return if rest.is_empty() { h } else { h.join(rest) };
-        }
+    match std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+        Some(home) => local_keys::expand_home(p, Path::new(&home)),
+        None => PathBuf::from(p),
     }
-    PathBuf::from(p)
 }
 
 /// Private keys in `~/.ssh`, as `~/.ssh/<name>`, sorted. Only the first line

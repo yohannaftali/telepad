@@ -156,8 +156,8 @@ fn copy_as_json_goes_to_the_clipboard_and_files_to_the_save_dialog() {
         now,
     );
     match fx.as_slice() {
-        [Effect::CopyText { text, notice }] => {
-            assert!(text.starts_with('['));
+        [Effect::CopyJson { data, notice }] => {
+            assert_eq!(data.rows.len(), 2);
             assert_eq!(notice, "Copied 2 rows as JSON");
         }
         other => panic!("{other:?}"),

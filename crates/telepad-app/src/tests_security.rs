@@ -38,7 +38,8 @@ fn loaded(s: &mut State, stored: Stored, now: Instant) -> Vec<Effect> {
         s,
         ScMsg::Loaded {
             stored: Ok(stored),
-            local_rules: None,
+            rules: vec![],
+            rules_error: None,
             now: 1_797_200_000,
         },
         now,
@@ -270,7 +271,7 @@ fn the_daily_tier_starts_integrity_and_application_jobs_once() {
     assert!(
         effects(&fx)
             .iter()
-            .any(|x| matches!(x, ScEffect::SaveJob { kind, .. } if kind == "integrity"))
+            .any(|x| matches!(x, ScEffect::SaveJob { read, .. } if read.kind() == "integrity"))
     );
     assert!(findings(&s, "web-01").contains(&("integrity".into(), Severity::Fail)));
     assert!(
@@ -388,7 +389,18 @@ fn iocs_are_validated_imported_and_matched_against_connections() {
     let fx = sec(
         &mut s,
         ScMsg::IocPicked(Ok((
-            "192.0.2.66\nbad.example.net\n???\n".into(),
+            telepad_core::security::ioc::Imported {
+                iocs: ["192.0.2.66", "192.0.2.67"]
+                    .iter()
+                    .map(|v| telepad_core::security::ioc::Ioc {
+                        kind: IocKind::Ip,
+                        value: v.to_string(),
+                        source: "feed.txt".into(),
+                        ..Default::default()
+                    })
+                    .collect(),
+                skipped: vec!["line 3: ???".into()],
+            },
             "feed.txt".into(),
         ))),
         now,
@@ -502,14 +514,15 @@ fn helper_setup_opens_a_terminal_and_renames_carry_security_state() {
 }
 
 #[test]
-fn local_rules_errors_are_shown_and_shipped_rules_kept() {
+fn rules_are_kept_and_what_is_wrong_with_the_local_file_is_shown() {
     let now = Instant::now();
     let mut s = state(vec![], now);
     sec(
         &mut s,
         ScMsg::Loaded {
             stored: Ok(Stored::default()),
-            local_rules: Some(Ok("[[rule]]\nid = \"bad id\"\n".into())),
+            rules: telepad_core::security::profiles::merged(None).0,
+            rules_error: Some("security_rules.toml: rule bad id".into()),
             now: 1,
         },
         now,
@@ -658,7 +671,7 @@ fn certificates_are_read_with_the_slow_tier_and_flag_the_host() {
     assert!(
         effects(&fx)
             .iter()
-            .any(|x| matches!(x, ScEffect::SaveJob { kind, .. } if kind == "certs"))
+            .any(|x| matches!(x, ScEffect::SaveJob { read, .. } if read.kind() == "certs"))
     );
     let rows = &s.model.security.cert_rows["mx-01"];
     assert_eq!(rows.len(), 10);
@@ -760,8 +773,7 @@ fn certificate_reads_come_back_from_update_db() {
     let loaded = telepad_core::strategy::SecurityLoaded {
         jobs: vec![(
             "mx-01".into(),
-            "certs".into(),
-            telepad_core::security::to_json(&read).unwrap(),
+            telepad_core::security::JobRead::Certs(read),
             1_797_200_000,
         )],
         ..Default::default()

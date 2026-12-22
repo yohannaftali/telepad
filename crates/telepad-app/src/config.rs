@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use telepad_core::config_bundle::{
     AreaChange, Bundle, ConfigFile, DbConnection, Manifest, Problem, TelepadConfig,
 };
+use telepad_core::files::places::Places;
 use telepad_core::history::Entry;
 use telepad_core::prefs::WorkspacePrefs;
 use telepad_core::store::{ImportMode, ThemePref, UiPrefs};
@@ -239,6 +240,19 @@ pub struct Applied {
     pub ui_prefs: UiPrefs,
     pub update_config: UpdateConfig,
     pub history_added: usize,
+    /// Favorites and visited folders in it, by computer (#249).
+    pub places: Vec<(String, Places)>,
+    /// What must be done by hand after an import on another computer.
+    pub notes: Vec<String>,
+}
+
+/// What [`CfgEffect::Load`] read.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Read {
+    pub files: Vec<ConfigFile>,
+    pub config: TelepadConfig,
+    /// `config` as the JSON document of the JSON tab.
+    pub json: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -246,13 +260,16 @@ pub enum CfgMsg {
     /// Sidebar: open (or raise) the page and read the files.
     Open,
     Refresh,
-    Loaded(Result<Box<(Vec<ConfigFile>, TelepadConfig)>, String>),
+    Loaded(Result<Box<Read>, String>),
     Tab(CfgTab),
     /// Settings tab: preview the form's changes.
     SaveForm,
     RevertForm,
     /// JSON tab: check the document, then preview it.
     SaveJson,
+    /// The JSON tab's document and the one it was loaded with (`None`: that
+    /// one cannot be read), or what is wrong with it.
+    JsonRead(Result<Box<(TelepadConfig, Option<TelepadConfig>)>, Vec<Problem>>),
     RevertJson,
     Export,
     /// `Ok(None)`: the dialog was cancelled.
@@ -274,6 +291,8 @@ pub enum CfgEffect {
         strategy: Strategy,
         paused: Vec<String>,
     },
+    /// Read the document of the JSON tab → [`CfgMsg::JsonRead`].
+    ReadJson { json: String, base: String },
     /// Ask where, write the zip → [`CfgMsg::Exported`].
     Export {
         workspaces: WorkspacePrefs,

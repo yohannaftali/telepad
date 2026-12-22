@@ -410,11 +410,12 @@ pub enum ScMsg {
     /// Open the page on one host's findings.
     OpenHost(String),
     Tab(SecTab),
-    /// `telepad.db` part, local rules file text (or why it could not be
-    /// read), and the time.
+    /// `telepad.db` part; the shipped rules with the local ones, and what is
+    /// wrong with the local file; the time.
     Loaded {
         stored: Result<Stored, String>,
-        local_rules: Option<Result<String, String>>,
+        rules: Vec<Rule>,
+        rules_error: Option<String>,
         now: i64,
     },
     /// Run a job on a host now (host page / Security page buttons).
@@ -452,7 +453,7 @@ pub enum ScMsg {
     IocDelete(Vec<i64>),
     IocImport,
     /// File text and its name (source), or why it could not be read.
-    IocPicked(Result<(String, String), String>),
+    IocPicked(Result<(Imported, String), String>),
     IocExport(IocFormat),
     /// After a save: the IOC list as stored now.
     IocSaved(Result<Vec<Ioc>, String>),
@@ -511,6 +512,12 @@ pub enum ScEffect {
         ext: &'static str,
         text: String,
     },
+    /// Save dialog, then write them as a STIX 2.1 bundle.
+    SaveStix {
+        name: String,
+        iocs: Vec<Ioc>,
+        now: i64,
+    },
     SaveHostOpts {
         alias: String,
         opts: HostOpts,
@@ -522,8 +529,7 @@ pub enum ScEffect {
     },
     SaveJob {
         alias: String,
-        kind: String,
-        json: String,
+        read: sec::JobRead,
     },
     RenameBaseline {
         old: String,
@@ -546,17 +552,14 @@ pub enum ScEffect {
 /// Read results restored from `update.db` on start.
 pub fn restore(m: &mut Model, loaded: &telepad_core::strategy::SecurityLoaded) {
     m.security.baselines = loaded.baselines.clone();
-    for (alias, kind, json, at) in &loaded.jobs {
+    for (alias, read, at) in &loaded.jobs {
         let h = m.security.hosts.entry(alias.clone()).or_default();
-        match kind.as_str() {
-            "integrity" => h.integrity = sec::from_json(json).map(|x| (x, *at)),
-            "appscan" => h.appscan = sec::from_json(json).map(|x| (x, *at)),
-            "certs" => {
-                if let Some(x) = sec::from_json(json) {
-                    m.security.certs.insert(alias.clone(), (x, *at));
-                }
+        match read.clone() {
+            sec::JobRead::Integrity(x) => h.integrity = Some((x, *at)),
+            sec::JobRead::AppScan(x) => h.appscan = Some((x, *at)),
+            sec::JobRead::Certs(x) => {
+                m.security.certs.insert(alias.clone(), (x, *at));
             }
-            _ => {}
         }
         m.security.clock = m.security.clock.max(*at);
     }
@@ -818,7 +821,8 @@ pub fn update(
         }
         ScMsg::Loaded {
             stored,
-            local_rules,
+            rules,
+            rules_error,
             now: t,
         } => {
             m.security.clock = m.security.clock.max(t);
@@ -834,14 +838,8 @@ pub fn update(
                 }
                 Err(e) => say(m, format!("Security settings could not be read: {e}")),
             }
-            let (text, read_err) = match local_rules {
-                Some(Ok(t)) => (Some(t), None),
-                Some(Err(e)) => (None, Some(e)),
-                None => (None, None),
-            };
-            let (rules, err) = sec::profiles::merged(text.as_deref());
             m.security.rules = rules;
-            m.security.rules_error = err.or(read_err);
+            m.security.rules_error = rules_error;
             refresh_all(m, now);
         }
         ScMsg::RunJob { alias, job } => match entry_of(m, &alias) {
@@ -881,35 +879,26 @@ pub fn update(
                     match job {
                         Job::Integrity => {
                             let x = sec::parse::integrity(&run);
-                            if let Some(json) = sec::to_json(&x) {
-                                fx.push(ScEffect::SaveJob {
-                                    alias: alias.clone(),
-                                    kind: "integrity".into(),
-                                    json,
-                                });
-                            }
+                            fx.push(ScEffect::SaveJob {
+                                alias: alias.clone(),
+                                read: sec::JobRead::Integrity(x.clone()),
+                            });
                             h.integrity = Some((x, at));
                         }
                         Job::AppScan => {
                             let x = sec::parse::appscan(&run);
-                            if let Some(json) = sec::to_json(&x) {
-                                fx.push(ScEffect::SaveJob {
-                                    alias: alias.clone(),
-                                    kind: "appscan".into(),
-                                    json,
-                                });
-                            }
+                            fx.push(ScEffect::SaveJob {
+                                alias: alias.clone(),
+                                read: sec::JobRead::AppScan(x.clone()),
+                            });
                             h.appscan = Some((x, at));
                         }
                         Job::Certs => {
                             let x = telepad_core::certs::parse(&run);
-                            if let Some(json) = sec::to_json(&x) {
-                                fx.push(ScEffect::SaveJob {
-                                    alias: alias.clone(),
-                                    kind: "certs".into(),
-                                    json,
-                                });
-                            }
+                            fx.push(ScEffect::SaveJob {
+                                alias: alias.clone(),
+                                read: sec::JobRead::Certs(x.clone()),
+                            });
                             m.security.certs.insert(alias.clone(), (x, at));
                         }
                         Job::Hunt => {
@@ -1110,8 +1099,7 @@ pub fn update(
         }
         ScMsg::IocImport => fx.push(ScEffect::PickIocFile),
         ScMsg::IocPicked(r) => match r {
-            Ok((text, source)) => {
-                let Imported { iocs, skipped } = sec::ioc::import(&text, &source);
+            Ok((Imported { iocs, skipped }, source)) => {
                 let n = iocs.len();
                 let at = m.security.clock;
                 let iocs: Vec<Ioc> = iocs
@@ -1144,27 +1132,30 @@ pub fn update(
         },
         ScMsg::IocExport(f) => {
             let list = &m.security.iocs;
-            let (text, ext, note) = match f {
-                IocFormat::Csv => (sec::ioc::to_csv(list), "csv", None),
-                IocFormat::Text => (sec::ioc::to_plain(list), "txt", None),
+            let name = "telepad-iocs".to_string();
+            fx.push(match f {
+                IocFormat::Csv => ScEffect::SaveText {
+                    name,
+                    ext: "csv",
+                    text: sec::ioc::to_csv(list),
+                },
+                IocFormat::Text => ScEffect::SaveText {
+                    name,
+                    ext: "txt",
+                    text: sec::ioc::to_plain(list),
+                },
                 IocFormat::Stix => {
-                    let (t, left) = sec::ioc::to_stix(list, m.security.clock);
-                    (
-                        t,
-                        "json",
-                        (left > 0).then(|| {
-                            format!("{left} IOCs left out: STIX patterns cannot express paths, process names or text")
-                        }),
-                    )
+                    let left = list.iter().filter(|i| i.stix_pattern().is_none()).count();
+                    let list = list.clone();
+                    if left > 0 {
+                        say(m, format!("{left} IOCs left out: STIX patterns cannot express paths, process names or text"));
+                    }
+                    ScEffect::SaveStix {
+                        name,
+                        iocs: list,
+                        now: m.security.clock,
+                    }
                 }
-            };
-            if let Some(n) = note {
-                say(m, n);
-            }
-            fx.push(ScEffect::SaveText {
-                name: "telepad-iocs".into(),
-                ext,
-                text,
             });
         }
         ScMsg::IocSaved(r) => match r {

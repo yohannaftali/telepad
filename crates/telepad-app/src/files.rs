@@ -804,6 +804,8 @@ pub struct FileSession {
     pub local: Pane,
     pub remote: Pane,
     pub remote_home: String,
+    /// This computer's home folder, known once connected.
+    pub local_home: String,
     pub transfers: Vec<Transfer>,
     pub ask: Option<Ask>,
     /// rsync usable on both sides (else why not); `None` while checking.
@@ -2816,6 +2818,7 @@ pub fn update(
                 s.mode = mode;
                 s.error = None;
                 s.remote_home = home.clone();
+                s.local_home = local_home.clone();
                 // The keys work from the start (#250).
                 d.active.get_or_insert(Side::Local);
                 let (l, r) = s
@@ -2879,7 +2882,7 @@ pub fn update(
         }
         FmMsg::Home { side, .. } => {
             let p = match side {
-                Side::Local => telepad_core::files::local_home(),
+                Side::Local => s.local_home.clone(),
                 Side::Remote => s.remote_home.clone(),
             };
             d.clear_selection(side);
@@ -2994,7 +2997,7 @@ pub fn update(
                     // A folder saved in the workspace is gone (#99): the home
                     // folder instead, with a note.
                     let home = match side {
-                        Side::Local => telepad_core::files::local_home(),
+                        Side::Local => s.local_home.clone(),
                         Side::Remote => s.remote_home.clone(),
                     };
                     let gone = d.path_mut(side).clone();

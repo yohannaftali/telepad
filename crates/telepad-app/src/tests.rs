@@ -753,14 +753,22 @@ fn pasted_text_goes_to_the_import_preview_with_skipped_lines() {
 
     // Nothing readable: stay in the window and say why.
     s.drafts.paste.as_mut().unwrap().text = "one two three".into();
-    assert!(update(&mut s, Msg::PasteApply, t0).is_empty());
+    let fx = update(&mut s, Msg::PasteApply, t0);
+    assert!(matches!(&fx[..], [Effect::ReadPasted(t)] if t == "one two three"));
+    let read = |hosts: &[&str], problem: &str| Msg::PasteRead {
+        inventory: telepad_core::config::Inventory {
+            hosts: hosts.iter().map(|a| HostEntry::new(a)).collect(),
+            ..Default::default()
+        },
+        problems: vec![problem.into()],
+    };
+    assert!(update(&mut s, read(&[], "line 1: ?"), t0).is_empty());
     let p = s.drafts.paste.as_ref().unwrap();
     assert_eq!(p.problems[0], "No hosts found in the text");
     assert!(p.problems[1].starts_with("line 1:"));
 
     // Readable hosts go to the usual preview; bad lines are listed there.
-    s.drafts.paste.as_mut().unwrap().text = "web01 192.0.2.10\nx y z\n".into();
-    let fx = update(&mut s, Msg::PasteApply, t0);
+    let fx = update(&mut s, read(&["web01"], "line 2: ?"), t0);
     assert!(matches!(fx[..], [Effect::PreviewImport { .. }]));
     assert!(s.drafts.paste.is_none());
     let dlg = s.model.import.as_ref().unwrap();

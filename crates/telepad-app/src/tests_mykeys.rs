@@ -56,7 +56,9 @@ fn loaded(s: &mut State) {
     mk(
         s,
         MkMsg::Loaded {
-            dir: std::env::temp_dir().join("telepad-mykeys-none"),
+            dir: PathBuf::from("/home/me/.ssh"),
+            names: ["id_ed25519", "id_ed25519_2.pub"].map(String::from).into(),
+            used: Default::default(),
             user_host: "me@pc".into(),
             result: Ok(vec![sample()]),
         },
@@ -110,7 +112,8 @@ fn generate_defaults_to_ed25519_in_ssh_and_checks_the_form() {
         .clone()
         .unwrap();
     assert_eq!(g.kind, GenType::Ed25519);
-    assert!(g.path.ends_with("id_ed25519"), "{}", g.path);
+    // `id_ed25519` and the public half of `_2` are there already.
+    assert!(g.path.ends_with("id_ed25519_3"), "{}", g.path);
     assert_eq!(g.comment, "me@pc");
     // The default name follows the type.
     mk(&mut s, MkMsg::GenKind(GenType::Rsa(4096)));

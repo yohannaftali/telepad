@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::config::{HostEntry, Inventory, SetKind};
+use crate::files::places;
 use crate::history::Entry;
 use crate::prefs::{Current, WorkspacePrefs};
 use crate::store::{ImportMode, Store};
@@ -690,6 +691,17 @@ pub fn apply_store(
     Ok(())
 }
 
+/// Favorites and visited folders in the settings, by computer (#249).
+pub fn places(c: &TelepadConfig) -> Vec<(String, places::Places)> {
+    c.settings
+        .iter()
+        .filter_map(|(k, v)| {
+            let alias = k.strip_prefix(places::KEY)?;
+            Some((alias.to_string(), places::Places::from_setting(v)))
+        })
+        .collect()
+}
+
 /// What must be done by hand after an import on another computer.
 pub fn after_import_notes(c: &TelepadConfig) -> Vec<String> {
     let mut notes = Vec::new();
@@ -1267,7 +1279,10 @@ mod tests {
         }
         assert_eq!(again, c);
         assert_eq!(env_value(&q.env()).as_deref(), Some("~/.ssh/id_lab"));
-        let notes = after_import_notes(&b.config);
+        let mut elsewhere = b.config.clone();
+        elsewhere.inventory.hosts[0].identity_file = Some("~/.ssh/no-such-key-226".into());
+        let notes = after_import_notes(&elsewhere);
+        assert!(notes.iter().any(|n| n.contains("no-such-key-226")));
         assert!(
             notes
                 .iter()

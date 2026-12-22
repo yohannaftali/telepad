@@ -640,6 +640,25 @@ pub struct PidFile {
     pub alive: bool,
 }
 
+/// The last result of a background security read, kept in `update.db`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum JobRead {
+    Integrity(Integrity),
+    AppScan(AppScan),
+    Certs(crate::certs::CertRead),
+}
+
+impl JobRead {
+    /// Its name in `update.db`.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Integrity(_) => "integrity",
+            Self::AppScan(_) => "appscan",
+            Self::Certs(_) => "certs",
+        }
+    }
+}
+
 /// JSON of a job result for `update.db` (the app crate has no JSON library).
 pub fn to_json<T: Serialize>(x: &T) -> Option<String> {
     serde_json::to_string(x).ok()

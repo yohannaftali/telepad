@@ -5,6 +5,7 @@ use std::thread;
 use telepad_app::Msg;
 use telepad_core::collector::{self};
 use telepad_core::platform;
+use telepad_core::security::{ioc, profiles};
 use telepad_core::store;
 
 use crate::Runtime;
@@ -14,6 +15,21 @@ use crate::unix_now;
 
 /// Security jobs running at once (#237, #238, #240).
 pub(crate) const SEC_JOBS: usize = 4;
+
+/// Ask where, then write an exported IOC list.
+fn save_text(name: &str, ext: &'static str, text: &str) -> Option<Msg> {
+    let path = rfd::FileDialog::new()
+        .set_title("Export IOCs")
+        .set_file_name(format!("{name}.{ext}"))
+        .add_filter(ext, &[ext])
+        .save_file()?;
+    Some(Msg::Notice(
+        match telepad_core::table_export::write(&path, text.as_bytes()) {
+            Ok(()) => format!("Exported to {}", path.display()),
+            Err(e) => format!("Export failed: {e}"),
+        },
+    ))
+}
 
 impl Runtime {
     /// Security page effects (#235-#240).
@@ -27,14 +43,16 @@ impl Runtime {
                 let ws = self.ws.as_ref()?;
                 let stored = ws.store.security().map_err(|e| e.to_string());
                 let path = ws.ssh_config.with_file_name("security_rules.toml");
-                let local_rules = match std::fs::read_to_string(&path) {
-                    Ok(t) => Some(Ok(t)),
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-                    Err(e) => Some(Err(format!("{}: {e}", path.display()))),
+                let (text, unread) = match std::fs::read_to_string(&path) {
+                    Ok(t) => (Some(t), None),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => (None, None),
+                    Err(e) => (None, Some(format!("{}: {e}", path.display()))),
                 };
+                let (rules, wrong) = profiles::merged(text.as_deref());
                 Some(Msg::Security(ScMsg::Loaded {
                     stored,
-                    local_rules,
+                    rules,
+                    rules_error: wrong.or(unread),
                     now: unix_now(),
                 }))
             }
@@ -125,29 +143,25 @@ impl Runtime {
                         Err(format!("{name} is larger than 16 MiB"))
                     }
                     _ => std::fs::read(&path)
-                        .map(|b| (String::from_utf8_lossy(&b).into_owned(), name))
+                        .map(|b| {
+                            (
+                                ioc::import(&String::from_utf8_lossy(&b), &name),
+                                name.clone(),
+                            )
+                        })
                         .map_err(|e| format!("{}: {e}", path.display())),
                 };
                 Some(Msg::Security(ScMsg::IocPicked(r)))
             }
-            ScEffect::SaveText { name, ext, text } => {
-                let path = rfd::FileDialog::new()
-                    .set_title("Export IOCs")
-                    .set_file_name(format!("{name}.{ext}"))
-                    .add_filter(ext, &[ext])
-                    .save_file()?;
-                Some(Msg::Notice(
-                    match telepad_core::table_export::write(&path, text.as_bytes()) {
-                        Ok(()) => format!("Exported to {}", path.display()),
-                        Err(e) => format!("Export failed: {e}"),
-                    },
-                ))
+            ScEffect::SaveText { name, ext, text } => save_text(&name, ext, &text),
+            ScEffect::SaveStix { name, iocs, now } => {
+                save_text(&name, "json", &ioc::to_stix(&iocs, now).0)
             }
             ScEffect::Approve { alias, items } => {
                 self.strategy_send(StrategyCmd::Approve(alias, items))
             }
-            ScEffect::SaveJob { alias, kind, json } => {
-                self.strategy_send(StrategyCmd::SecJob(alias, kind, json))
+            ScEffect::SaveJob { alias, read } => {
+                self.strategy_send(StrategyCmd::SecJob(alias, Box::new(read)))
             }
             ScEffect::RenameBaseline { old, new } => {
                 self.strategy_send(StrategyCmd::SecRename(old, new))

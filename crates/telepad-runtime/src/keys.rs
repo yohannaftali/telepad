@@ -26,15 +26,17 @@ impl Runtime {
                 let (tx, win) = (self.tx.clone(), self.win.clone());
                 thread::spawn(move || {
                     let dir = telepad_core::expand_home("~/.ssh");
-                    let extra: Vec<std::path::PathBuf> = extra
+                    let paths: Vec<std::path::PathBuf> = extra
                         .iter()
                         .map(|f| telepad_core::expand_home(f.trim()))
                         .collect();
-                    let keys = local_keys::scan(&dir, &extra);
+                    let keys = local_keys::scan(&dir, &paths);
                     send(
                         tx,
                         win,
                         MkMsg::Loaded {
+                            names: local_keys::file_names(&dir),
+                            used: local_keys::identities(&extra, &keys),
                             dir,
                             user_host: telepad_core::platform::user_at_host(),
                             result: Ok(keys),
@@ -51,7 +53,10 @@ impl Runtime {
             } => {
                 let (tx, win) = (self.tx.clone(), self.win.clone());
                 thread::spawn(move || {
-                    let r = local_keys::generate(kind, &path, &comment, pass.expose());
+                    let r = match local_keys::check_new_path(&path) {
+                        Some(e) => Err(e),
+                        None => local_keys::generate(kind, &path, &comment, pass.expose()),
+                    };
                     if let Ok((_, Some(w))) = &r {
                         let _ = tx.send(Msg::Notice(format!(
                             "Key created, but its permissions could not be narrowed: {w}"

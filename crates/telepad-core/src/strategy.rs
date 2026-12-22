@@ -10,6 +10,7 @@ use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
 use crate::model::{CoreKind, HostReport, Listener, Maintenance, NetAddr};
+use crate::security::JobRead;
 use crate::store::StoreError;
 
 pub const STRATEGY_FILE: &str = "update.db";
@@ -270,8 +271,17 @@ pub struct Loaded {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SecurityLoaded {
     pub baselines: std::collections::BTreeMap<String, crate::security::baseline::Baseline>,
-    /// (alias, kind, JSON, at).
-    pub jobs: Vec<(String, String, String, i64)>,
+    /// (alias, last result, at).
+    pub jobs: Vec<(String, JobRead, i64)>,
+}
+
+fn job_read(kind: &str, json: &str) -> Option<JobRead> {
+    match kind {
+        "integrity" => serde_json::from_str(json).ok().map(JobRead::Integrity),
+        "appscan" => serde_json::from_str(json).ok().map(JobRead::AppScan),
+        "certs" => serde_json::from_str(json).ok().map(JobRead::Certs),
+        _ => None,
+    }
 }
 
 /// `--update-db` > `TELEPAD_UPDATE_DB` > `update.db` next to `telepad.db`.
@@ -535,10 +545,15 @@ impl UpdateDb {
     }
 
     /// Keep the last result of a security job (`integrity` / `appscan`).
-    pub fn save_job(&self, alias: &str, kind: &str, json: &str, at: i64) -> Result<(), StoreError> {
+    pub fn save_job(&self, alias: &str, read: &JobRead, at: i64) -> Result<(), StoreError> {
+        let json = match read {
+            JobRead::Integrity(x) => serde_json::to_string(x)?,
+            JobRead::AppScan(x) => serde_json::to_string(x)?,
+            JobRead::Certs(x) => serde_json::to_string(x)?,
+        };
         self.conn.execute(
             "INSERT OR REPLACE INTO sec_jobs(alias, kind, json, at) VALUES(?1, ?2, ?3, ?4)",
-            params![alias, kind, json, at],
+            params![alias, read.kind(), json, at],
         )?;
         Ok(())
     }
@@ -579,9 +594,14 @@ impl UpdateDb {
         let mut st = self
             .conn
             .prepare("SELECT alias, kind, json, at FROM sec_jobs ORDER BY alias, kind")?;
-        out.jobs = st
+        let rows: Vec<(String, String, String, i64)> = st
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
             .collect::<Result<_, _>>()?;
+        // A result that cannot be read counts as none: the next read writes it again.
+        out.jobs = rows
+            .into_iter()
+            .filter_map(|(alias, kind, json, at)| Some((alias, job_read(&kind, &json)?, at)))
+            .collect();
         Ok(out)
     }
 
@@ -615,7 +635,20 @@ mod tests {
             7,
         )
         .unwrap();
-        db.save_job("web-01", "integrity", "{}", 8).unwrap();
+        let read = JobRead::Integrity(crate::security::Integrity {
+            tool: "rpm".into(),
+            ..Default::default()
+        });
+        db.save_job("web-01", &read, 8).unwrap();
+        // From another version, or damaged: left out.
+        for (kind, json) in [("appscan", "{oops"), ("other", "{}")] {
+            db.conn
+                .execute(
+                    "INSERT INTO sec_jobs(alias, kind, json, at) VALUES('web-01', ?1, ?2, 9)",
+                    params![kind, json],
+                )
+                .unwrap();
+        }
         db.rename_security("web-01", "web-02").unwrap();
         let l = db.load_security().unwrap();
         assert_eq!(l.baselines["web-02"].items.len(), 2);
@@ -623,15 +656,7 @@ mod tests {
             l.baselines["web-02"].items["file|/etc/rc.local"],
             ("0|-rwxr-xr-x|aa".to_string(), 7)
         );
-        assert_eq!(
-            l.jobs,
-            vec![(
-                "web-02".to_string(),
-                "integrity".to_string(),
-                "{}".to_string(),
-                8
-            )]
-        );
+        assert_eq!(l.jobs, vec![("web-02".to_string(), read, 8)]);
         db.prune(&["other".into()]).unwrap();
         assert_eq!(db.load_security().unwrap(), SecurityLoaded::default());
     }

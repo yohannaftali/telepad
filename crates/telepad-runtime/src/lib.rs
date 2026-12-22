@@ -315,6 +315,13 @@ impl Runtime {
                     .and_then(|mut c| c.get_text())
                     .map_err(|e| e.to_string()),
             )),
+            Effect::ReadPasted(text) => {
+                let (inventory, problems) = store::parse_pasted(&text);
+                Some(Msg::PasteRead {
+                    inventory,
+                    problems,
+                })
+            }
             Effect::ReadUserSshConfig => {
                 Some(read_import(telepad_core::expand_home("~/.ssh/config")))
             }
@@ -607,6 +614,11 @@ impl Runtime {
             }
             Effect::CopyText { text, notice } => {
                 self.win.copy_text(text);
+                Some(Msg::Notice(notice))
+            }
+            Effect::CopyJson { data, notice } => {
+                self.win
+                    .copy_text(telepad_core::table_export::to_json(&data));
                 Some(Msg::Notice(notice))
             }
             Effect::ExportTable { data, format } => {

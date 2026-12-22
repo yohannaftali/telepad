@@ -7,7 +7,6 @@ use telepad_core::authorized_keys::{KeyOutcome, PublicKey};
 use telepad_core::collector::{self, Job, Scope};
 use telepad_core::config::{Access, HostEntry};
 use telepad_core::docker_actions::{ComposeProject, Plan};
-use telepad_core::files::places;
 use telepad_core::model::{Container, Manager};
 use telepad_core::store::{ImportMode, ImportSummary};
 use telepad_core::update::{CHECK_EVERY, CURRENT_VERSION, RETRY_AFTER_FAILURE, UpdateConfig};
@@ -929,8 +928,15 @@ pub fn update(state: &mut State, msg: Msg, now: Instant) -> Vec<Effect> {
             (None, _) => {}
         },
         Msg::PasteApply => {
+            if let Some(p) = &d.paste {
+                fx.push(Effect::ReadPasted(p.text.clone()));
+            }
+        }
+        Msg::PasteRead {
+            inventory,
+            problems,
+        } => {
             if let Some(p) = &mut d.paste {
-                let (inventory, problems) = telepad_core::store::parse_pasted(&p.text);
                 if inventory.hosts.is_empty() {
                     p.problems = problems;
                     p.problems.insert(0, "No hosts found in the text".into());
@@ -2293,8 +2299,8 @@ fn table_msg(m: &mut Model, now: Instant, tm: crate::grid::TableMsg) -> Vec<Effe
     let export = |data: crate::grid::TableData, format: Format| match format {
         Format::Json => {
             let n = data.rows.len();
-            Effect::CopyText {
-                text: telepad_core::table_export::to_json(&data),
+            Effect::CopyJson {
+                data,
                 notice: format!("Copied {n} row{} as JSON", if n == 1 { "" } else { "s" }),
             }
         }
@@ -2886,10 +2892,14 @@ fn config_msg(state: &mut State, msg: crate::config::CfgMsg, now: Instant) -> Ve
                 fx.push(config_load(m));
             }
             CfgMsg::Loaded(Ok(b)) => {
-                let (files, c) = *b;
+                let crate::config::Read {
+                    files,
+                    config: c,
+                    json,
+                } = *b;
                 m.config.loading = false;
                 m.config.files = files;
-                d.config.json = cb::to_json(&c);
+                d.config.json = json;
                 d.config.json_base = d.config.json.clone();
                 d.config.form = Form::of(&c);
                 d.config.form_base = d.config.form.clone();
@@ -2917,16 +2927,21 @@ fn config_msg(state: &mut State, msg: crate::config::CfgMsg, now: Instant) -> Ve
                 }
             }
             CfgMsg::RevertForm => d.config.form = d.config.form_base.clone(),
-            CfgMsg::SaveJson => match cb::parse(&d.config.json) {
+            CfgMsg::SaveJson => fx.push(Effect::Config(CfgEffect::ReadJson {
+                json: d.config.json.clone(),
+                base: d.config.json_base.clone(),
+            })),
+            CfgMsg::JsonRead(r) => match r {
                 Err(ps) => {
                     m.config.problems = ps;
                     m.config.pending = None;
                 }
-                Ok(mut c) => {
+                Ok(read) => {
+                    let (mut c, base) = *read;
                     m.config.problems.clear();
                     // Parts the user did not edit follow what the app holds
                     // now (windows moved, a host paused since loading).
-                    if let Ok(base) = cb::parse(&d.config.json_base) {
+                    if let Some(base) = base {
                         if c.workspaces == base.workspaces {
                             c.workspaces = (&m.wss).into();
                         }
@@ -3046,12 +3061,7 @@ fn config_msg(state: &mut State, msg: crate::config::CfgMsg, now: Instant) -> Ve
                     if p.mode == telepad_core::store::ImportMode::Replace {
                         m.file_places.clear();
                     }
-                    for (k, v) in &c.settings {
-                        if let Some(alias) = k.strip_prefix(places::KEY) {
-                            m.file_places
-                                .insert(alias.to_string(), places::Places::from_setting(v));
-                        }
-                    }
+                    m.file_places.extend(a.places.clone());
                     let merged = cb::merge_workspaces(&m.wss, &c.workspaces, p.mode);
                     if merged != m.wss {
                         let was = m.wss.current.clone();
@@ -3068,7 +3078,7 @@ fn config_msg(state: &mut State, msg: crate::config::CfgMsg, now: Instant) -> Ve
                         write_prefs(m, now, &mut fx);
                     }
                     if matches!(p.source, Source::Zip(_)) {
-                        m.config.notes = cb::after_import_notes(c);
+                        m.config.notes = a.notes.clone();
                     }
                     if a.history_added > 0 {
                         m.config

@@ -256,6 +256,11 @@ pub enum Msg {
     OrderSaved(Result<(), String>),
     RunInfoLoaded(RunInfo),
     ClipboardRead(Result<String, String>),
+    /// The hosts in the pasted text, and the lines that are none.
+    PasteRead {
+        inventory: Inventory,
+        problems: Vec<String>,
+    },
     /// Authorized keys page (#78): read `authorized_keys` again on these hosts
     /// (`None` = every SSH host).
     AkLoad(Option<Vec<String>>),
@@ -365,6 +370,8 @@ pub enum Effect {
     FindKeys,
     /// Text on the clipboard → [`Msg::ClipboardRead`].
     ReadClipboard,
+    /// Hosts in pasted text → [`Msg::PasteRead`].
+    ReadPasted(String),
     /// The following four report with [`Msg::Notice`].
     OpenSsh(HostEntry),
     OpenRdp(HostEntry),
@@ -453,6 +460,11 @@ pub enum Effect {
     /// Put text on the clipboard, then show `notice` in the status bar.
     CopyText {
         text: String,
+        notice: String,
+    },
+    /// Put the rows on the clipboard as JSON, then show `notice`.
+    CopyJson {
+        data: crate::grid::TableData,
         notice: String,
     },
 }

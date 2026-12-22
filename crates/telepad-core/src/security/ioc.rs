@@ -83,6 +83,25 @@ pub struct Ioc {
 }
 
 impl Ioc {
+    /// As a STIX 2.1 pattern; `None` for the kinds it cannot express.
+    pub fn stix_pattern(&self) -> Option<String> {
+        let v = &self.value;
+        match self.kind {
+            IocKind::Ip | IocKind::Cidr => {
+                let t = if v.contains(':') {
+                    "ipv6-addr"
+                } else {
+                    "ipv4-addr"
+                };
+                Some(format!("[{t}:value = '{v}']"))
+            }
+            IocKind::Domain => Some(format!("[domain-name:value = '{v}']")),
+            IocKind::Name => Some(format!("[file:name = '{v}']")),
+            IocKind::Sha256 => Some(format!("[file:hashes.'SHA-256' = '{v}']")),
+            _ => None,
+        }
+    }
+
     pub fn new(kind: IocKind, value: &str) -> Result<Self, String> {
         Ok(Ioc {
             kind,
@@ -478,22 +497,9 @@ pub fn to_stix(iocs: &[Ioc], now: i64) -> (String, usize) {
     let mut objects = Vec::new();
     let mut left = 0;
     for i in iocs {
-        let pattern = match i.kind {
-            IocKind::Ip | IocKind::Cidr => {
-                let t = if i.value.contains(':') {
-                    "ipv6-addr"
-                } else {
-                    "ipv4-addr"
-                };
-                format!("[{t}:value = '{}']", i.value)
-            }
-            IocKind::Domain => format!("[domain-name:value = '{}']", i.value),
-            IocKind::Name => format!("[file:name = '{}']", i.value),
-            IocKind::Sha256 => format!("[file:hashes.'SHA-256' = '{}']", i.value),
-            _ => {
-                left += 1;
-                continue;
-            }
+        let Some(pattern) = i.stix_pattern() else {
+            left += 1;
+            continue;
         };
         let mut o = serde_json::json!({
             "type": "indicator",

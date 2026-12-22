@@ -7,6 +7,7 @@
 //! (`Zeroizing` where the crates offer it) and is written only where the user
 //! saved it, with owner-only permissions ([`crate::platform::restrict_to_owner`]).
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
@@ -1467,9 +1468,14 @@ impl GenType {
     }
 }
 
-/// `dir/stem`, or `dir/stem_2`, `_3` … when it (or its `.pub`) exists.
-pub fn next_free(dir: &Path, stem: &str) -> PathBuf {
-    let free = |p: &Path| !p.exists() && !pub_path(p).exists();
+/// A file name for a new key that is not in `names` (the folder's files),
+/// nor its `.pub`: `id_ed25519`, `id_ed25519_2`, …
+pub fn next_free(dir: &Path, stem: &str, names: &BTreeSet<String>) -> PathBuf {
+    let taken = |p: &Path| {
+        p.file_name()
+            .is_some_and(|n| names.contains(n.to_string_lossy().as_ref()))
+    };
+    let free = |p: &Path| !taken(p) && !taken(&pub_path(p));
     let first = dir.join(stem);
     if free(&first) {
         return first;
@@ -1480,11 +1486,55 @@ pub fn next_free(dir: &Path, stem: &str) -> PathBuf {
         .unwrap_or_else(|| dir.join(format!("{stem}_new")))
 }
 
-/// Why a file name for Generate is not usable, if it is not.
-pub fn check_new_path(path: &Path) -> Option<String> {
+/// `~` and `~/…` in the home folder `home`; anything else as it is.
+pub fn expand_home(p: &str, home: &Path) -> PathBuf {
+    if p == "~" {
+        return home.to_path_buf();
+    }
+    match p.strip_prefix("~/").or_else(|| p.strip_prefix("~\\")) {
+        Some("") => home.to_path_buf(),
+        Some(rest) => home.join(rest),
+        None => PathBuf::from(p),
+    }
+}
+
+/// What is wrong with the name of a new key file, if anything.
+pub fn check_new_name(path: &Path) -> Option<String> {
     let name = path.file_name()?.to_string_lossy().to_string();
-    if name.is_empty() || name.ends_with(".pub") {
-        return Some("Give a file name (without .pub)".into());
+    (name.is_empty() || name.ends_with(".pub"))
+        .then(|| "Give a file name (without .pub)".to_string())
+}
+
+/// Names of the files in `dir`, for [`next_free`].
+pub fn file_names(dir: &Path) -> BTreeSet<String> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+/// Which of `keys` each IdentityFile is: the same path, or the same file
+/// through a link or another spelling.
+pub fn identities(files: &[String], keys: &[LocalKey]) -> BTreeMap<String, PathBuf> {
+    files
+        .iter()
+        .filter_map(|f| {
+            let p = crate::expand_home(f.trim());
+            let real = p.canonicalize().ok();
+            let key = keys
+                .iter()
+                .find(|k| k.path == p || (real.is_some() && k.path.canonicalize().ok() == real))?;
+            Some((f.trim().to_string(), key.path.clone()))
+        })
+        .collect()
+}
+
+/// Why a new key cannot be written to `path`, if it cannot.
+pub fn check_new_path(path: &Path) -> Option<String> {
+    if let Some(e) = check_new_name(path) {
+        return Some(e);
     }
     if path.exists() || pub_path(path).exists() {
         return Some(format!(
@@ -2179,12 +2229,40 @@ mod tests {
     #[test]
     fn next_free_never_reuses_a_name() {
         let dir = tmp("free");
-        assert_eq!(next_free(&dir, "id_ed25519"), dir.join("id_ed25519"));
+        let next = || next_free(&dir, "id_ed25519", &file_names(&dir));
+        assert_eq!(next(), dir.join("id_ed25519"));
         std::fs::write(dir.join("id_ed25519.pub"), "x").unwrap();
-        assert_eq!(next_free(&dir, "id_ed25519"), dir.join("id_ed25519_2"));
+        assert_eq!(next(), dir.join("id_ed25519_2"));
         assert!(check_new_path(&dir.join("id_ed25519")).is_some());
         assert!(check_new_path(&dir.join("id_ed25519_2")).is_none());
+        assert!(check_new_path(&dir.join("id.pub")).is_some());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn identity_files_are_matched_to_the_key_they_are() {
+        let dir = tmp("identities");
+        let path = dir.join("work");
+        std::fs::write(&path, "x").unwrap();
+        let keys = [LocalKey {
+            path: path.clone(),
+            ..Default::default()
+        }];
+        // The same file, written another way.
+        let other = format!(" {} ", dir.join(".").join("work").display());
+        let gone = dir.join("gone").display().to_string();
+        let used = identities(&[other.clone(), gone], &keys);
+        assert_eq!(used, BTreeMap::from([(other.trim().to_string(), path)]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn home_is_expanded_in_front_only() {
+        let home = Path::new("/home/me");
+        assert_eq!(expand_home("~", home), home);
+        assert_eq!(expand_home("~/", home), home);
+        assert_eq!(expand_home("~/.ssh/a", home), home.join(".ssh/a"));
+        assert_eq!(expand_home("/srv/~/a", home), Path::new("/srv/~/a"));
     }
 
     #[test]
