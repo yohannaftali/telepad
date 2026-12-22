@@ -67,6 +67,37 @@ impl Engine {
     }
 }
 
+/// Why an export or a dump wrote nothing (#300): what the app branches on
+/// is a variant, never the text.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum JobError {
+    /// The save dialog was closed without a file.
+    #[error("no file chosen")]
+    NoFile,
+    /// The user stopped it.
+    #[error("cancelled")]
+    Cancelled,
+    #[error("{0}")]
+    Other(String),
+}
+
+impl JobError {
+    /// The error of work that `stop` may have stopped.
+    pub fn after(stop: &std::sync::atomic::AtomicBool, e: impl Into<String>) -> Self {
+        if stop.load(std::sync::atomic::Ordering::Relaxed) {
+            JobError::Cancelled
+        } else {
+            JobError::Other(e.into())
+        }
+    }
+}
+
+impl From<String> for JobError {
+    fn from(e: String) -> Self {
+        JobError::Other(e)
+    }
+}
+
 /// A password that never shows up in `Debug` output or logs.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Secret(String);

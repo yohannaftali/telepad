@@ -223,6 +223,12 @@ pub struct Opened {
 pub enum OpenError {
     /// A zip with several matching entries: the user picks one.
     Choose(Vec<String>),
+    /// A zip without an entry of the asked kind (#300: a variant, not text).
+    NoMatch(String),
+    /// Larger than the cap once unpacked.
+    TooBig(String),
+    /// Expands far more than any real dump: refused.
+    ZipBomb(String),
     Other(String),
 }
 
@@ -230,7 +236,10 @@ impl std::fmt::Display for OpenError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             OpenError::Choose(e) => write!(f, "the zip holds {} files: choose one", e.len()),
-            OpenError::Other(e) => f.write_str(e),
+            OpenError::NoMatch(e)
+            | OpenError::TooBig(e)
+            | OpenError::ZipBomb(e)
+            | OpenError::Other(e) => f.write_str(e),
         }
     }
 }
@@ -272,25 +281,39 @@ fn read_capped(
     mut r: impl Read,
     cap: u64,
     compressed: Option<&Rc<Cell<u64>>>,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, OpenError> {
     let mut out = Vec::new();
     let mut buf = vec![0u8; 1 << 16];
     loop {
-        let k = r.read(&mut buf).map_err(|e| e.to_string())?;
+        let k = r
+            .read(&mut buf)
+            .map_err(|e| OpenError::Other(e.to_string()))?;
         if k == 0 {
             return Ok(out);
         }
         out.extend_from_slice(&buf[..k]);
         let n = out.len() as u64;
         if n > cap {
-            return Err(too_big(cap));
+            return Err(OpenError::TooBig(too_big(cap)));
         }
         if let Some(c) = compressed
             && n > RATIO_FROM
             && n > MAX_RATIO.saturating_mul(c.get().max(1))
         {
-            return Err(bomb());
+            return Err(OpenError::ZipBomb(bomb()));
         }
+    }
+}
+
+/// The same error with the file's path in front of its text.
+fn at_path(path: &Path, e: OpenError) -> OpenError {
+    let p = |t: String| format!("{}: {t}", path.display());
+    match e {
+        OpenError::NoMatch(t) => OpenError::NoMatch(p(t)),
+        OpenError::TooBig(t) => OpenError::TooBig(p(t)),
+        OpenError::ZipBomb(t) => OpenError::ZipBomb(p(t)),
+        OpenError::Other(t) => OpenError::Other(p(t)),
+        e @ OpenError::Choose(_) => e,
     }
 }
 
@@ -330,10 +353,13 @@ pub fn read(
     let (bytes, inner) = match packing {
         Packing::Plain => {
             if stored > cap {
-                return Err(too_big(cap).into());
+                return Err(OpenError::TooBig(too_big(cap)));
             }
             let f = File::open(path).map_err(|e| err(&e))?;
-            (read_capped(f, cap, None).map_err(|e| err(&e))?, name)
+            (
+                read_capped(f, cap, None).map_err(|e| at_path(path, e))?,
+                name,
+            )
         }
         Packing::Gzip => {
             let n = Rc::new(Cell::new(0));
@@ -341,7 +367,8 @@ pub fn read(
                 inner: File::open(path).map_err(|e| err(&e))?,
                 n: n.clone(),
             };
-            let bytes = read_capped(MultiGzDecoder::new(f), cap, Some(&n)).map_err(|e| err(&e))?;
+            let bytes =
+                read_capped(MultiGzDecoder::new(f), cap, Some(&n)).map_err(|e| at_path(path, e))?;
             let (_, base) = Compression::of_name(&name);
             (bytes, base.to_string())
         }
@@ -356,12 +383,11 @@ pub fn read(
                 None => match names.as_slice() {
                     [one] => one.clone(),
                     [] => {
-                        return Err(format!(
+                        return Err(OpenError::NoMatch(format!(
                             "{}: the zip holds no {} file",
                             path.display(),
                             exts.join(" / ")
-                        )
-                        .into());
+                        )));
                     }
                     _ => return Err(OpenError::Choose(names)),
                 },
@@ -370,14 +396,17 @@ pub fn read(
                 .map_err(|e| err(&e))?;
             let f = z.by_name(&pick).map_err(|e| err(&e))?;
             if f.size() > cap {
-                return Err(too_big(cap).into());
+                return Err(OpenError::TooBig(too_big(cap)));
             }
             if f.size() > RATIO_FROM
                 && f.size() > MAX_RATIO.saturating_mul(f.compressed_size().max(1))
             {
-                return Err(bomb().into());
+                return Err(OpenError::ZipBomb(bomb()));
             }
-            (read_capped(f, cap, None).map_err(|e| err(&e))?, pick)
+            (
+                read_capped(f, cap, None).map_err(|e| at_path(path, e))?,
+                pick,
+            )
         }
     };
     Ok(Opened {
@@ -500,7 +529,7 @@ mod tests {
         assert_eq!(o.bytes, b"SELECT 'crm.SQL';");
         assert!(matches!(
             read(&p, None, &[".csv"], MAX_EXPANDED),
-            Err(OpenError::Other(e)) if e.contains("no .csv file")
+            Err(OpenError::NoMatch(_))
         ));
 
         let target = d.join("gone.sql.gz");
@@ -519,7 +548,7 @@ mod tests {
         write(&p, Compression::Gzip, "", &vec![b'a'; 4096]);
         assert!(matches!(
             read(&p, None, &[".sql"], 1000),
-            Err(OpenError::Other(e)) if e.contains("expands to more than")
+            Err(OpenError::TooBig(_))
         ));
         // 70 MiB of zeros compress far beyond 1000:1.
         let p = d.join("bomb.sql.gz");
@@ -531,7 +560,7 @@ mod tests {
         s.finish().unwrap();
         assert!(matches!(
             read(&p, None, &[".sql"], MAX_EXPANDED),
-            Err(OpenError::Other(e)) if e.contains("zip bomb")
+            Err(OpenError::ZipBomb(_))
         ));
         let p = d.join("bomb.zip");
         let mut s = Sink::create(&p, Compression::Zip, "z.sql").unwrap();
@@ -541,7 +570,7 @@ mod tests {
         s.finish().unwrap();
         assert!(matches!(
             read(&p, None, &[".sql"], MAX_EXPANDED),
-            Err(OpenError::Other(e)) if e.contains("zip bomb")
+            Err(OpenError::ZipBomb(_))
         ));
         assert!(
             text(vec![0xff, 0xfe, b'a'])

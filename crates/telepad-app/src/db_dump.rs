@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
+use telepad_core::db::JobError;
 
 use telepad_core::db::TableKind;
 use telepad_core::db::compress::Compression;
@@ -319,8 +320,8 @@ pub(crate) fn update(
                     );
                     s.notice = Some(note);
                 }
-                Err(e) if e == "cancelled-dialog" => {}
-                Err(e) if e == "cancelled" => {
+                Err(JobError::NoFile) => {}
+                Err(JobError::Cancelled) => {
                     s.notice = Some("Export database cancelled; no file was written".into());
                     let r = run(format!("Export database {database}"));
                     log_sql(s, d, fx, &r, Outcome::Cancelled, None, String::new(), None);
@@ -328,7 +329,7 @@ pub(crate) fn update(
                 Err(e) => {
                     s.error = Some(format!("Export database failed: {e}"));
                     let r = run(format!("Export database {database}"));
-                    log_sql(s, d, fx, &r, Outcome::Failed, None, e, None);
+                    log_sql(s, d, fx, &r, Outcome::Failed, None, e.to_string(), None);
                 }
             }
         }

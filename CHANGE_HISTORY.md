@@ -2,6 +2,15 @@
 
 Newest first.
 
+## [2026-12-22] — refactor(core): typed errors instead of matching error text (#300)
+- `telepad-core/src/files/error.rs`: `FileError` (`Cancelled`, `NeedPassword`, `WrongPassword`, `Other`; `after(cancel, text)` decides "cancelled" by the flag). `transfer::plan`, `transfer::Event::Done`, `between::run` events and `archive::extract` return it; app `FmMsg::Planned` / `Finished` / `ArchiveDone` carry it and match variants (`NEED_PASSWORD` / `WRONG_PASSWORD` constants gone).
+- `db::JobError` (`NoFile`, `Cancelled`, `Other`) for `DbMsg::Exported` / `Dumped` (`dump::run` decides "cancelled" by its stop flag) instead of the texts "cancelled-dialog" / "cancelled".
+- `db::compress::OpenError` gains `NoMatch`, `TooBig`, `ZipBomb` (same messages, path prefix kept); its tests match variants.
+- `files::sftp::SftpError` (`NoServer`, `Other`) from `Sftp::connect`: the file window falls back to `scp` by the variant; the preview drops a session when `Sftp::alive()` says its ssh ended, instead of matching "Connection" / "SFTP:" (found by tester).
+- AGENTS.md Conventions: an error the code branches on is a typed variant.
+- Reviews: architects diff OK with notes (a redundant inner "Cancelled" text mapped by the flag in RunBetween; no own test for `JobError::after`).
+- Verified: 773 tests (new `FileError` test, app tests on variants), clippy, fmt. Live tests (`files-live`, `db-live`) run in CI.
+
 ## [2026-12-22] — fix(collector): macOS hosts show the processor as "?" — read Apple M-series / Intel CPU, cores, OS, uptime, load, memory
 - Issue #306 created on GitHub
 - Scope: telepad-core (script.sh, parse.rs, model.rs), telepad-gui (host.rs)

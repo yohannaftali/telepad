@@ -7,6 +7,7 @@ use telepad_core::config::HostEntry;
 use telepad_core::db::{
     DatabaseInfo, DbTarget, Engine, ResultSet, ServerInfo, Statement, TableRef,
 };
+use telepad_core::files::error::FileError;
 use telepad_core::files::ops::Report;
 use telepad_core::files::transfer::Item;
 use telepad_core::files::{Entry, Kind};
@@ -190,8 +191,12 @@ fn failed_and_cancelled_transfers_are_logged_too() {
     let mut s = state();
     let id = files_open(&mut s);
     for (n, result, want) in [
-        (0, Err("Permission denied".to_string()), Outcome::Failed),
-        (1, Err("Cancelled".to_string()), Outcome::Cancelled),
+        (
+            0,
+            Err(FileError::Other("Permission denied".into())),
+            Outcome::Failed,
+        ),
+        (1, Err(FileError::Cancelled), Outcome::Cancelled),
     ] {
         fm(
             &mut s,

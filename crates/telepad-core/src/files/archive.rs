@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use flate2::read::GzDecoder;
 
+use super::error::FileError;
 use super::transfer::Remote;
 use super::{Entry, Kind};
 
@@ -541,10 +542,6 @@ impl<R: Read> Read for Capped<R> {
     }
 }
 
-/// Wrong or missing password, as the app asks again for these.
-pub const NEED_PASSWORD: &str = "This archive needs a password";
-pub const WRONG_PASSWORD: &str = "Wrong password";
-
 /// Write one file through `<name>.telepad-part`.
 #[allow(clippy::too_many_arguments)]
 fn write_one(
@@ -599,7 +596,7 @@ pub fn extract(
     decision: Decision,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64),
-) -> Result<Report, String> {
+) -> Result<Report, FileError> {
     let mut rep = Report {
         skipped: plan
             .refused
@@ -673,14 +670,14 @@ pub fn extract(
                     break;
                 }
                 let r = match (ix.items[i].encrypted, password) {
-                    (true, None) => return Err(NEED_PASSWORD.into()),
+                    (true, None) => return Err(FileError::NeedPassword),
                     (true, Some(pw)) => z.by_index_decrypt(i, pw.as_bytes()),
                     (false, _) => z.by_index(i),
                 };
                 match r {
                     Ok(mut r) => one(dest, f, &mut r, &mut rep),
                     Err(zip::result::ZipError::InvalidPassword) => {
-                        return Err(WRONG_PASSWORD.into());
+                        return Err(FileError::WrongPassword);
                     }
                     Err(e) => rep.errors.push((f.rel.clone(), e.to_string())),
                 }
@@ -1116,7 +1113,7 @@ mod tests {
         };
         assert_eq!(
             run(&p, None, Decision::Overwrite).unwrap_err(),
-            NEED_PASSWORD
+            FileError::NeedPassword
         );
         let r = run(&p, Some("s3cret"), Decision::Skip).unwrap();
         assert_eq!(r.skipped.len(), 1);

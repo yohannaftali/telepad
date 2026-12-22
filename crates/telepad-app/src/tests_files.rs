@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::time::Instant;
 
 use telepad_core::config::HostEntry;
+use telepad_core::files::error::FileError;
 use telepad_core::files::transfer::{Decision, Direction, Event, Item};
 use telepad_core::files::{Entry, Kind, local_join};
 
@@ -369,7 +370,7 @@ fn upload_asks_about_existing_files_then_copies() {
         FmMsg::Progress {
             id,
             transfer: tid,
-            event: Event::Done(3, Err("Permission denied".into())),
+            event: Event::Done(3, Err(FileError::Other("Permission denied".into()))),
         },
     );
     assert_eq!(fs(&s).transfer(tid).unwrap().current, "site/b.txt");
@@ -456,7 +457,7 @@ fn download_without_conflicts_runs_and_can_be_cancelled() {
         FmMsg::Finished {
             id,
             transfer: tid,
-            result: Err("Cancelled".into()),
+            result: Err(FileError::Cancelled),
         },
     );
     assert_eq!(fs(&s).transfer(tid).unwrap().state, TState::Cancelled);
@@ -3364,7 +3365,7 @@ fn extraction_plans_asks_about_existing_files_then_runs() {
 
 #[test]
 fn an_encrypted_archive_asks_for_a_password_that_is_not_kept() {
-    use telepad_core::files::archive::{Plan, WRONG_PASSWORD};
+    use telepad_core::files::archive::Plan;
     let (mut s, id, ix) = with_archive();
     let side = Side::Remote;
     // Extract here without opening: the archive is opened first.
@@ -3426,11 +3427,11 @@ fn an_encrypted_archive_asks_for_a_password_that_is_not_kept() {
         &mut s,
         FmMsg::ArchiveDone {
             id,
-            result: Err(WRONG_PASSWORD.into()),
+            result: Err(FileError::WrongPassword),
         },
     );
     let dl = fs(&s).dialog.as_ref().unwrap();
-    assert_eq!(dl.error.as_deref(), Some(WRONG_PASSWORD));
+    assert_eq!(dl.error.as_deref(), Some("Wrong password"));
     assert!(fs(&s).extraction.as_ref().unwrap().password.is_none());
     send(&mut s, FmMsg::CloseDialog(id));
     assert!(fs(&s).extraction.is_none());
@@ -3533,7 +3534,7 @@ fn state_of(s: &State, transfer: u64) -> TState {
 }
 
 fn done(s: &mut State, id: FmId, transfer: u64, i: usize, r: Result<bool, String>) {
-    let event = Event::Done(i, r);
+    let event = Event::Done(i, r.map_err(FileError::Other));
     send(
         s,
         FmMsg::Progress {

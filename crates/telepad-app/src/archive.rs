@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use telepad_core::files::archive::{self, Decision, Format, NEED_PASSWORD, WRONG_PASSWORD};
+use telepad_core::files::archive::{self, Decision, Format};
 use telepad_core::files::{Kind, ops::check_name};
 
 use crate::files::{
@@ -261,11 +261,11 @@ pub fn route(
             let to = x.job.to;
             s.pane_mut(to).busy = None;
             match result {
-                Err(e) if e == WRONG_PASSWORD || e == NEED_PASSWORD => {
+                Err(e) if e.wants_password() => {
                     x.running = false;
                     x.password = None;
                     s.extraction = Some(x);
-                    ask_password(s, d, Some(e));
+                    ask_password(s, d, Some(e.to_string()));
                 }
                 Err(e) => s.op_errors.push(format!("{}: {e}", x.job.name)),
                 Ok(rep) => {
