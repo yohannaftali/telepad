@@ -2,6 +2,10 @@
 
 Newest first.
 
+## [2026-12-22] — architects skill: diff mode, evidence, performance and tests pillars
+- `.claude/skills/architects/SKILL.md`: diff mode (short table, coder uses it) and full audit; every finding verified and marked Confirmed / Likely, counts without test code; commands per pillar; severity and score scales; pillars 7 GPUI performance and 8 tests; effort / risk per refactor; open issues reported as "known: #N"; code against the locked versions; a "checked, nothing found" section; proposed issues for planner.
+- Telepad details moved to `.claude/skills/architects/references/telepad.md` (layers, decisions that are not findings, patterns, tests, commands). Coder calls the skill with `args: "diff"`.
+
 ## [2026-12-22] — architecture review: #299-#302 filed, architects skill added
 - Whole-codebase review (clean architecture, DTOs, GPUI, Rust style, DRY, security), score 7/10. Issues #299 (password store off the UI thread, bug), #300 (typed errors), #301 (runtime split, virtual-list helper, palette, Secret zeroized), #302 (telepad-domain crate, value types, check JSON DTOs) on GitHub.
 - `.claude/skills/architects/SKILL.md` (owner's review skill) added: gpui 0.3 names, a Telepad section mapping its layers to the crates and the documented decisions, read-only git / cargo tools allowed.

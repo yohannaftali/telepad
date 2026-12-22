@@ -33,8 +33,8 @@ that changes code, without waiting for the user to ask:
   documented decision is not a finding.
 - **Step 5 (plan):** place the work by its pillars: which layer / crate, DTOs and value types at the
   boundary (`TryFrom`), small components, no I/O or rules in views, typed errors, secrets, `unsafe`.
-- **Before the hand-off to `tester`:** invoke the `architects` skill (Skill tool, `skill: "architects"`) on
-  your own diff. Fix Critical and High findings that are inside the issue's scope before handing over; list
+- **Before the hand-off to `tester`:** invoke the `architects` skill in diff mode (Skill tool, `skill: "architects"`,
+  `args: "diff"`) on your own diff. Fix Critical and High findings that are inside the issue's scope before handing over; list
   Medium and Low ones in the report; file findings outside the scope as new issues through `planner`.
   Say in the report which findings were fixed and which were left.
 
