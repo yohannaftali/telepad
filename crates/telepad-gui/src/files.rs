@@ -43,7 +43,7 @@ use crate::file_list::{self, BaseKey, List, UP, head};
 use crate::icons::{self, icon, label};
 use crate::menu::{self, Item};
 use crate::table::{Col, Controlled, Kind, Table};
-use crate::theme::pal;
+use crate::theme::{Ink, pal};
 use crate::turn::Spinner;
 use crate::ui::{Act, Edge, P, tool, wrap};
 
@@ -1660,9 +1660,9 @@ impl Fm {
             let why = op_blocked(s, sel.len(), side, op);
             let i = maybe(glyph, hint, why, FmMsg::Ask { id, side, op });
             v.push(match op_act(op) {
-                Some(Act::Danger) => i.color(c.red),
-                Some(Act::Edit) => i.color(c.amber),
-                Some(Act::Add) => i.color(c.green),
+                Some(Act::Danger) => i.color(c.danger),
+                Some(Act::Edit) => i.color(c.warning),
+                Some(Act::Add) => i.color(c.success),
                 _ => i,
             });
         }
@@ -2283,7 +2283,7 @@ impl Fm {
                         label(glyph, title)
                             .font_weight(FontWeight::SEMIBOLD)
                             // The pane the keys act on.
-                            .when(on, |l| l.text_color(rgb(pal(p.cx).blue))),
+                            .when(on, |l| l.text_color(pal(p.cx).accent)),
                     )
                     .when(pane.loading, |h| h.child(Spinner::new())),
             )
@@ -2411,7 +2411,7 @@ impl Fm {
             .child(self.toolbar(p, s, d, side))
             .children(pane.error.as_ref().map(|e| {
                 wrap()
-                    .child(p.red(e.to_string()))
+                    .child(p.danger(e.to_string()))
                     // A favorite that cannot be opened (#249).
                     .children(pane.gone.as_ref().map(|path| {
                         let path = path.clone();
@@ -2435,7 +2435,7 @@ impl Fm {
             (Status::Connecting, _) => wrap().child(Spinner::new()).child("connecting…"),
             (Status::Ready, Mode::Local) => p.note("this computer on both sides"),
             (Status::Ready, Mode::Sftp) => p.note("SFTP"),
-            (Status::Ready, Mode::Fallback) => p.amber("no SFTP on the host: copies with scp"),
+            (Status::Ready, Mode::Fallback) => p.warning("no SFTP on the host: copies with scp"),
         };
         let ready = s.status == Status::Ready;
         let check = |name: &'static str, on: bool, set: fn(&mut FileDraft, bool)| {
@@ -2575,7 +2575,7 @@ impl Fm {
         if !s.op_errors.is_empty() {
             v.push(
                 wrap()
-                    .child(p.red(format!(
+                    .child(p.danger(format!(
                         "{} item(s) could not be changed:",
                         s.op_errors.len()
                     )))
@@ -2695,7 +2695,7 @@ impl Render for Fm {
         };
         let page = page.child(self.top(&p, s, d));
         let mid = if let Some(e) = &s.error {
-            div().flex_1().child(p.red(e.to_string())).child(
+            div().flex_1().child(p.danger(e.to_string())).child(
                 p.button("retry", icons::REFRESH, "Retry")
                     .on_click(p.send(fm(FmMsg::Retry(self.id)))),
             )
@@ -2764,7 +2764,7 @@ impl NamesLook {
 
     fn color(&self, p: &P<'_>, e: &Entry) -> Option<Hsla> {
         match self.mark(e) {
-            Some(m) => Some(rgb(mark_style(p, m, self.side).1).into()),
+            Some(m) => Some((mark_style(p, m, self.side).1).into()),
             None => self.faded(e).then(|| p.weak()),
         }
     }
@@ -2789,7 +2789,7 @@ impl NamesLook {
 }
 
 /// Marker and colour of a compared entry (#131), seen from `side`.
-fn mark_style(p: &P<'_>, m: Diff, side: Side) -> (&'static str, u32) {
+fn mark_style(p: &P<'_>, m: Diff, side: Side) -> (&'static str, Ink) {
     let c = pal(p.cx);
     let here = match m {
         Diff::OnlyLeft | Diff::NewerLeft => side == Side::Local,
@@ -2797,11 +2797,11 @@ fn mark_style(p: &P<'_>, m: Diff, side: Side) -> (&'static str, u32) {
         _ => false,
     };
     match m {
-        Diff::Same => (icons::EQUALS, c.grey),
-        Diff::OnlyLeft | Diff::OnlyRight if here => (icons::PLUS, c.green),
-        Diff::NewerLeft | Diff::NewerRight if here => (icons::CARET_UP, c.blue),
-        Diff::Different => (icons::NOT_EQUALS, c.amber),
-        _ => (icons::CARET_DOWN, c.grey),
+        Diff::Same => (icons::EQUALS, c.muted),
+        Diff::OnlyLeft | Diff::OnlyRight if here => (icons::PLUS, c.success),
+        Diff::NewerLeft | Diff::NewerRight if here => (icons::CARET_UP, c.info),
+        Diff::Different => (icons::NOT_EQUALS, c.warning),
+        _ => (icons::CARET_DOWN, c.muted),
     }
 }
 
@@ -2976,7 +2976,7 @@ pub fn progress(p: &P<'_>, part: f32, text: String) -> Div {
                 .top_0()
                 .h_full()
                 .w(relative(part.clamp(0.0, 1.0)))
-                .bg(rgb(pal(p.cx).bar[3])),
+                .bg(pal(p.cx).progress),
         )
         .child(
             div()

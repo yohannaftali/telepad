@@ -9,6 +9,7 @@ use gpui_kit::*;
 use telepad_app::{Drafts, Msg};
 
 use crate::core::Core;
+use crate::theme::Ink;
 use crate::ui::P;
 
 type Run = Rc<dyn Fn(&mut App)>;
@@ -18,7 +19,7 @@ pub enum Item {
     Do {
         glyph: &'static str,
         text: String,
-        color: Option<u32>,
+        color: Option<Ink>,
         on: bool,
         run: Run,
     },
@@ -89,7 +90,7 @@ impl Item {
         }
     }
 
-    pub fn color(mut self, c: u32) -> Self {
+    pub fn color(mut self, c: Ink) -> Self {
         if let Item::Do { color, .. } = &mut self {
             *color = Some(c);
         }
@@ -140,7 +141,7 @@ pub fn fill(
             let item = PopupMenuItem::element(move |_, _| {
                 let d = div().child(shown.clone());
                 match color {
-                    Some(c) => d.text_color(rgb(c)),
+                    Some(c) => d.text_color(c),
                     None => d,
                 }
             })
@@ -148,7 +149,7 @@ pub fn fill(
             .disabled(!on)
             .on_click(move |_, _, cx| run(cx));
             menu.item(match (picture(glyph), color) {
-                (Some(i), Some(c)) => item.icon(i.text_color(rgb(c))),
+                (Some(i), Some(c)) => item.icon(i.text_color(c)),
                 (Some(i), None) => item.icon(i),
                 (None, _) => item,
             })

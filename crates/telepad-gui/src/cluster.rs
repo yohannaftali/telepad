@@ -57,7 +57,7 @@ pub fn section(
 }
 
 fn problems(p: &P<'_>, r: &HostReport) -> Vec<AnyElement> {
-    let red: Hsla = rgb(pal(p.cx).red).into();
+    let red: Hsla = pal(p.cx).danger.into();
     r.cluster
         .degraded()
         .into_iter()
@@ -176,7 +176,7 @@ fn stack_items(p: &P<'_>, stack: &str, host: usize) -> Vec<Item> {
         host,
         stack: stack.to_string(),
     };
-    vec![Item::new(p, icons::TRASH, "Remove stack…", msg).color(pal(p.cx).red)]
+    vec![Item::new(p, icons::TRASH, "Remove stack…", msg).color(pal(p.cx).danger)]
 }
 
 fn workload_items(p: &P<'_>, w: &Workload, host: usize) -> Vec<Item> {
@@ -236,10 +236,10 @@ fn table(
                 Ink::Weak(n) if n == col => Some(p.weak()),
                 Ink::Ok(n) if n == col => {
                     let good = ok.get(row).copied().unwrap_or(true);
-                    Some(rgb(if good { c.green } else { c.red }).into())
+                    Some((if good { c.success } else { c.danger }).into())
                 }
-                Ink::Amber(n) if n == col => Some(rgb(c.amber).into()),
-                Ink::Red(n) if n == col => Some(rgb(c.red).into()),
+                Ink::Amber(n) if n == col => Some(c.warning.into()),
+                Ink::Red(n) if n == col => Some(c.danger.into()),
                 _ => None,
             })?;
             let t = text.get(row)?.get(col)?.clone();

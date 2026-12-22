@@ -16,7 +16,7 @@ use crate::hosts;
 use crate::icons::{self, icon};
 use crate::menu::Item;
 use crate::table::{Col, Kind, Table};
-use crate::theme::pal;
+use crate::theme::{Ink, pal};
 use crate::ui::{Act, Dialog, P, tool, wrap};
 
 fn glyph(kind: SetKind) -> &'static str {
@@ -149,7 +149,7 @@ fn sets_table(
     .cell(move |row, col, p| {
         let e = rows.get(row)?;
         let c = pal(p.cx);
-        let count = |n: usize, color: u32| {
+        let count = |n: usize, color: Ink| {
             if n > 0 {
                 p.color(color, n.to_string())
             } else {
@@ -170,8 +170,8 @@ fn sets_table(
                 .child(shown_name(kind, &e.name).to_string())
                 .when(e.at.is_none(), |d| d.italic())
                 .into_any_element(),
-            3 => count(e.down, c.red),
-            4 => count(e.flagged, c.amber),
+            3 => count(e.down, c.danger),
+            4 => count(e.flagged, c.warning),
             5 => actions(p, kind, e, row, total, can_move),
             _ => return None,
         })
@@ -191,8 +191,8 @@ fn sets_table(
         if e.at.is_some() {
             let edit = st(StMsg::Edit { kind, name: name() });
             let delete = st(StMsg::Delete { kind, name: name() });
-            v.push(Item::new(p, icons::EDIT, "Edit…", edit).color(c.amber));
-            v.push(Item::new(p, icons::TRASH, "Delete…", delete).color(c.red));
+            v.push(Item::new(p, icons::EDIT, "Edit…", edit).color(c.warning));
+            v.push(Item::new(p, icons::TRASH, "Delete…", delete).color(c.danger));
         }
         v
     })
@@ -393,7 +393,7 @@ fn form(p: &P<'_>) -> Option<Dialog> {
             .when(form.original.is_some(), |d| {
                 d.child(p.note("Renaming moves its hosts along.").text_size(px(12.)))
             })
-            .children(form.error.as_ref().map(|e| p.red(e.clone())))
+            .children(form.error.as_ref().map(|e| p.danger(e.clone())))
             .child(
                 wrap()
                     .child(

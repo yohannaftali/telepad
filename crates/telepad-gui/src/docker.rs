@@ -17,7 +17,7 @@ use crate::hosts::{search_box, status_dot};
 use crate::icons::{self, label};
 use crate::menu::Item;
 use crate::table::{Col, Table};
-use crate::theme::pal;
+use crate::theme::{Ink, pal};
 use crate::ui::{Fold, P, facts, tool, wrap};
 
 const TERMINAL_HINT: &str = "Opens a terminal that shows the command, runs it after Enter";
@@ -39,7 +39,7 @@ fn portainer_url(r: &HostReport, host: &str) -> Option<String> {
 
 /// The actions of a container: its ☰ and its right-click menu.
 fn container_items(p: &P<'_>, c: &Container, host: usize, alias: &str) -> Vec<Item> {
-    let red = pal(p.cx).red;
+    let red = pal(p.cx).danger;
     let mut items = vec![Item::Label(c.name.clone())];
     if let Some(t) = telepad_core::db::detect::container_target(alias, c) {
         items.push(Item::new(
@@ -98,7 +98,7 @@ fn stack_controls(
 ) -> Vec<AnyElement> {
     match manager {
         Manager::Compose { .. } => {
-            let (red, stack) = (pal(p.cx).red, stack.to_string());
+            let (red, stack) = (pal(p.cx).danger, stack.to_string());
             let core = p.core.clone();
             vec![
                 p.button(("compose", host), icons::STACK, "Compose")
@@ -212,7 +212,7 @@ pub fn summary(p: &P<'_>, r: &HostReport, host_ip: &str) -> Div {
                 }
             ),
         };
-        lines = lines.child(p.color(pal(p.cx).cyan, text));
+        lines = lines.child(p.color(pal(p.cx).special, text));
     }
     let (mut pt, mut cp, mut st) = (0, 0, 0);
     for (_, cs) in r.docker.stacks() {
@@ -234,16 +234,18 @@ pub fn summary(p: &P<'_>, r: &HostReport, host_ip: &str) -> Div {
 fn manager_text(p: &P<'_>, m: &Manager) -> Div {
     let c = pal(p.cx);
     match m {
-        Manager::Portainer { stack_id } => p.color(c.cyan, format!("Portainer stack #{stack_id}")),
+        Manager::Portainer { stack_id } => {
+            p.color(c.special, format!("Portainer stack #{stack_id}"))
+        }
         Manager::Compose { dir, files } => {
             let file = files.rsplit(['/', '\\']).next().unwrap_or(files);
             let file = match file {
                 "" => String::new(),
                 f => format!(" ({f})"),
             };
-            p.color(c.purple, format!("docker compose in {dir}{file}"))
+            p.color(c.highlight, format!("docker compose in {dir}{file}"))
         }
-        Manager::Standalone => p.color(c.grey, "docker run (no compose)"),
+        Manager::Standalone => p.color(c.muted, "docker run (no compose)"),
     }
 }
 
@@ -273,14 +275,14 @@ fn container_ports(c: &Container) -> (String, String) {
 }
 
 /// Green when all run, grey when none does, amber in between.
-fn running_color(p: &P<'_>, running: usize, total: usize) -> u32 {
+fn running_color(p: &P<'_>, running: usize, total: usize) -> Ink {
     let c = pal(p.cx);
     if running == total {
-        c.green
+        c.success
     } else if running == 0 {
-        c.grey
+        c.muted
     } else {
-        c.amber
+        c.warning
     }
 }
 
@@ -310,7 +312,7 @@ pub fn stacks(
             let head = move |_| {
                 label(icons::STACK, text.clone())
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(color))
+                    .text_color(color)
                     .into_any_element()
             };
             Fold::new(SharedString::from(format!("stack:{stack}")), true, head)
@@ -385,20 +387,20 @@ fn container_table(
             0 => div()
                 .size(px(9.))
                 .rounded_full()
-                .bg(rgb(if c.running() {
-                    colors.green
+                .bg(if c.running() {
+                    colors.success
                 } else {
-                    colors.grey
-                }))
+                    colors.muted
+                })
                 .into_any_element(),
             1 => {
                 let name = div()
                     .truncate()
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(c.name.clone())
-                    .when(c.is_nginx(), |d| d.text_color(rgb(colors.blue)))
+                    .when(c.is_nginx(), |d| d.text_color(colors.info))
                     .when(c.portainer_role().is_some(), |d| {
-                        d.text_color(rgb(colors.cyan))
+                        d.text_color(colors.special)
                     });
                 if c.mounts_socket {
                     name.id(("name", row))

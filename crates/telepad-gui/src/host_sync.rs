@@ -44,8 +44,8 @@ pub fn page(p: &P<'_>) -> AnyElement {
     };
     let d = &p.d.host_sync;
     let message = match (&s.error, &s.notice) {
-        (Some(e), _) => Some(p.red(e.clone())),
-        (None, Some(n)) => Some(p.color(pal(p.cx).green, n.clone())),
+        (Some(e), _) => Some(p.danger(e.clone())),
+        (None, Some(n)) => Some(p.color(pal(p.cx).success, n.clone())),
         _ => None,
     };
     let rows = shown(p, s);
@@ -149,7 +149,7 @@ fn sides(p: &P<'_>, s: &HostSync) -> Div {
 
 fn toolbar(p: &P<'_>) -> Div {
     let d = &p.d.host_sync;
-    let red = pal(p.cx).red;
+    let red = pal(p.cx).danger;
     let bulk = |id: &'static str, text: &'static str, from: Side| {
         let to = match from {
             Side::Telepad => "Merge: add missing, update different, keep the config's own",
@@ -254,7 +254,7 @@ fn footer(p: &P<'_>, s: &HostSync) -> Div {
         .border_color(p.cx.theme().border)
         .child(state)
         .when(!s.conflicts.is_empty(), |d| {
-            d.child(p.amber(format!(
+            d.child(p.warning(format!(
                 "{} host(s) differ: choose → or ←",
                 s.conflicts.len()
             )))
@@ -389,7 +389,7 @@ fn table(p: &P<'_>, s: &HostSync, rows: Vec<&Row>) -> Table {
             1 => side_cell(p, s, r, row, Side::Telepad, false),
             2 => state_cell(p, s, r, row, shared.contains(&r.alias)),
             3 => side_cell(p, s, r, row, Side::Config, r.cfg_read_only),
-            _ => p.amber(r.diff.join(", ")).truncate().into_any_element(),
+            _ => p.warning(r.diff.join(", ")).truncate().into_any_element(),
         })
     })
     .menu(move |row, _, p| {
@@ -412,13 +412,13 @@ fn table(p: &P<'_>, s: &HostSync, rows: Vec<&Row>) -> Table {
 fn state_cell(p: &P<'_>, s: &HostSync, r: &Row, row: usize, shared: bool) -> AnyElement {
     let c = pal(p.cx);
     let (glyph, color): (_, Hsla) = match r.state {
-        RowState::Same => (icons::EQUALS, rgb(c.green).into()),
-        RowState::Different => (icons::NOT_EQUALS, rgb(c.amber).into()),
+        RowState::Same => (icons::EQUALS, c.success.into()),
+        RowState::Different => (icons::NOT_EQUALS, c.warning.into()),
         RowState::OnlyTelepad => (icons::DATABASE, p.weak()),
         RowState::OnlyConfig => (icons::DESKTOP, p.weak()),
     };
     let color = if s.conflicts.contains(&r.alias) {
-        rgb(c.red).into()
+        c.danger.into()
     } else {
         color
     };
@@ -494,7 +494,7 @@ fn side_cell(
     };
     let Some(h) = host else {
         return if deleted {
-            p.red(format!("{} deleted", r.alias))
+            p.danger(format!("{} deleted", r.alias))
                 .line_through()
                 .into_any_element()
         } else {
@@ -510,7 +510,7 @@ fn side_cell(
             div()
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(h.alias.clone())
-                .when(changes, |d| d.text_color(rgb(c.blue))),
+                .when(changes, |d| d.text_color(c.info)),
         )
         .child(
             p.mono(target(h))
@@ -547,7 +547,7 @@ fn side_cell(
     });
     line.child(
         tool(ElementId::from((key, row * 2)), icons::EDIT, "Edit")
-            .text_color(rgb(c.amber))
+            .text_color(c.warning)
             .on_click(p.send(edit)),
     )
     .child(
@@ -556,11 +556,11 @@ fn side_cell(
             icons::TRASH,
             format!("Delete in {}", side.title()),
         )
-        .text_color(rgb(c.red))
+        .text_color(c.danger)
         .on_click(p.send(delete)),
     )
     .when(changes, |d| {
-        d.child(p.color(c.blue, "pending").text_size(px(12.)))
+        d.child(p.color(c.info, "pending").text_size(px(12.)))
     })
     .into_any_element()
 }
@@ -645,7 +645,7 @@ fn form(p: &P<'_>, f: &HostForm) -> Dialog {
     .child(check("RDP only (Windows, no SSH)", f.rdp, |f, on| {
         f.rdp = on;
     }))
-    .children(f.error.as_ref().map(|e| p.red(e.clone())))
+    .children(f.error.as_ref().map(|e| p.danger(e.clone())))
     .child(
         p.note("Saved as a pending change; nothing is written before Apply")
             .text_size(px(12.)),
@@ -687,8 +687,8 @@ fn preview(p: &P<'_>, s: &HostSync) -> Option<Dialog> {
         .children(v.diff.iter().map(|(sign, l)| {
             let line = p.mono(format!("{sign} {l}")).whitespace_nowrap();
             match sign {
-                '+' => line.text_color(rgb(c.green)),
-                '-' => line.text_color(rgb(c.red)).line_through(),
+                '+' => line.text_color(c.success),
+                '-' => line.text_color(c.danger).line_through(),
                 _ => line.text_color(p.weak()),
             }
         }))

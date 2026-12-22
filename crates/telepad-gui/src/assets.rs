@@ -5,6 +5,8 @@ use std::borrow::Cow;
 
 use gpui_kit::*;
 
+use crate::theme::{Ink, brand};
+
 pub const PHOSPHOR: &[u8] = include_bytes!("../assets/fonts/Phosphor.ttf");
 /// Fixed-width text; also has arrows and symbols many text fonts lack.
 pub const HACK: &[u8] = include_bytes!("../assets/fonts/Hack-Regular.ttf");
@@ -127,7 +129,7 @@ pub fn add_fonts(cx: &App) -> Result<()> {
 }
 
 /// Logo and brand colour (`None` = the text colour) of a host's system.
-pub fn os_logo(r: &telepad_core::model::HostReport) -> Option<(&'static str, Option<u32>)> {
+pub fn os_logo(r: &telepad_core::model::HostReport) -> Option<(&'static str, Option<Ink>)> {
     let s = format!("{} {}", r.os_name, r.os_pretty).to_ascii_lowercase();
     let t = r.os_type.to_ascii_lowercase();
     if t.contains("windows") || s.contains("windows") {
@@ -137,31 +139,31 @@ pub fn os_logo(r: &telepad_core::model::HostReport) -> Option<(&'static str, Opt
         return Some(("os/macos.svg", None));
     }
     if r.kernel.contains("-pve") {
-        return Some(("os/proxmox.svg", Some(0xE57000)));
+        return Some(("os/proxmox.svg", Some(brand::PROXMOX)));
     }
-    const BY_NAME: [(&str, &str, Option<u32>); 16] = [
-        ("freebsd", "os/freebsd.svg", Some(0xAB2B28)),
-        ("proxmox", "os/proxmox.svg", Some(0xE57000)),
-        ("synology", "os/synology.svg", Some(0xB5B5B6)),
-        ("qnap", "os/qnap.svg", Some(0x3F7BD8)),
-        ("qts", "os/qnap.svg", Some(0x3F7BD8)),
-        ("rasp", "os/raspberrypi.svg", Some(0xA22846)),
-        ("ubuntu", "os/ubuntu.svg", Some(0xE95420)),
-        ("debian", "os/debian.svg", Some(0xD70A53)),
-        ("centos", "os/centos.svg", Some(0x9CCD2A)),
-        ("rocky", "os/rockylinux.svg", Some(0x10B981)),
+    const BY_NAME: [(&str, &str, Option<Ink>); 16] = [
+        ("freebsd", "os/freebsd.svg", Some(brand::FREEBSD)),
+        ("proxmox", "os/proxmox.svg", Some(brand::PROXMOX)),
+        ("synology", "os/synology.svg", Some(brand::SYNOLOGY)),
+        ("qnap", "os/qnap.svg", Some(brand::QNAP)),
+        ("qts", "os/qnap.svg", Some(brand::QNAP)),
+        ("rasp", "os/raspberrypi.svg", Some(brand::RASPBERRY_PI)),
+        ("ubuntu", "os/ubuntu.svg", Some(brand::UBUNTU)),
+        ("debian", "os/debian.svg", Some(brand::DEBIAN)),
+        ("centos", "os/centos.svg", Some(brand::CENTOS)),
+        ("rocky", "os/rockylinux.svg", Some(brand::ROCKY)),
         ("almalinux", "os/almalinux.svg", None),
-        ("red hat", "os/redhat.svg", Some(0xEE0000)),
-        ("rhel", "os/redhat.svg", Some(0xEE0000)),
-        ("alpine", "os/alpinelinux.svg", Some(0x0D597F)),
-        ("arch linux", "os/archlinux.svg", Some(0x1793D1)),
-        ("suse", "os/opensuse.svg", Some(0x73BA25)),
+        ("red hat", "os/redhat.svg", Some(brand::RED_HAT)),
+        ("rhel", "os/redhat.svg", Some(brand::RED_HAT)),
+        ("alpine", "os/alpinelinux.svg", Some(brand::ALPINE)),
+        ("arch linux", "os/archlinux.svg", Some(brand::ARCH)),
+        ("suse", "os/opensuse.svg", Some(brand::SUSE)),
     ];
     BY_NAME
         .iter()
         .find(|(k, _, _)| s.contains(k))
         .map(|(_, p, c)| (*p, *c))
-        .or((t == "linux").then_some(("os/linux.svg", Some(0xFCC624))))
+        .or((t == "linux").then_some(("os/linux.svg", Some(brand::LINUX))))
 }
 
 #[cfg(test)]

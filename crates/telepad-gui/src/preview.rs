@@ -66,7 +66,7 @@ pub fn body(p: &P<'_>, f: &Fm, s: &FileSession, x: &Preview) -> AnyElement {
         .child(acts);
     match &x.state {
         PvState::Loading => page.child(wrap().child(Spinner::new()).child("Reading…")),
-        PvState::Failed(e) => page.child(p.red(e.to_string())),
+        PvState::Failed(e) => page.child(p.danger(e.to_string())),
         PvState::NoPreview(why) => page.child(p.note(format!("No preview: {why}."))),
         PvState::TooBig(why) => page
             .child(p.note(format!("{why}.")))
@@ -230,7 +230,7 @@ impl Block {
         if self.rule {
             return div().flex_none().my_2().h(px(1.)).w_full().bg(t.border);
         }
-        let blue: Hsla = rgb(crate::theme::pal(p.cx).blue).into();
+        let blue: Hsla = crate::theme::pal(p.cx).link.into();
         let runs: Vec<_> = self
             .runs
             .into_iter()

@@ -216,7 +216,7 @@ fn server(p: &P<'_>, alias: &str) -> Vec<AnyElement> {
     let mut v = vec![head.into_any_element()];
     match p.m.auth_keys.get(alias) {
         None | Some(AkHost::Loading) => v.push(Spinner::new().into_any_element()),
-        Some(AkHost::Failed(e)) => v.push(p.red(e.clone()).into_any_element()),
+        Some(AkHost::Failed(e)) => v.push(p.danger(e.clone()).into_any_element()),
         Some(AkHost::Ready(h)) => {
             if h.missing {
                 v.push(
@@ -337,7 +337,7 @@ fn server_keys(p: &P<'_>, h: &HostKeys, alias: &str) -> Table {
     .row_h(28.)
     .cell(move |row, col, p| {
         let (k, login, used) = rows.get(row)?;
-        let green: Hsla = rgb(pal(p.cx).green).into();
+        let green: Hsla = pal(p.cx).success.into();
         Some(match col {
             0 => p
                 .note(k.group.clone().unwrap_or_else(|| "No group".into()))
@@ -382,7 +382,7 @@ fn server_keys(p: &P<'_>, h: &HostKeys, alias: &str) -> Table {
         let msg = revoke(k.key.line(), vec![menu_owner.clone()]);
         vec![
             Item::new(p, icons::TRASH, "Revoke…", msg)
-                .color(pal(p.cx).red)
+                .color(pal(p.cx).danger)
                 .enabled(ok),
             Item::copy(icons::COPY, "Copy public key", k.key.line()),
         ]
@@ -490,7 +490,7 @@ fn by_key(p: &P<'_>, k: &KeysDraft) -> Vec<AnyElement> {
         };
         vec![
             Item::new(p, icons::PLUS, "Add to server…", add(kh))
-                .color(pal(p.cx).green)
+                .color(pal(p.cx).success)
                 .enabled(menu_add[row]),
             Item::copy(icons::COPY, "Copy public key", kh.key.line()),
         ]
@@ -516,7 +516,7 @@ fn by_key(p: &P<'_>, k: &KeysDraft) -> Vec<AnyElement> {
 
 /// The servers of the chosen key, with Revoke on each.
 fn key_servers(p: &P<'_>, kh: &KeyHolders) -> AnyElement {
-    let green: Hsla = rgb(pal(p.cx).green).into();
+    let green: Hsla = pal(p.cx).success.into();
     let busy = running(p);
     let others: Vec<String> = kh
         .hosts
@@ -580,7 +580,7 @@ fn form(p: &P<'_>, k: &KeysDraft) -> Vec<AnyElement> {
     let locked = k.confirm.is_some();
     let what = match &key {
         Ok(key) => Some(p.color(
-            c.green,
+            c.success,
             format!(
                 "{}  ·  {}  ·  {}",
                 key.kind,
@@ -592,7 +592,7 @@ fn form(p: &P<'_>, k: &KeysDraft) -> Vec<AnyElement> {
                 }
             ),
         )),
-        Err(e) if !k.text.trim().is_empty() => Some(p.red(e.to_string())),
+        Err(e) if !k.text.trim().is_empty() => Some(p.danger(e.to_string())),
         Err(_) => None,
     };
     let known = telepad_app::key_groups(p.m);
@@ -680,7 +680,7 @@ fn confirm(
             icons::WARNING,
             format!("{} on {} host(s)", action.title(), chosen.len()),
         )
-        .text_color(rgb(pal(p.cx).red))
+        .text_color(pal(p.cx).danger)
         .font_weight(FontWeight::SEMIBOLD)
         .into_any_element(),
         p.mono(key.map_or(String::new(), |k| {
@@ -818,7 +818,7 @@ fn results(p: &P<'_>) -> Vec<AnyElement> {
     let Some(run) = &p.m.key_run else {
         return Vec::new();
     };
-    let green = pal(p.cx).green;
+    let green = pal(p.cx).success;
     let head = wrap()
         .pt_1()
         .child(div().font_weight(FontWeight::SEMIBOLD).child(format!(
@@ -836,7 +836,7 @@ fn results(p: &P<'_>) -> Vec<AnyElement> {
             let text = match r {
                 None => p.note("running…"),
                 Some(r) if r.ok() => p.color(green, r.text()),
-                Some(r) => p.red(r.text()),
+                Some(r) => p.danger(r.text()),
             };
             (alias.clone().into(), text.into_any_element())
         })
@@ -907,8 +907,8 @@ fn all_accounts(p: &P<'_>) -> Vec<AnyElement> {
     .cell(move |row, col, p| {
         let t = text.get(row)?.get(col)?;
         match col {
-            8 if t == "NEW" => Some(p.red("NEW").into_any_element()),
-            2 if no_shell[row] => Some(p.amber(t.clone()).truncate().into_any_element()),
+            8 if t == "NEW" => Some(p.danger("NEW").into_any_element()),
+            2 if no_shell[row] => Some(p.warning(t.clone()).truncate().into_any_element()),
             _ => None,
         }
     })

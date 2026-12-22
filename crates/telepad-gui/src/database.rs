@@ -294,7 +294,7 @@ impl Browser {
                                 )
                             }),
                     )
-                    .children(s.error.as_ref().map(|e| p.red(e.to_string())))
+                    .children(s.error.as_ref().map(|e| p.danger(e.to_string())))
                     .children(s.notice.as_ref().map(|n| p.note(n.to_string()))),
             )
     }
@@ -453,7 +453,7 @@ impl Browser {
                                 schema,
                             }),
                         )
-                        .color(c.green)
+                        .color(c.success)
                         .enabled(!read_only),
                     );
                     let (database, schema) = at();
@@ -479,7 +479,7 @@ impl Browser {
                                 schema,
                             }),
                         )
-                        .color(c.amber)
+                        .color(c.warning)
                         .enabled(!read_only),
                     );
                 }
@@ -714,7 +714,7 @@ impl Browser {
             s.data
                 .error
                 .as_ref()
-                .map(|e| p.red(e.to_string()).into_any_element()),
+                .map(|e| p.danger(e.to_string()).into_any_element()),
         );
         match &s.data.grid {
             Some(g) => v.push(fill(data_grid(p, s, d, g))),
@@ -827,7 +827,7 @@ impl Browser {
                 .into_any_element(),
         );
         if let Some(e) = &r.error {
-            v.push(p.red(e.to_string()).into_any_element());
+            v.push(p.danger(e.to_string()).into_any_element());
             return v;
         }
         let what = match (&r.grid, r.affected) {
@@ -1073,12 +1073,12 @@ impl Render for Browser {
         let status = if let Some(e) = &s.error {
             let first = e.lines().next().unwrap_or(e).to_string();
             let tip: SharedString = e.clone().into();
-            p.red(first)
+            p.danger(first)
                 .id("status")
                 .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
                 .into_any_element()
         } else if let Some(n) = &s.notice {
-            p.color(pal(p.cx).green, n.to_string()).into_any_element()
+            p.color(pal(p.cx).success, n.to_string()).into_any_element()
         } else {
             let how = if s.target.host == LOCAL_ALIAS {
                 "on this computer (no SSH)".to_string()
@@ -1247,14 +1247,14 @@ fn table_menu(p: &P<'_>, id: DbId, t: &TableRef, kind: TableKind) -> Vec<Item> {
         let m = db(DbMsg::TruncateTable { id, table: table() });
         v.push(
             Item::new(p, icons::MINUS, "Empty (TRUNCATE)…", m)
-                .color(c.red)
+                .color(c.danger)
                 .enabled(writable),
         );
     }
     let m = db(DbMsg::DropTable { id, table: table() });
     v.push(
         Item::new(p, icons::TRASH, "Drop…", m)
-            .color(c.red)
+            .color(c.danger)
             .enabled(writable),
     );
     v
@@ -1839,7 +1839,7 @@ fn row_number(p: &P<'_>, s: &DbSession, r: RowRef) -> AnyElement {
     };
     let l = p.note(text);
     if deleted(s, r) {
-        l.line_through().text_color(rgb(pal(p.cx).red))
+        l.line_through().text_color(pal(p.cx).danger)
     } else {
         l
     }
@@ -1908,12 +1908,10 @@ fn grid_cell(p: &P<'_>, s: &DbSession, r: RowRef, c: usize) -> AnyElement {
         .truncate()
         .when(null, |d| d.italic().text_color(t.muted_foreground))
         .when(changed, |d| {
-            d.px_1()
-                .rounded(px(3.))
-                .bg(rgba((pal(p.cx).bar[1] << 8) | 0x80))
+            d.px_1().rounded(px(3.)).bg(pal(p.cx).usage_high.half())
         })
         .when(deleted(s, r), |d| {
-            d.line_through().text_color(rgb(pal(p.cx).red))
+            d.line_through().text_color(pal(p.cx).danger)
         })
         .into_any_element()
 }
@@ -1966,7 +1964,7 @@ fn cell_menu(p: &P<'_>, id: DbId, r: RowRef, c: usize) -> Vec<Item> {
             "Edit",
             Rc::new(move |cx| edit_cell(&core, id, r, c, cx)),
         )
-        .color(pal(p.cx).amber)
+        .color(pal(p.cx).warning)
         .enabled(on),
         Item::new(p, icons::ERASER, "Set NULL", null).enabled(on),
     ];
@@ -2041,7 +2039,7 @@ fn log_line(p: &P<'_>, n: usize, e: &telepad_core::history::Entry) -> AnyElement
         )
         .child(p.mono(e.detail.clone()).text_size(px(12.5)))
         .when(!e.error.is_empty(), |d| {
-            d.child(p.red(e.error.clone()).text_size(px(12.5)))
+            d.child(p.danger(e.error.clone()).text_size(px(12.5)))
         })
         .into_any_element()
 }

@@ -20,7 +20,7 @@ use crate::keymap;
 use crate::menu::Item;
 use crate::schemes;
 use crate::table::{Col, Table};
-use crate::theme::pal;
+use crate::theme::{Ink, pal};
 use crate::turn::Spinner;
 use crate::ui::{Act, P, wrap};
 
@@ -87,11 +87,11 @@ pub fn page(p: &P<'_>) -> AnyElement {
         .flex_col()
         .gap_2()
         .child(bar)
-        .children(page.error.as_ref().map(|e| p.red(e.clone())))
+        .children(page.error.as_ref().map(|e| p.danger(e.clone())))
         .children(applied(p, page))
         .children(page.pending.as_ref().map(|x| pending(p, x, busy)))
         .child(p.tabs(tabs).when(!unsaved.is_empty(), |d| {
-            d.child(p.amber(format!("● not saved: {}", unsaved.join(", "))))
+            d.child(p.warning(format!("● not saved: {}", unsaved.join(", "))))
         }))
         .children(match d.tab {
             CfgTab::Files => files(p, page),
@@ -200,16 +200,16 @@ fn pending(p: &P<'_>, x: &Pending, busy: bool) -> Div {
     let some = !changed.is_empty();
     f = if some {
         f.children(changed.iter().map(|a| {
-            let count = |n: usize, word: &str, color: u32| {
+            let count = |n: usize, word: &str, color: Ink| {
                 (n > 0).then(|| p.color(color, format!("{n} {word}")))
             };
             div()
                 .flex()
                 .gap_4()
                 .child(div().w(px(190.)).child(a.area))
-                .children(count(a.added, "added", c.green))
-                .children(count(a.changed, "changed", c.amber))
-                .children(count(a.removed, "removed", c.red))
+                .children(count(a.added, "added", c.success))
+                .children(count(a.changed, "changed", c.warning))
+                .children(count(a.removed, "removed", c.danger))
         }))
     } else {
         f.child(p.note("Nothing changes."))
@@ -605,7 +605,7 @@ fn json(p: &P<'_>, page: &ConfigPage, busy: bool) -> Vec<AnyElement> {
     v.extend(
         page.problems
             .iter()
-            .map(|x| p.red(x.to_string()).into_any_element()),
+            .map(|x| p.danger(x.to_string()).into_any_element()),
     );
     v.push(
         div()

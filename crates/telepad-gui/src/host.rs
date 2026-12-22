@@ -144,7 +144,7 @@ pub fn host_page(p: &P<'_>) -> AnyElement {
         v = v.child(p.note(format!("Last known: {}", parts.join(" · "))));
     }
     if let Some(e) = &h.error {
-        v = v.child(p.red(format!("Last check failed: {e}")));
+        v = v.child(p.danger(format!("Last check failed: {e}")));
     }
     if !ssh {
         return v.children(rdp_only(p, h)).into_any_element();
@@ -262,10 +262,10 @@ fn buttons(p: &P<'_>, h: &HostState, i: usize) -> Div {
 fn rdp_only(p: &P<'_>, h: &HostState) -> Vec<AnyElement> {
     let c = pal(p.cx);
     let state = match (&h.report, &h.error) {
-        (_, Some(e)) => p.red(e.to_string()),
+        (_, Some(e)) => p.danger(e.to_string()),
         (Some(r), None) => {
             let ok = |yes: bool, text: String| {
-                p.color(if yes { c.green } else { c.red }, text)
+                p.color(if yes { c.success } else { c.danger }, text)
                     .into_any_element()
             };
             let ping = r.ping_ms.map_or(
@@ -350,7 +350,7 @@ pub fn local_page(p: &P<'_>) -> AnyElement {
             .build(w, cx)
         }));
     if let Some(e) = &h.error {
-        v = v.child(p.red(format!("Last read failed: {e}")));
+        v = v.child(p.danger(format!("Last read failed: {e}")));
     }
     match &h.report {
         Some(r) => v.children(body(p, h, r, None)),
@@ -512,8 +512,8 @@ fn maintenance(p: &P<'_>, r: &HostReport) -> Div {
     let unknown = || p.note("unknown");
     let plain = |s: String| div().child(s);
     let reboot = match m.reboot_required {
-        Some(true) if m.reboot_packages.is_empty() => p.amber("required"),
-        Some(true) => p.amber(format!("required ({})", m.reboot_packages.join(", "))),
+        Some(true) if m.reboot_packages.is_empty() => p.warning("required"),
+        Some(true) => p.warning(format!("required ({})", m.reboot_packages.join(", "))),
         Some(false) => plain("not needed".into()),
         None => unknown(),
     };
@@ -525,20 +525,20 @@ fn maintenance(p: &P<'_>, r: &HostReport) -> Div {
         (Some(0), _) if windows => {
             plain(format!("up to date (Windows Update's local cache){last}"))
         }
-        (Some(n), _) if windows => p.amber(format!("{n} pending{last}")),
+        (Some(n), _) if windows => p.warning(format!("{n} pending{last}")),
         (None, _) if windows && !last.is_empty() => plain(format!("pending unknown{last}")),
         (Some(0), _) => plain("up to date (local package cache)".into()),
-        (Some(n), Some(s)) if s > 0 => p.red(format!("{n} pending, {s} security")),
+        (Some(n), Some(s)) if s > 0 => p.danger(format!("{n} pending, {s} security")),
         (Some(n), _) => plain(format!("{n} pending")),
         (None, _) => unknown(),
     };
     let date = m.end_of_support.as_deref().unwrap_or_default();
     let support = match m.support() {
-        Some(Support::Ended { days_ago }) => p.red(format!(
+        Some(Support::Ended { days_ago }) => p.danger(format!(
             "ended {date} ({days_ago} days ago) — upgrade the OS release"
         )),
         Some(Support::EndingSoon { days_left }) => {
-            p.amber(format!("ends {date} (in {days_left} days)"))
+            p.warning(format!("ends {date} (in {days_left} days)"))
         }
         Some(Support::Supported { .. }) => plain(format!("supported until {date}")),
         None => unknown(),
@@ -558,11 +558,11 @@ fn maintenance(p: &P<'_>, r: &HostReport) -> Div {
 }
 
 fn windows_security(p: &P<'_>, s: &Security) -> Vec<(SharedString, AnyElement)> {
-    let green: Hsla = rgb(pal(p.cx).green).into();
+    let green: Hsla = pal(p.cx).success.into();
     let on_off = |v: Option<bool>, off: String| {
         match v {
             Some(true) => label(icons::SHIELD, "On").text_color(green),
-            Some(false) => p.red(off),
+            Some(false) => p.danger(off),
             None => p.note("unknown"),
         }
         .into_any_element()
@@ -580,7 +580,7 @@ fn windows_security(p: &P<'_>, s: &Security) -> Vec<(SharedString, AnyElement)> 
                 (None, _) => {}
             }
             if s.definitions_stale() {
-                p.amber(format!("{t} — out of date"))
+                p.warning(format!("{t} — out of date"))
             } else {
                 div().child(t)
             }
@@ -782,7 +782,7 @@ fn sensors(p: &P<'_>, r: &HostReport, host: Option<usize>, alias: &str) -> Vec<A
              (see README)"
         };
         v.push(
-            p.amber(format!("BMC found but not readable: {e} — {fix}"))
+            p.warning(format!("BMC found but not readable: {e} — {fix}"))
                 .into_any_element(),
         );
         v.push(
@@ -881,7 +881,7 @@ fn sensors(p: &P<'_>, r: &HostReport, host: Option<usize>, alias: &str) -> Vec<A
                     .into_any_element(),
                 ),
                 3 => {
-                    let fill: Hsla = rgb(pal(p.cx).bar[3]).into();
+                    let fill: Hsla = pal(p.cx).progress.into();
                     Some(
                         div()
                             .w(px(218.))
@@ -948,7 +948,7 @@ fn ports(p: &P<'_>, r: &HostReport, alias: &str) -> Vec<AnyElement> {
                 .into_any_element(),
         ];
     }
-    let blue = pal(p.cx).blue;
+    let blue = pal(p.cx).info;
     let only = p.d.ports_nginx_only;
     let mut nginx: Vec<u16> = all
         .iter()
@@ -969,7 +969,7 @@ fn ports(p: &P<'_>, r: &HostReport, alias: &str) -> Vec<AnyElement> {
         first.child(p.note("none"))
     } else {
         first
-            .child(p.mono(list.clone()).text_color(rgb(blue)))
+            .child(p.mono(list.clone()).text_color(blue))
             .child(p.link("copy-ports", "copy").on_click(copies(list)))
     };
     let tcp = all.iter().filter(|u| u.proto == "tcp").count();
@@ -1028,7 +1028,7 @@ fn ports(p: &P<'_>, r: &HostReport, alias: &str) -> Vec<AnyElement> {
             Some(
                 p.mono(t.to_string())
                     .truncate()
-                    .when(is_nginx[row], |d| d.text_color(rgb(blue)))
+                    .when(is_nginx[row], |d| d.text_color(blue))
                     .when(col == 0, |d| d.font_weight(FontWeight::SEMIBOLD))
                     .into_any_element(),
             )

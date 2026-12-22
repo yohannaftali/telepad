@@ -21,6 +21,7 @@ use telepad_core::prefs::Current;
 use crate::core::Core;
 use crate::icons::{self, icon, label};
 use crate::pages::{close_msg, default_size, title};
+use crate::theme::{HOVER, pal};
 use crate::ui::{P, quiet_tool, tool};
 
 const TITLE_H: f32 = 28.0;
@@ -525,10 +526,11 @@ impl Desk {
     ) -> Stateful<Div> {
         let active = g.active_win();
         let t = cx.theme();
-        let (bg, fg) = match (focused, t.is_dark()) {
-            (true, _) => (0x223d75, gpui_kit::white()),
-            (false, true) => (0x242831, t.foreground),
-            (false, false) => (0xe3e9f1, t.foreground),
+        let c = pal(cx);
+        let (bg, fg) = if focused {
+            (c.title, c.title_text.into())
+        } else {
+            (c.title_idle, t.foreground)
         };
         let back = match active {
             Win::SetHosts(id) => telepad_app::sets::back_target(p.m, id).map(|w| (id, w)),
@@ -563,7 +565,7 @@ impl Desk {
             .h(px(TITLE_H))
             .px_1p5()
             .rounded(px(4.))
-            .bg(rgb(bg))
+            .bg(bg)
             .text_color(fg)
             .on_mouse_down(
                 MouseButton::Left,
@@ -647,7 +649,7 @@ impl Desk {
                             .text_color(cx.theme().sidebar_primary_foreground)
                             .font_weight(FontWeight::SEMIBOLD)
                     } else {
-                        d.hover(|s| s.bg(rgba(0x80a0d050)))
+                        d.hover(|s| s.bg(HOVER))
                     }
                 })
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

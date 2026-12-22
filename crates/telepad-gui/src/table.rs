@@ -24,7 +24,7 @@ use telepad_core::table_export::{Format, TableData};
 use crate::core::Core;
 use crate::icons::{self, icon};
 use crate::menu::{self, Item};
-use crate::theme::pal;
+use crate::theme::{HEAD_LINE, pal};
 use crate::ui::P;
 
 const ROW_H: f32 = 26.0;
@@ -1149,7 +1149,7 @@ fn header(
     let cells: Vec<AnyElement> = (0..rows.cols.len())
         .map(|c| {
             let boxed = filter_row.then(|| filter_box(rows, st, c, all, cx));
-            let title = title_cell(rows, st, c, sort, on_sort.clone());
+            let title = title_cell(rows, st, c, sort, on_sort.clone(), cx);
             div()
                 .relative()
                 .flex()
@@ -1162,7 +1162,7 @@ fn header(
         })
         .collect();
     let t = cx.theme();
-    let (dark, line) = (t.is_dark(), rgb(0x4f86e8));
+    let (filter_bg, line) = (pal(cx).filter_row, t.ring);
     div()
         .relative()
         .flex()
@@ -1181,7 +1181,7 @@ fn header(
                     .left_0()
                     .w_full()
                     .h(px(FILTER_H))
-                    .bg(rgb(if dark { 0x162440 } else { 0xc6d6f2 })),
+                    .bg(filter_bg),
             )
         })
         .children(cells)
@@ -1193,8 +1193,10 @@ fn title_cell(
     c: usize,
     sort: Option<(usize, Dir)>,
     on_sort: Rc<dyn Fn(usize, &mut App)>,
+    cx: &App,
 ) -> Div {
     let col = &rows.cols[c];
+    let (over, over_text) = (cx.theme().primary_hover, cx.theme().primary_foreground);
     let caret = sort.filter(|(s, _)| *s == c).map(|(_, d)| match d {
         Dir::Asc => icons::CARET_UP,
         Dir::Desc => icons::CARET_DOWN,
@@ -1222,7 +1224,7 @@ fn title_cell(
         .children(caret.map(|g| icon(g).text_size(px(11.))))
         .when(col.sort, |d| {
             d.cursor_pointer()
-                .hover(|s| s.bg(rgb(0x1e4fb8)).text_color(gpui_kit::white()))
+                .hover(|s| s.bg(over).text_color(over_text))
                 .on_click(move |_, _, cx| on_sort(c, cx))
         })
         .when_some(tip, |d, tip| {
@@ -1258,7 +1260,7 @@ fn title_cell(
             .w(px(6.))
             .cursor(CursorStyle::ResizeColumn)
             .border_r_1()
-            .border_color(rgba(0xffffff30))
+            .border_color(HEAD_LINE)
             .on_mouse_down(MouseButton::Left, move |e, _, cx| {
                 cx.stop_propagation();
                 grab.update(cx, |s, cx| {
@@ -1299,7 +1301,7 @@ fn filter_box(
             .on_enter(move |cx| done.filter_done(cx))
     };
     let color = if on {
-        rgb(pal(cx).blue).into()
+        pal(cx).accent.into()
     } else {
         cx.theme().muted_foreground
     };
@@ -1577,6 +1579,7 @@ fn pager_bar(core: &Entity<Core>, g: Paging, room: f32, cx: &App) -> Div {
     let pages = pg.pages(known);
     let first = pg.page.min(pages - 1) == 0;
     let last = g.total.is_some() && pg.page + 1 >= pages;
+    let over = cx.theme().primary_hover;
     let nav = |id: &'static str, glyph: &'static str, two: bool, tip: &'static str, on: bool, f| {
         let go = run(f);
         div()
@@ -1589,15 +1592,15 @@ fn pager_bar(core: &Entity<Core>, g: Paging, room: f32, cx: &App) -> Div {
             .px_1p5()
             .h(px(22.))
             .rounded(px(4.))
-            .bg(rgb(0x1e3f8a))
-            .text_color(rgb(0xf1f5ff))
+            .bg(cx.theme().primary)
+            .text_color(cx.theme().primary_foreground)
             .child(icon(glyph))
             .when(two, |d| d.child(icon(glyph)))
             .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
             .map(|d| {
                 if on {
                     d.cursor_pointer()
-                        .hover(|s| s.bg(rgb(0x1e4fb8)))
+                        .hover(|s| s.bg(over))
                         .on_click(move |_, _, cx| go(cx))
                 } else {
                     d.opacity(0.45)
@@ -1705,7 +1708,7 @@ fn pager_bar(core: &Entity<Core>, g: Paging, room: f32, cx: &App) -> Div {
             .flex()
             .items_center()
             .gap_2()
-            .text_color(rgb(pal(cx).amber))
+            .text_color(pal(cx).warning)
             .child(format!("{n} rows per page makes the list slow. Continue?"))
             .child(p.link("size-yes", "Yes").on_click(move |_, _, cx| yes(cx)))
             .child(p.link("size-no", "No").on_click(move |_, _, cx| no(cx)))

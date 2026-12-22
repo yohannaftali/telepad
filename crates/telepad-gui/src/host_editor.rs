@@ -207,7 +207,7 @@ fn editor(p: &P<'_>) -> Option<Dialog> {
                 .rows(3),
         ))
         .child(rdp_settings(p, ed))
-        .children(ed.error.as_ref().map(|e| p.red(e.clone())));
+        .children(ed.error.as_ref().map(|e| p.danger(e.clone())));
     let mut foot = wrap()
         .pt_1()
         .child(
@@ -529,8 +529,8 @@ fn rdp_password(p: &P<'_>, ed: &Editor) -> Vec<Div> {
             }),
     ];
     match &ed.rdp_cred_note {
-        Some(Ok(t)) => v.push(p.color(pal(p.cx).green, t.clone())),
-        Some(Err(e)) => v.push(p.red(e.clone())),
+        Some(Ok(t)) => v.push(p.color(pal(p.cx).success, t.clone())),
+        Some(Err(e)) => v.push(p.danger(e.clone())),
         None => {}
     }
     v
@@ -558,7 +558,7 @@ fn import(p: &P<'_>) -> Option<Dialog> {
     .child(format!("{} hosts", i.inventory.hosts.len()));
     if !i.skipped.is_empty() {
         d = d
-            .child(p.amber(format!("{} line(s) / host(s) left out:", i.skipped.len())))
+            .child(p.warning(format!("{} line(s) / host(s) left out:", i.skipped.len())))
             .children(
                 i.skipped
                     .iter()
@@ -584,12 +584,12 @@ fn import(p: &P<'_>) -> Option<Dialog> {
                 v.added, v.updated, v.unchanged
             ))
             .when(v.removed > 0, |d| {
-                d.child(p.red(format!(
+                d.child(p.danger(format!(
                     "{} host(s) not in the file will be deleted",
                     v.removed
                 )))
             }),
-        Err(e) => d.child(p.red(e.clone())),
+        Err(e) => d.child(p.danger(e.clone())),
     };
     Some(
         d.child(
@@ -641,7 +641,7 @@ fn paste(p: &P<'_>) -> Option<Dialog> {
             .placeholder("Paste here (Ctrl+V)")
             .rows(10),
         )
-        .children(t.problems.iter().map(|e| p.red(e.clone())))
+        .children(t.problems.iter().map(|e| p.danger(e.clone())))
         .child(
             wrap()
                 .pt_1()
@@ -683,7 +683,7 @@ fn run_info(p: &P<'_>) -> Option<Dialog> {
         RunInfoView::Ready(i) => i,
     };
     if let Some(e) = &info.error {
-        return Some(d.child(p.red(e.clone())));
+        return Some(d.child(p.danger(e.clone())));
     }
     let code = |n: usize, name: &str, text: &str| {
         let lines = text.lines().count().clamp(2, 18);

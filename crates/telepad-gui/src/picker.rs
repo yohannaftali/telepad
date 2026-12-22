@@ -192,7 +192,7 @@ impl Picker {
         self.highlight = self.highlight.min(last);
         let cx: &Context<Self> = cx;
         let t = cx.theme();
-        let red: Hsla = rgb(pal(cx).red).into();
+        let red: Hsla = pal(cx).danger.into();
         let foot = footer(self.kind, &P::new(&self.core, cx));
         let row = |n: usize, i: Item, cx: &Context<Self>| {
             let (msg, delete) = (i.msg, i.delete);
