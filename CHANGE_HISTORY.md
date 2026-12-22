@@ -8,6 +8,11 @@ Newest first.
 - Verified: headless (60 hosts, 600 containers, 7 windows, release): spinner step 243 -> 1.2 ms, model change 443 -> 32 ms, Docker page 367 -> 6 ms; real window on Windows with a copy of a 57-host inventory and 5 windows: 2-3 % of one core idle (installed 0.11.0: 16 %), a frame after a model change 15-21 ms. 769 tests, clippy, fmt.
 - Not verified: macOS, Linux software drawing (CI), typing measured directly.
 
+## [2026-12-22] — fix(files): in a small window the file lists get no height and the status row overlaps the panel tabs
+- Issue #297 created on GitHub (found while testing #296; also in 0.11.0)
+- Scope: telepad-gui
+- Labels: bug
+
 ## [2026-12-22] — fix(gui): window lags — every change and every spinner step redraws all open windows and rows
 - Issue #296 created on GitHub
 - Scope: telepad-gui
