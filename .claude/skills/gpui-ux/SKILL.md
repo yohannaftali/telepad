@@ -29,9 +29,20 @@ desktop-native design systems. Apply the standards below both when **building ne
 - **Spacing scale:** gaps and padding from the utility scale (`gap_1()`, `gap_2()`, `p_2()`, `px_3()`, …).
   Fixed sizes that are part of a design (a column, an icon, a card width, a row height) are fine as named
   constants, not as scattered `px(…)` literals.
-- **Semantic tokens only:** no `rgb(0x…)` / `rgba(…)` in components. Colours come from the project's theme
-  (examples of roles: surface, elevated surface, hover, border, text, muted text, accent, danger). A colour
-  role the theme lacks is added to the theme for light **and** dark, not written inline.
+- **Semantic colours only** (<!-- learned: 2026-12-22 — owner: hex values only in the theme, the app uses semantic colours -->):
+  - **Hex values live only in the theme** (the theme / palette / colour-scheme files). Nowhere else:
+    no `rgb(0x…)`, `rgba(0x…)`, `hsla(…)` with numbers, `Hsla { … }` literals or hex strings in pages,
+    components, cells, menus, SVG fills, charts or tests that assert on looks.
+  - **The app names a colour by its role, never by its hue or value:** `success`, `warning`, `danger`,
+    `info`, `accent`, `muted`, `surface`, `surface_hover`, `border`, `text`, `text_muted`, `link`,
+    `selection`, `focus_ring`, chart / usage roles like `usage_low … usage_critical`. `green`, `blue` or
+    `0x2b8ad6` in a component is a finding; a palette whose fields are hue names (`red`, `green`, …) is a
+    finding too, because callers then choose by look, not by meaning.
+  - **A role the theme lacks** is added to the theme with a value for light **and** dark (and checked by
+    the contrast test, if there is one); never a one-off value inline. Two roles may share a value; one
+    role never has two.
+  - Editor syntax colours and brand colours (logos) also come from the theme / scheme files, by role
+    (`keyword`, `string`, `comment`, …; a logo's own colour as a named constant there).
 - **Light and dark:** every new surface, text and state is checked in both themes; muted text stays
   readable (the project's contrast test, if it has one, covers new tokens).
 - **Elevation & framing:** panes separated by `border_1()` and slight surface shifts; shadows only for
@@ -105,8 +116,9 @@ screenshots from demo data.
 ### Audit (diff)
 1. One line: files reviewed and the verdict (**OK**, **OK with notes**, **Fix before merge**).
 2. A table: `Severity | standard | path:line | issue | fix (one line)`. Severity: **High** = a user cannot
-   finish the task, loses data, or cannot use it by keyboard / in one theme; **Medium** = a missing state,
-   feedback or label; **Low** = polish. Changed UI only; open issues as "known: #N".
+   finish the task, loses data, or cannot use it by keyboard / in one theme (e.g. a hard-coded colour that is
+   unreadable in light or dark); **Medium** = a missing state, feedback or label, any colour hex outside the
+   theme, a colour chosen by hue instead of role; **Low** = polish. Changed UI only; open issues as "known: #N".
 3. Snippets only for High.
 4. One line **Checked, nothing found:** standards you looked at without findings.
 

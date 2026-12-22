@@ -2,6 +2,10 @@
 
 Newest first.
 
+## [2026-12-22] — gpui-ux: semantic colours only, hex values only in the theme
+- `.claude/skills/gpui-ux/SKILL.md`: hex values live only in the theme / palette / scheme files; the app names colours by role (success, warning, danger, info, accent, muted, surface, border, text…), never by hue or value; a hue-named palette is a finding; new roles get light and dark values. Audit severity for colour findings.
+- `references/telepad.md`: `Palette` hue names mapped to roles until #301 renames them.
+
 ## [2026-12-22] — tester and reviewer use the architects and gpui-ux skills
 - Reviewer Step 4 runs `architects` (diff of the merge) and, for window changes, `gpui-ux` (diff audit); the old egui module list is replaced by the crate boundaries of AGENTS.md; Step 8 maps their severities to REOPEN / COMMENT / PASS WITH NOTES / NEW ISSUE.
 - Tester Step 4 gets a review gate (both results present, run in diff mode if missing; no Confirmed Critical / High left in scope) and Step 6 the gpui-ux window checklist (4 states, keyboard only, light and dark, narrow window, names, risky actions); its module list now names the crates.

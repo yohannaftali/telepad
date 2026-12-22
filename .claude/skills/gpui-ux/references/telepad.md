@@ -9,12 +9,29 @@ maps the skill's standards to them.
   `.muted_foreground`, `.secondary`, `.popover`, `.list_hover`, `.list_active`, `.ring`, `.sidebar*`,
   `.status_bar`, `.mono_font_family`, `.is_dark`. Telepad writes its light and dark colours into it in
   `crates/telepad-gui/src/theme.rs`.
-- Colours by meaning from `theme::pal(cx)`: `red`, `amber`, `green`, `blue`, `cyan`, `purple`, `grey`,
-  `bar` (usage bars), `temp(c)`. A new role goes into `Palette` for both themes; the contrast test in
-  `theme.rs` must still pass.
+- Hex values only in `crates/telepad-gui/src/theme.rs` (app colours) and `schemes.rs` (editor schemes).
+- `theme::pal(cx)` (`Palette`) today has **hue names** (`red`, `amber`, `green`, `blue`, `cyan`, `purple`,
+  `grey`), plus `bar` (usage bars) and `temp(c)`. That breaks the rule "by role, not by hue": the rename
+  to roles is part of #301. Until then, use each field only in its role, and new roles get role names:
+
+  | Today | Role (use it only for this) |
+  |---|---|
+  | `red` | `danger`: down, failed, delete / revoke, errors |
+  | `amber` | `warning`: flags, pending updates, caution actions |
+  | `green` | `success`: up, running, healthy |
+  | `blue` | `info` / `link` / `accent`: links, nginx rows, selection |
+  | `cyan` | `special`: Portainer roles, secondary highlight |
+  | `purple` | `highlight`: rare emphasis |
+  | `grey` | `muted`: stopped, unknown, disabled |
+  | `bar[0..4]` | `usage_low … usage_critical` |
+  | `temp(c)` | temperature scale by value |
+
+  A new colour is a new `Palette` field named by its role, with light and dark values, covered by the
+  contrast test in `theme.rs`.
 - Text helpers on `P`: `p.note(…)` (muted), `p.red(…)`, `p.color(c, …)`, `p.mono(…)`, `p.weak()`,
   `p.link(id, …)`. Editor colours are the schemes in `schemes.rs`.
-- Known: a few colour literals outside the theme files (`ui.rs`, `table.rs`) are #301.
+- Known: 17 colour literals outside the theme files (`ui.rs`, `table.rs`, `turn.rs` fan colour, …) and the
+  hue-named `Palette` are #301. New code adds none.
 
 ## Components (use these, not new ones)
 
