@@ -1657,6 +1657,11 @@ on the left, the host on the right. It logs in as the host's normal SSH login (t
 user and key as **Open SSH**); nothing has to be installed on the host. Several file
 windows can be open at once, one per host.
 
+In a small window the panel below the lists (Transfers, History, Shelf, Search, Disk use) gets
+smaller first — at most about half the window's height; drag the line above it to change it —
+and the lists always keep room for a few entries. If the window is still too small, the file
+window scrolls up and down instead of laying its parts over each other.
+
 - **Top bar**: the host and `user@address`, then how files are copied:
   - **SFTP** — the normal case (the host's `sftp-server`, which every OpenSSH server has
     unless it was switched off).

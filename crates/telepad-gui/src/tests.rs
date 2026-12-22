@@ -1473,3 +1473,52 @@ fn a_hundred_thousand_files_scroll(cx: &mut TestAppContext) {
         );
     }
 }
+
+/// #297: in a small Telepad window a maximized file window keeps rows in its
+/// lists, and nothing lies over the panel's tabs; the panel shrinks first.
+#[gpui_kit::test]
+fn a_small_window_keeps_the_file_lists(cx: &mut TestAppContext) {
+    let (w, _, _) = files(cx);
+    for (width, height) in [(900.0, 550.0), (1100.0, 620.0), (1900.0, 800.0)] {
+        let (list, other, tab) = cx
+            .update_window(w, |_, w, cx| {
+                w.resize(size(px(width), px(height)));
+                w.render_frame(cx);
+                w.render_frame(cx);
+                (
+                    w.find_by_label("Files /home/me").bounds(),
+                    w.find_by_label("Files /srv").bounds(),
+                    w.find_by_label("Transfers").bounds(),
+                )
+            })
+            .expect("open");
+        for l in [list, other] {
+            assert!(
+                l.size.height >= px(crate::files::LIST_MIN - 4.0),
+                "{width}×{height}: list only {:?} high",
+                l.size.height
+            );
+            assert!(
+                l.bottom() <= tab.top(),
+                "{width}×{height}: list {l:?} reaches the panel tab {tab:?}"
+            );
+        }
+    }
+    assert!(
+        crate::files::panel_height(190.0, 300.0) < 190.0,
+        "the panel shrinks first"
+    );
+    assert_eq!(
+        crate::files::panel_height(190.0, 300.0),
+        crate::files::PANEL_MIN.max(135.0)
+    );
+    assert_eq!(
+        crate::files::panel_height(150.0, 1000.0),
+        150.0,
+        "a dragged height stays"
+    );
+    assert_eq!(
+        crate::files::panel_height(190.0, 100.0),
+        crate::files::PANEL_MIN
+    );
+}

@@ -155,6 +155,9 @@ pub struct Fm {
     room: [(f32, f32); 2],
     icons: [VirtualListScrollHandle; 2],
     panel_h: f32,
+    /// Height of the whole window as last drawn, and its scroll (#297).
+    page_h: f32,
+    page_scroll: ScrollHandle,
     preview_w: f32,
     /// The right button is down: where it was pressed.
     right: Option<(Side, String)>,
@@ -274,6 +277,8 @@ impl Fm {
                 VirtualListScrollHandle::new(),
             ],
             panel_h: 190.0,
+            page_h: 0.0,
+            page_scroll: ScrollHandle::new(),
             preview_w: 320.0,
             right: None,
             pictures: HashMap::new(),
@@ -2304,11 +2309,12 @@ impl Fm {
         let area = div()
             .id(("list", i))
             .role(Role::List)
+            .test_support()
             .aria_label(format!("Files {}", pane.path))
             .relative()
             .flex_1()
-            .min_h_0()
             .w_full()
+            .min_h(px(LIST_MIN))
             .rounded(px(4.))
             .border_1()
             .border_color(if on { t.ring } else { t.border })
@@ -2384,10 +2390,10 @@ impl Fm {
         // The mouse's side buttons, over this pane.
         let side_button = |back: bool| p.sends(fm(FmMsg::Go { id, side, back }));
         let (back, forward) = (side_button(true), side_button(false));
+        // As high as the row of panes (stretched), never lower than its parts.
         div()
             .flex_1()
             .min_w_0()
-            .h_full()
             .flex()
             .flex_col()
             .gap_1()
@@ -2636,21 +2642,56 @@ impl Fm {
     }
 }
 
+/// The lists never get lower than this (logical pixels, #297): the filter
+/// row, the header and about four entries.
+pub const LIST_MIN: f32 = 180.0;
+/// The panel below shrinks to this before anything else has to.
+pub const PANEL_MIN: f32 = 90.0;
+/// The panel takes at most this share of the window's height.
+const PANEL_SHARE: f32 = 0.45;
+
+/// Height of the panel below the lists in a window `page_h` high (0 = not
+/// measured yet): what the user dragged it to, but at most [`PANEL_SHARE`]
+/// of the window and never below [`PANEL_MIN`].
+pub fn panel_height(dragged: f32, page_h: f32) -> f32 {
+    if page_h <= 0.0 {
+        return dragged;
+    }
+    dragged.min((page_h * PANEL_SHARE).max(PANEL_MIN))
+}
+
 impl Render for Fm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scroll = self.prepare(cx);
         let core = self.core.clone();
         let p = P::new(&core, cx);
-        let page = div()
+        // The window's own height, to size the panel (#297).
+        let me = self.me.clone();
+        let measure = canvas(
+            move |b, _, cx| {
+                let h: f32 = b.size.height.into();
+                let _ = me.update(cx, |f, cx| {
+                    if (f.page_h - h).abs() > 0.5 {
+                        f.page_h = h;
+                        cx.notify();
+                    }
+                });
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
+        // Too small for the lists, the toolbars and the panel: the window
+        // scrolls instead of laying parts over each other (#297).
+        let outer = div()
             .id(("files", self.id as usize))
             .relative()
             .size_full()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .track_focus(&self.focus);
+            .track_focus(&self.focus)
+            .child(measure);
+        let page = div().w_full().min_h_full().flex().flex_col().gap_1();
         let (Some(s), Some(d)) = (session(p.m, self.id), p.d.files.get(&self.id)) else {
-            return page;
+            return outer.child(page);
         };
         let page = page.child(self.top(&p, s, d));
         let mid = if let Some(e) = &s.error {
@@ -2661,9 +2702,11 @@ impl Render for Fm {
         } else if s.status != Status::Ready {
             div().flex_1().child(Spinner::new())
         } else {
+            // Grows into the room left, never shrinks below what the panes
+            // need (their lists keep `LIST_MIN`).
             div()
-                .flex_1()
-                .min_h_0()
+                .flex_grow(1.0)
+                .flex_shrink_0()
                 .flex()
                 .gap_2()
                 .child(self.pane(&p, s, d, Side::Local, scroll[0]))
@@ -2672,17 +2715,26 @@ impl Render for Fm {
                     m.child(self.edge(true)).child(self.preview_pane(&p, s, d))
                 })
         };
-        page.children(self.notes(&p, s))
+        let page = page
+            .children(self.notes(&p, s))
             .child(mid)
             .child(self.edge(false))
             .child(
                 div()
                     .flex_none()
-                    .h(px(self.panel_h))
-                    // In a small window the lists keep most of the height.
-                    .max_h(relative(0.45))
+                    .h(px(panel_height(self.panel_h, self.page_h)))
                     .child(crate::files_panel::panel(&p, self, s, d)),
+            );
+        outer
+            .child(
+                div()
+                    .id(("files-scroll", self.id as usize))
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.page_scroll)
+                    .child(page),
             )
+            .vertical_scrollbar(&self.page_scroll)
     }
 }
 
