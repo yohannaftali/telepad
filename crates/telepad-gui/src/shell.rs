@@ -45,6 +45,7 @@ impl Shell {
         let subs = vec![
             cx.observe_in(&core, w, |s, _, w, cx| s.changed(w, cx)),
             cx.observe_window_appearance(w, |s, w, cx| s.changed(w, cx)),
+            cx.observe_global::<crate::core::Clock>(|_, cx| cx.notify()),
             cx.observe_window_activation(w, |s, w, cx| {
                 s.core.read(cx).set_focused(w.is_window_active());
             }),
@@ -61,22 +62,19 @@ impl Shell {
         });
         let page = {
             let core = core.clone();
-            Rc::new(
-                move |win: Win, _focused: bool, w: &mut Window, cx: &mut App| {
-                    // A Config page restored with a workspace reads its files
-                    // the first time it shows.
-                    let c = &core.read(cx).state.model.config;
-                    if win == Win::Config && c.current.is_none() && !c.loading && c.error.is_none()
-                    {
-                        let core = core.clone();
-                        w.defer(cx, move |_, cx| {
-                            let msg = Msg::Config(telepad_app::config::CfgMsg::Refresh);
-                            core.update(cx, |c, cx| c.send(msg, cx));
-                        });
-                    }
-                    content(&core, win, cx)
-                },
-            )
+            Rc::new(move |win: Win, w: &mut Window, cx: &mut App| {
+                // A Config page restored with a workspace reads its files
+                // the first time it shows.
+                let c = &core.read(cx).state.model.config;
+                if win == Win::Config && c.current.is_none() && !c.loading && c.error.is_none() {
+                    let core = core.clone();
+                    w.defer(cx, move |_, cx| {
+                        let msg = Msg::Config(telepad_app::config::CfgMsg::Refresh);
+                        core.update(cx, |c, cx| c.send(msg, cx));
+                    });
+                }
+                content(&core, win, cx)
+            })
         };
         let desk = cx.new(|cx| Desk::new(core.clone(), page, cx));
         let workspaces = cx.new(|cx| Picker::new(core.clone(), Kind::Workspaces, w, cx));
@@ -581,6 +579,7 @@ fn content(core: &Entity<Core>, win: Win, cx: &App) -> AnyElement {
 
 impl Render for Shell {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::perf::frame_start();
         let core = self.core.clone();
         let p = P::new(&core, cx);
         let t = cx.theme();
@@ -619,5 +618,11 @@ impl Render for Shell {
         root.child(self.status_bar(&p))
             .children(dialogs::all(&p))
             .children(menu)
+            // Painted last: the frame is done (`TELEPAD_PERF`).
+            .child(
+                canvas(|_, _, _| (), |_, _, _, _| crate::perf::frame_end())
+                    .absolute()
+                    .size_0(),
+            )
     }
 }

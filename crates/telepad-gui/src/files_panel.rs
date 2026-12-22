@@ -174,7 +174,7 @@ fn transfers(p: &P<'_>, s: &FileSession) -> Vec<AnyElement> {
             .into_any_element(),
         ];
     }
-    let now = Instant::now();
+    let now = crate::clock::now();
     let mut v: Vec<AnyElement> = total(p, s, now).into_iter().collect();
     v.extend(
         s.transfers

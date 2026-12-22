@@ -2,6 +2,21 @@
 
 Newest first.
 
+## [2026-12-22] — fix(gui): a key press draws one page; Hosts cards build only what shows (#296)
+- After a change the focused window is built in the same frame, the others once changes pause (50 ms, at most 250 ms), together; `Fm` / `Ed` / `Browser` no longer draw themselves on every model change (their page does). Hosts cards are a `list` of card lines. `TELEPAD_PERF=2` prints every frame.
+- Files: crates/telepad-gui/src/{desk,hosts,files,text_editor,database,perf,tests_perf}.rs, AGENTS.md, docs/DEVELOPER_GUIDE.md, docs/crates/telepad-gui.md
+- Verified (Windows, copy of a 57-host inventory, five windows): typing in the Docker filter 4-6 ms per key frame (Docker page only), the other windows after a pause 14-17 ms; idle 2.5 % of one core; 770 tests, clippy, fmt.
+
+## [2026-12-22] — #296 tested, not yet resolved
+- Passed: idle 2-3 % of one core (installed 0.11.0: 16 %, same data), 2-3 % while collecting, My Computer with fans 5.8 %; covered / unchanged pages not rebuilt (test); Docker page builds only what shows; pages draw correctly on Windows.
+- Not yet: card pages (Hosts cards, Groups, Clusters) still build every card; a frame after a model change 15-21 ms (target 16 ms). Linux software drawing not run (CI runs on a pull request only).
+
+## [2026-12-22] — fix(gui): the window builds only what changed (#296)
+- Pages are cached views (`desk::PageView`): built again on a model change, their own state, or each second only if they show the time (`clock.rs`). Spinner and fans turn in the painted scene (`turn.rs`), the runtime's tick draws nothing when it changed nothing, background results at most 10 frames a second. The Docker / Podman page is a `list` that builds only the stacks on screen. `TELEPAD_PERF=1` frame and page times.
+- Files: crates/telepad-gui/src/{core,desk,docker,shell,turn,clock,perf,tests_perf,files_panel,host,hosts,strategy,main}.rs, crates/telepad-runtime/src/lib.rs, AGENTS.md, docs/DEVELOPER_GUIDE.md, docs/crates/telepad-gui.md
+- Verified: headless (60 hosts, 600 containers, 7 windows, release): spinner step 243 -> 1.2 ms, model change 443 -> 32 ms, Docker page 367 -> 6 ms; real window on Windows with a copy of a 57-host inventory and 5 windows: 2-3 % of one core idle (installed 0.11.0: 16 %), a frame after a model change 15-21 ms. 769 tests, clippy, fmt.
+- Not verified: macOS, Linux software drawing (CI), typing measured directly.
+
 ## [2026-12-22] — fix(files): in a small window the file lists get no height and the status row overlaps the panel tabs
 - Issue #297 created on GitHub (found while testing #296; also in 0.11.0)
 - Scope: telepad-gui

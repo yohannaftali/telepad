@@ -2,6 +2,7 @@
 //! minimized, maximized and snapped into layouts (#168). The model keeps
 //! where they are; the desk keeps what is being dragged and which is on top.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -29,8 +30,96 @@ const MIN: [f32; 2] = [320.0, 200.0];
 const TILE: [f32; 2] = [84.0, 54.0];
 const PAD: f32 = 8.0;
 
-/// Draws a page: the window it is in is the focused one, or not.
-pub type Pages = Rc<dyn Fn(Win, bool, &mut Window, &mut App) -> AnyElement>;
+/// Draws a page.
+pub type Pages = Rc<dyn Fn(Win, &mut Window, &mut App) -> AnyElement>;
+
+/// One window's page as a view of its own (#296). It is kept as drawn until
+/// the model changes, a second passes (ages, timers) or something inside it
+/// asks; a spinner turning in the top bar or in another window leaves it.
+pub struct PageView {
+    win: Win,
+    pages: Pages,
+    /// The page shows the time ([`crate::clock`]) as last built.
+    reads_clock: Rc<Cell<bool>>,
+    /// Changes not drawn yet, and when the first of them came ([`LATER`]).
+    pending: Option<(u64, std::time::Instant)>,
+    _subs: [Subscription; 2],
+}
+
+/// The focused window shows a change in the same frame. The others follow
+/// once changes pause for this long, at the latest after [`LATEST`], all in
+/// one frame: a key press costs one page (#296).
+const LATER: std::time::Duration = std::time::Duration::from_millis(50);
+const LATEST: std::time::Duration = std::time::Duration::from_millis(250);
+
+impl PageView {
+    fn new(core: &Entity<Core>, win: Win, pages: Pages, cx: &mut Context<Self>) -> Self {
+        Self {
+            win,
+            pages,
+            reads_clock: Rc::default(),
+            pending: None,
+            _subs: [
+                cx.observe(core, |v, core, cx| {
+                    if core.read(cx).state.model.ws.focused == Some(v.win) {
+                        v.pending = None;
+                        cx.notify();
+                        return;
+                    }
+                    match &mut v.pending {
+                        Some((n, _)) => *n += 1,
+                        None => {
+                            v.pending = Some((0, std::time::Instant::now()));
+                            cx.spawn(async move |this, cx| {
+                                let mut seen = 0;
+                                loop {
+                                    cx.background_executor().timer(LATER).await;
+                                    let done = this.update(cx, |v, cx| {
+                                        let Some((n, first)) = v.pending else {
+                                            return true;
+                                        };
+                                        if n == seen || first.elapsed() >= LATEST {
+                                            v.pending = None;
+                                            cx.notify();
+                                            return true;
+                                        }
+                                        seen = n;
+                                        false
+                                    });
+                                    if done.unwrap_or(true) {
+                                        break;
+                                    }
+                                }
+                            })
+                            .detach();
+                        }
+                    }
+                }),
+                cx.observe_global::<crate::core::Clock>(|v, cx| {
+                    if v.reads_clock.get() {
+                        cx.notify();
+                    }
+                }),
+            ],
+        }
+    }
+}
+
+impl Render for PageView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::perf::page_drawn(self.win);
+        let flag = self.reads_clock.clone();
+        flag.set(false);
+        let start = std::time::Instant::now();
+        let inner = crate::clock::reading(&flag, || (self.pages)(self.win, window, cx));
+        crate::perf::page_time(self.win, start.elapsed());
+        crate::clock::Watch {
+            flag,
+            inner,
+            win: self.win,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum How {
@@ -58,6 +147,8 @@ struct Drag {
 pub struct Desk {
     core: Entity<Core>,
     pages: Pages,
+    /// The page of every window on the screen, kept while it is shown.
+    views: HashMap<Win, Entity<PageView>>,
     /// The workspace on the screen.
     area: Bounds<Pixels>,
     /// Group ids, the one on top last.
@@ -157,6 +248,7 @@ impl Desk {
         let mut s = Self {
             core,
             pages,
+            views: HashMap::new(),
             area: Bounds::default(),
             order: Vec::new(),
             raised: HashMap::new(),
@@ -616,6 +708,20 @@ impl Desk {
             )
     }
 
+    #[cfg(test)]
+    pub fn page_of(&self, win: Win) -> Option<EntityId> {
+        self.views.get(&win).map(|v| v.entity_id())
+    }
+
+    /// The view of `win`'s page, made the first time it shows.
+    fn page_view(&mut self, win: Win, cx: &mut Context<Self>) -> Entity<PageView> {
+        let (core, pages) = (self.core.clone(), self.pages.clone());
+        self.views
+            .entry(win)
+            .or_insert_with(|| cx.new(|cx| PageView::new(&core, win, pages, cx)))
+            .clone()
+    }
+
     fn window(
         &self,
         p: &P<'_>,
@@ -695,6 +801,12 @@ impl Render for Desk {
         // Before it is measured there is nothing to place windows in.
         let ready = area[0] > 0.0;
         let shown: Vec<&Group> = groups.iter().filter(|g| !g.minimized).collect();
+        let wanted: Vec<Win> = shown.iter().map(|g| g.active_win()).collect();
+        self.views.retain(|win, _| wanted.contains(win));
+        let bodies: HashMap<Win, AnyView> = wanted
+            .iter()
+            .map(|&win| (win, self.page_view(win, cx).into()))
+            .collect();
         let place = |g: &Group| self.place(g, &groups);
         let mut windows = Vec::new();
         if ready {
@@ -706,7 +818,13 @@ impl Render for Desk {
                 let on = focused == Some(win);
                 let rect = place(g);
                 // One scope per page: its fields and lists keep their state.
-                let body = (self.pages)(win, on, window, cx);
+                let Some(view) = bodies.get(&win) else {
+                    continue;
+                };
+                let body = view
+                    .clone()
+                    .cached(StyleRefinement::default().size_full())
+                    .into_any_element();
                 let p = P::new(&core, cx);
                 windows.push(self.window(&p, g, rect, on, body, cx).into_any_element());
             }

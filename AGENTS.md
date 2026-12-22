@@ -121,7 +121,7 @@ telepad-gui ──► telepad-runtime ──► telepad-app ──► telepad-co
 
 | Path | Role |
 |---|---|
-| `src/lib.rs` | `Runtime`: executes `Effect`s (database, ssh, collector, update threads, dialogs, clipboard read/write via `arboard`, OS) and feeds results back as `Msg`s; `Window` (repaint, focused, copy_text, close, pdf_fonts) is all it knows of the window; live tests with `Rig` (`TELEPAD_TEST_SSH`, in CI's `files-live`) |
+| `src/lib.rs` | `Runtime`: executes `Effect`s (`frame` says whether the model may have changed, #296) (database, ssh, collector, update threads, dialogs, clipboard read/write via `arboard`, OS) and feeds results back as `Msg`s; `Window` (repaint, focused, copy_text, close, pdf_fonts) is all it knows of the window; live tests with `Rig` (`TELEPAD_TEST_SSH`, in CI's `files-live`) |
 
 ### telepad-gui
 
@@ -130,15 +130,16 @@ telepad-gui ──► telepad-runtime ──► telepad-app ──► telepad-co
 | `src/main.rs` | Arguments (`--config`, `--db`, `--prefs`, `--history`, `--update-db`, `--open-ssh <alias>`), the X11 fallback, opens the window; no console window in Windows release builds |
 | `src/core.rs` | `Core`: `State` + `Runtime`. `send(Msg)` is the only way into `update()`; it notifies the views. `GpuiWindow` is the `telepad_runtime::Window` (its calls come from any thread and go through a channel) |
 | `src/shell.rs` | Top bar, sidebar, status bar, settings menu, what a page shows (`content`); asks before closing |
-| `src/desk.rs` | `Desk`, the workspace: inner windows with tabs, move / resize (`Drag`), snap layouts, the strip of minimized windows; geometry is in pure functions with tests |
+| `src/desk.rs` | `Desk`, the workspace: inner windows with tabs, move / resize (`Drag`), snap layouts, the strip of minimized windows; geometry is in pure functions with tests. `PageView` (#296): each window's page as a cached view, built again on a model change (focused window at once, the others after a pause), its own notify, or each second if it shows the time |
+| `src/clock.rs`, `src/perf.rs` | #296: `clock::now` / `since` for time on screen (`Watch` marks the page); `TELEPAD_PERF=1` frame and page times on stderr |
 | `src/picker.rs` | Searchable dropdowns: workspaces, open windows |
 | `src/pages.rs` | Title, icon, closing message and first size of every page |
 | `src/dialogs.rs` | Dialogs drawn while the model asks for them |
 | `src/ui.rs` | What pages build with: `P` (model, drafts, `send`, `edit`), `Field` (a text field bound to a draft), `Act` buttons by risk, `Dialog`, `tool`, `Part` |
 | `src/table.rs` | The table every page uses: `Table::new` (cells as text, state in `Drafts::tables`) and `Table::controlled`; filter row, value list, fitted widths, pager, row drag, exports |
-| `src/turn.rs` | `Spinner` and `Fan`: turn in steps on a timer (8 a second where the processor draws); never gpui-kit's own animations |
+| `src/turn.rs` | `Spinner` and `Fan`: svgs turned by the window in the painted scene (`with_timed_transformation`, #296), nothing built again; 8 steps a second where the processor draws |
 | `src/menu.rs` | Right-click menus as a list of `Item`s with submenus; the window shows one (`Core::menu`) |
-| `src/hosts.rs` | Hosts page: table and cards, cells, a host's right-click menu |
+| `src/hosts.rs` | Hosts page: table and cards (`Cards`: a `list` of card lines, only those on screen built, #296), cells, a host's right-click menu |
 | `src/host.rs` | Host page and My Computer: buttons, system, maintenance, usage, disks, network, sensors, graphics, ports, applications |
 | `src/host_editor.rs` | Dialogs: add / edit a host with Remote Desktop settings, import, paste, how a container runs |
 | `src/sets.rs` | Groups, Clusters, Hosts - [name] and their dialogs |
@@ -157,6 +158,7 @@ telepad-gui ──► telepad-runtime ──► telepad-app ──► telepad-co
 | `src/theme.rs` | Telepad's light and dark colours as gpui-kit's theme |
 | `src/icons.rs`, `src/assets.rs` | Phosphor glyphs (also as SVG for menus), system logos |
 | `src/tests.rs` | Headless window tests (`#[gpui_kit::test]`): the real pages clicked, typed into and dragged |
+| `src/tests_perf.rs` | #296: which pages a change builds; ignored timing tests (`--release --ignored`) |
 | `assets/` | Fonts (Phosphor icons, Hack, Ubuntu for PDF exports), system logos, app icon (`.png`, `.ico`, `.icns`) |
 | `build.rs` | Windows only: embeds `telepad.ico` and version info into `telepad.exe` with `winresource` |
 
@@ -283,7 +285,9 @@ in `update()` with a test → run the effect in `telepad-runtime` → draw/emit 
 - Test data uses documentation addresses (`192.0.2.0/24`, `198.51.100.0/24`) and made-up
   host names — never real inventory.
 - **GPUI** (#273): the window is GPUI since 0.11.0 (it was egui). Linux without a graphics driver
-  (virtual machines) must work: X11 / XWayland with software OpenGL, checked in CI.
+  (virtual machines) must work: X11 / XWayland with software OpenGL, checked in CI. Pages are cached
+  views (#296): time on screen via `clock::now()`, nothing that turns by notifying on a timer, long
+  pages as `list` / `uniform_list`.
 - Conventional commits: `feat(collector): ...`, `fix(ui): ...`, referencing the issue (`#12`).
 - Docs live in `README.md` (overview, install, quick start), `docs/USER_MANUAL.md` (every screen,
   button and message), `docs/DEVELOPER_GUIDE.md` (how the code works: MVU, inner windows, the table

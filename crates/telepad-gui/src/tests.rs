@@ -73,7 +73,7 @@ fn rows(w: AnyWindowHandle, cx: &mut TestAppContext) -> Vec<String> {
     .expect("the window is open")
 }
 
-fn press(w: AnyWindowHandle, label: &str, button: MouseButton, cx: &mut TestAppContext) {
+pub(crate) fn press(w: AnyWindowHandle, label: &str, button: MouseButton, cx: &mut TestAppContext) {
     cx.update_window(w, |_, w, cx| {
         w.render_frame(cx);
         let at = w.find_by_label(label).bounds().center();
@@ -85,7 +85,7 @@ fn press(w: AnyWindowHandle, label: &str, button: MouseButton, cx: &mut TestAppC
     cx.run_until_parked();
 }
 
-fn click(w: AnyWindowHandle, label: &str, cx: &mut TestAppContext) {
+pub(crate) fn click(w: AnyWindowHandle, label: &str, cx: &mut TestAppContext) {
     press(w, label, MouseButton::Left, cx);
 }
 

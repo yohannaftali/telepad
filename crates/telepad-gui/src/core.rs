@@ -11,6 +11,9 @@ use telepad_runtime::Runtime;
 
 use crate::Args;
 
+/// Least time between two frames for background results.
+const FRAME_GAP: Duration = Duration::from_millis(100);
+
 /// What background threads ask of the window.
 enum Ask {
     Frame,
@@ -53,6 +56,12 @@ impl telepad_runtime::Window for GpuiWindow {
     }
 }
 
+/// A second passed (#296): ages ("12s ago") and timers on screen move. The
+/// views that show them observe it; a second alone draws nothing else again.
+pub struct Clock;
+
+impl Global for Clock {}
+
 pub struct Core {
     pub state: State,
     /// The right-click menu on screen.
@@ -85,9 +94,12 @@ impl Core {
             args.update_db.as_deref(),
         );
         cx.new(|cx: &mut Context<Self>| {
-            // Results of background work.
+            // Results of background work. After one is drawn, the next waits
+            // a little: what arrives meanwhile is drawn in one frame (#296),
+            // so a hundred hosts answering do not draw a hundred frames.
             cx.spawn(async move |this, cx| {
                 while let Ok(ask) = asked.recv().await {
+                    let frame = matches!(ask, Ask::Frame);
                     let ok = this.update(cx, |core, cx| match ask {
                         Ask::Frame => {
                             // Cleared first: a result that arrives now asks again.
@@ -100,14 +112,24 @@ impl Core {
                     if ok.is_err() {
                         break;
                     }
+                    if frame {
+                        cx.background_executor().timer(FRAME_GAP).await;
+                    }
                 }
             })
             .detach();
-            // Ages ("12s ago") and timers move without input.
+            // Ages ("12s ago") and timers move without input; the model is
+            // drawn again only if the tick changed it.
             cx.spawn(async move |this, cx| {
                 loop {
                     cx.background_executor().timer(Duration::from_secs(1)).await;
-                    if this.update(cx, |core, cx| core.frame(cx)).is_err() {
+                    let ticked = this.update(cx, |core, cx| {
+                        if core.tick() {
+                            cx.notify();
+                        }
+                        cx.set_global(Clock);
+                    });
+                    if ticked.is_err() {
                         break;
                     }
                 }
@@ -160,10 +182,16 @@ impl Core {
     }
 
     fn frame(&mut self, cx: &mut Context<Self>) {
-        if let Some(rt) = &mut self.runtime {
-            rt.frame(&mut self.state);
-        }
+        self.tick();
         cx.notify();
+    }
+
+    /// Results and the tick into the model; whether it may have changed.
+    fn tick(&mut self) -> bool {
+        match &mut self.runtime {
+            Some(rt) => rt.frame(&mut self.state),
+            None => false,
+        }
     }
 
     fn quit(&mut self) {

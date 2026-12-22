@@ -12,6 +12,7 @@ extern crate gpui_kit as gpui;
 
 mod assets;
 mod certs;
+mod clock;
 mod cluster;
 mod config;
 mod core;
@@ -36,6 +37,7 @@ mod logins;
 mod menu;
 mod mykeys;
 mod pages;
+mod perf;
 mod picker;
 mod portainer;
 mod preview;
@@ -47,6 +49,8 @@ mod strategy;
 mod table;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_perf;
 mod text_editor;
 mod theme;
 mod turn;
