@@ -2,6 +2,9 @@
 
 Newest first.
 
+## [2026-12-22] — #303 tested and merged
+- Pull request #309; CI green on Windows, Ubuntu, macOS, db-live, files-live.
+
 ## [2026-12-22] — fix(ui): a down host says why in a narrow Hosts table (#303)
 - `collector::ReadError` = `ReadErrorKind` (unreachable, timed out, key refused, host key changed, no shell, read failed) + the whole text; the kind is set where the error is made. `HostState::error` carries it.
 - Hosts table: warning icon + short label in the OS column (at least `OS_LEAST` wide), then the last known OS; whole message in the tooltip. Also for a host that went down after it was read (it showed only its OS before). The filter box finds label and message.
