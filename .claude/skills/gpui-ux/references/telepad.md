@@ -59,8 +59,9 @@ maps the skill's standards to them.
   `Col::keep()` for names, `.grow()` columns take the rest, short columns fill), user-dragged widths are
   kept, cut cells show a tooltip, sideways scroll when the sum is wider. Pagers switch to continuous mode
   below `pager::NARROW` (768 px, #152). Hosts cards: as many per line as fit the measured width.
-- Known gaps: #297 (a file window in a small Telepad window gets no list height and its status row
-  overlaps the panel tabs); the Hosts table's OS column cuts error texts to a few letters in a narrow
+- File windows (#297): lists keep `files::LIST_MIN`, the panel shrinks first (`files::panel_height`), then
+  the window scrolls.
+- Known gaps: the Hosts table's OS column cuts error texts to a few letters in a narrow
   window (#303).
 
 ## States

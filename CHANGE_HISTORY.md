@@ -2,6 +2,9 @@
 
 Newest first.
 
+## [2026-12-22] — #297 tested and merged
+- Pull request #305; every criterion passed (headless test at three sizes, real window before / after); CI green on Windows, Ubuntu, macOS.
+
 ## [2026-12-22] — fix(files): a small window keeps the file lists, nothing overlaps the panel (#297)
 - `files.rs`: the lists keep `LIST_MIN` (180 px: filter row, header, about four entries); the panel below shrinks first (`panel_height`: at most `PANEL_SHARE` 45 % of the window, never below `PANEL_MIN` 90 px); the middle row grows but never shrinks below its panes; if the window is still too small, the file window scrolls (scrollbar) instead of laying the status rows over the panel's tabs. Manual (Files) explains it.
 - Reviews: architects diff OK with notes (preview pane `h_full` in a content-sized row: Likely fine, not seen in a run), gpui-ux diff OK with notes (list inside a scrolling page; toolbar wraps to 3 rows in narrow panes — a menu would save height).
