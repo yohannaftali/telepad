@@ -9,6 +9,8 @@
 //!        telepad-check --hunt [--json] all|alias ...  (search the IOC list on hosts, #238)
 //!        telepad-check --certs [--json] [alias ...]  (TLS certificates served and kept, #233, #234)
 
+mod json;
+
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::thread;
@@ -197,7 +199,7 @@ fn report(results: &[Collected], json: bool) -> ExitCode {
         let v: Vec<_> = results
             .iter()
             .map(|(h, r)| match r {
-                Ok(rep) => serde_json::json!({"alias": h.alias, "host": h.hostname, "ok": true, "report": rep}),
+                Ok(rep) => serde_json::json!({"alias": h.alias, "host": h.hostname, "ok": true, "report": json::HostReport::from(rep.clone())}),
                 Err(e) => serde_json::json!({"alias": h.alias, "host": h.hostname, "ok": false, "error": e.text}),
             })
             .collect();
@@ -445,7 +447,7 @@ fn run_portainer(
             if json {
                 println!(
                     "{}",
-                    serde_json::json!({"portainer": p.name, "host": p.alias, "certificate": seen, "snapshot": snap})
+                    serde_json::json!({"portainer": p.name, "host": p.alias, "certificate": seen, "snapshot": json::Snapshot::from(snap)})
                 );
                 return ExitCode::SUCCESS;
             }
@@ -812,7 +814,7 @@ fn run_hunt(
                         println!("   {} {} — {}: {}", x.kind, x.value, x.place, x.evidence);
                     }
                 }
-                out.push(serde_json::json!({"alias": h.alias, "ok": true, "hits": v}));
+                out.push(serde_json::json!({"alias": h.alias, "ok": true, "hits": v.into_iter().map(json::HuntHit::from).collect::<Vec<_>>()}));
             }
             Err(e) => {
                 failed = true;

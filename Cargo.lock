@@ -9099,6 +9099,7 @@ dependencies = [
 name = "telepad-check"
 version = "0.11.1"
 dependencies = [
+ "serde",
  "serde_json",
  "telepad-core",
 ]
