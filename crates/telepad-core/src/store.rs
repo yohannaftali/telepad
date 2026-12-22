@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use crate::config::{self, Access, HostEntry, HostSet, Inventory, SetKind};
 use crate::files::places;
+use crate::json;
 use crate::update::UpdateConfig;
 
 pub const SCHEMA_VERSION: i32 = 8;
@@ -676,12 +677,12 @@ PRAGMA user_version = {SCHEMA_VERSION};"
     /// Everything of the Security page (#235-#240).
     pub fn security(&self) -> Result<crate::security::Stored, StoreError> {
         use crate::security::{
-            Accept, HostOpts, Settings,
+            Accept, HostOpts,
             ioc::{Ioc, IocKind},
         };
         let settings = self
             .setting("security_settings")?
-            .map(|j| Settings::from_json(&j))
+            .map(|j| json::read(&j))
             .unwrap_or_default();
         let mut st = self.conn.prepare(
             "SELECT alias, check_id, key, note, who, at FROM sec_accepts ORDER BY alias, check_id, key",
@@ -735,7 +736,7 @@ PRAGMA user_version = {SCHEMA_VERSION};"
             .collect::<Result<_, _>>()?;
         let cert_settings = self
             .setting("cert_settings")?
-            .map(|j| crate::certs::CertSettings::from_json(&j))
+            .map(|j| json::read(&j))
             .unwrap_or_default();
         let mut st = self
             .conn
@@ -775,7 +776,7 @@ PRAGMA user_version = {SCHEMA_VERSION};"
         self.conn.execute(
             "INSERT INTO settings(key, value) VALUES('cert_settings', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![s.to_json()],
+            params![json::write(s)],
         )?;
         Ok(())
     }
@@ -804,7 +805,7 @@ PRAGMA user_version = {SCHEMA_VERSION};"
         self.conn.execute(
             "INSERT INTO settings(key, value) VALUES('security_settings', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![s.to_json()],
+            params![json::write(s)],
         )?;
         Ok(())
     }
@@ -1408,7 +1409,7 @@ PRAGMA user_version = {SCHEMA_VERSION};"
     pub fn files_places(&self, alias: &str) -> Result<places::Places, StoreError> {
         Ok(self
             .setting(&format!("{}{alias}", places::KEY))?
-            .map(|t| places::Places::from_setting(&t))
+            .map(|t| json::read(&t))
             .unwrap_or_default())
     }
 
@@ -1416,7 +1417,7 @@ PRAGMA user_version = {SCHEMA_VERSION};"
         self.conn.execute(
             "INSERT INTO settings(key, value) VALUES(?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![format!("{}{alias}", places::KEY), p.to_setting()],
+            params![format!("{}{alias}", places::KEY), json::write(p)],
         )?;
         Ok(())
     }

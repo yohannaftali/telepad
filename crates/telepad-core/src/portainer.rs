@@ -392,7 +392,7 @@ impl Conn {
                 return Err(ReadError::Changed);
             }
         }
-        let body = u.body();
+        let body = update_body(u);
         self.client
             .request(
                 "PUT",
@@ -1110,18 +1110,16 @@ pub struct StackUpdate {
     pub repull: bool,
 }
 
-impl StackUpdate {
-    /// Portainer's update payload (`PullImage` too, for versions before 2.36).
-    pub fn body(&self) -> String {
-        serde_json::json!({
-            "StackFileContent": self.file,
-            "Env": self.vars,
-            "Prune": self.prune,
-            "RepullImageAndRedeploy": self.repull,
-            "PullImage": self.repull,
-        })
-        .to_string()
-    }
+/// Portainer's update payload (`PullImage` too, for versions before 2.36).
+fn update_body(u: &StackUpdate) -> String {
+    serde_json::json!({
+        "StackFileContent": u.file,
+        "Env": u.vars,
+        "Prune": u.prune,
+        "RepullImageAndRedeploy": u.repull,
+        "PullImage": u.repull,
+    })
+    .to_string()
 }
 
 /// Why Telepad does not offer changes for a stack, if it does not.
@@ -1370,7 +1368,7 @@ mod tests {
             prune: false,
             repull: true,
         };
-        let body = u.body();
+        let body = update_body(&u);
         let v: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(
             v["StackFileContent"],

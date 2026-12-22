@@ -319,12 +319,6 @@ impl Default for CertSettings {
 }
 
 impl CertSettings {
-    pub fn from_json(s: &str) -> Self {
-        serde_json::from_str(s).unwrap_or_default()
-    }
-    pub fn to_json(&self) -> String {
-        serde_json::to_string(self).unwrap_or_default()
-    }
     pub fn validate(&self) -> Result<(), String> {
         if !(1..=365).contains(&self.le_warn_days)
             || !(1..=365).contains(&self.warn_days)

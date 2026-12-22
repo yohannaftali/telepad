@@ -66,25 +66,26 @@ impl Entry {
     pub fn is_dir(&self) -> bool {
         self.kind == Kind::Dir || (self.kind == Kind::Link && self.link_dir)
     }
+}
 
-    fn from_sftp(name: String, longname: &str, a: sftp::Attrs) -> Self {
-        // `drwxr-xr-x  2 root root 4096 Jan 1 00:00 name`: the owner is the 3rd field.
-        let owner = longname
-            .split_whitespace()
-            .nth(2)
-            .map(str::to_string)
-            .or_else(|| a.uid.map(|u| u.to_string()))
-            .unwrap_or_default();
-        Self {
-            hidden: name.starts_with('.'),
-            name,
-            kind: a.kind(),
-            link_dir: false,
-            size: a.size.unwrap_or(0),
-            mtime: a.mtime.map(i64::from),
-            perm: a.perm.map(|p| p & 0o7777),
-            owner,
-        }
+/// From a folder listing of the SFTP server.
+fn from_sftp(name: String, longname: &str, a: sftp::Attrs) -> Entry {
+    // `drwxr-xr-x  2 root root 4096 Jan 1 00:00 name`: the owner is the 3rd field.
+    let owner = longname
+        .split_whitespace()
+        .nth(2)
+        .map(str::to_string)
+        .or_else(|| a.uid.map(|u| u.to_string()))
+        .unwrap_or_default();
+    Entry {
+        hidden: name.starts_with('.'),
+        name,
+        kind: a.kind(),
+        link_dir: false,
+        size: a.size.unwrap_or(0),
+        mtime: a.mtime.map(i64::from),
+        perm: a.perm.map(|p| p & 0o7777),
+        owner,
     }
 }
 
@@ -349,7 +350,7 @@ mod tests {
 
     #[test]
     fn owner_and_permissions_from_sftp() {
-        let e = Entry::from_sftp(
+        let e = from_sftp(
             ".env".into(),
             "-rw-r-----    1 deploy   www          120 Jan  1 00:00 .env",
             sftp::Attrs {

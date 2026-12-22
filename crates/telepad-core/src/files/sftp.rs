@@ -551,7 +551,7 @@ impl Sftp {
                         if name == "." || name == ".." {
                             continue;
                         }
-                        out.push(Entry::from_sftp(name, &long, attrs));
+                        out.push(super::from_sftp(name, &long, attrs));
                     }
                 }
                 STATUS => match r.status() {

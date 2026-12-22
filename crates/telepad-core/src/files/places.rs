@@ -32,15 +32,6 @@ pub(crate) fn same(a: &str, b: &str) -> bool {
 }
 
 impl Places {
-    /// Unreadable text (edited by hand) counts as no places.
-    pub fn from_setting(text: &str) -> Self {
-        serde_json::from_str(text).unwrap_or_default()
-    }
-
-    pub fn to_setting(&self) -> String {
-        serde_json::to_string(self).unwrap_or_default()
-    }
-
     /// `path` was opened: it goes to the front. `false` when it already was.
     pub fn visit(&mut self, path: &str) -> bool {
         if path.is_empty() || self.recent.first().is_some_and(|p| same(p, path)) {
@@ -98,17 +89,10 @@ mod tests {
     }
 
     #[test]
-    fn favorites_round_trip_and_bad_text_is_empty() {
+    fn a_folder_is_a_favorite_once() {
         let mut p = Places::default();
         assert!(p.add("Web", "/srv/www") && !p.add("again", "/srv/www"));
         p.visit("/tmp");
-        assert_eq!(Places::from_setting(&p.to_setting()), p);
-        assert_eq!(Places::from_setting("{oops"), Places::default());
-        assert!(
-            Places::from_setting(r#"{"recent":["/a"]}"#)
-                .favorites
-                .is_empty()
-        );
         assert!(p.remove("/srv/www") && !p.remove("/srv/www"));
     }
 }

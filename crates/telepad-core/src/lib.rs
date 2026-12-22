@@ -11,6 +11,7 @@ pub mod files;
 pub mod gpu;
 pub mod history;
 pub mod hostsync;
+mod json;
 pub mod local;
 pub mod local_keys;
 pub mod login_log;

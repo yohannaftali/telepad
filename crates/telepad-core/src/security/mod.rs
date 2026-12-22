@@ -223,15 +223,6 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// Read the JSON setting; anything unreadable is the default.
-    pub fn from_json(s: &str) -> Self {
-        serde_json::from_str(s).unwrap_or_default()
-    }
-
-    pub fn to_json(&self) -> String {
-        serde_json::to_string(self).unwrap_or_default()
-    }
-
     pub fn validate(&self) -> Result<(), String> {
         if self.mailq_warn == 0 || self.mailq_fail < self.mailq_warn {
             return Err("Mail queue: Fail must be at least Warn, and Warn above 0".into());
@@ -659,15 +650,6 @@ impl JobRead {
     }
 }
 
-/// JSON of a job result for `update.db` (the app crate has no JSON library).
-pub fn to_json<T: Serialize>(x: &T) -> Option<String> {
-    serde_json::to_string(x).ok()
-}
-
-pub fn from_json<T: serde::de::DeserializeOwned>(s: &str) -> Option<T> {
-    serde_json::from_str(s).ok()
-}
-
 /// Hide secrets in a command or config line before it is shown or stored:
 /// values after password / token / secret keys and `mysql -p<password>`.
 pub fn mask(line: &str) -> String {
@@ -785,11 +767,9 @@ mod tests {
     }
 
     #[test]
-    fn settings_round_trip_and_validate() {
+    fn settings_validate() {
         let s = Settings::default();
-        assert_eq!(Settings::from_json(&s.to_json()), s);
         assert!(s.validate().is_ok());
-        assert_eq!(Settings::from_json("not json"), s);
         let bad = Settings {
             mailq_fail: 10,
             ..Settings::default()

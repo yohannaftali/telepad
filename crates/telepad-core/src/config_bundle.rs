@@ -697,7 +697,7 @@ pub fn places(c: &TelepadConfig) -> Vec<(String, places::Places)> {
         .iter()
         .filter_map(|(k, v)| {
             let alias = k.strip_prefix(places::KEY)?;
-            Some((alias.to_string(), places::Places::from_setting(v)))
+            Some((alias.to_string(), crate::json::read(v)))
         })
         .collect()
 }

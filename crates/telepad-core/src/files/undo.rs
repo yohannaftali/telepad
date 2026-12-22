@@ -90,61 +90,61 @@ impl Change {
             Change::Mode { path, .. } | Change::Binned { path, .. } => path,
         }
     }
+}
 
-    /// Take it back; the change to make again with [`Change::redo`].
-    fn undo(&self, fs: &mut dyn Fs) -> Result<Change, String> {
-        match self {
-            Change::Renamed { from, to, as_left } => {
-                rename_back(fs, to, from, as_left.as_ref())?;
-            }
-            Change::CreatedFolder(p) => match fs.probe(p)? {
-                None => return Err("it is gone".into()),
-                Some(f) if !f.dir => return Err("it is no folder any more".into()),
-                Some(_) if !fs.list(p)?.is_empty() => {
-                    return Err("the folder is no longer empty".into());
-                }
-                Some(_) => fs.rmdir(p)?,
-            },
-            Change::CreatedFile(p) => match fs.probe(p)? {
-                None => return Err("it is gone".into()),
-                Some(f) if f.dir || f.link || f.size > 0 => {
-                    return Err("the file is no longer empty".into());
-                }
-                Some(_) => fs.unlink(p, &Default::default())?,
-            },
-            Change::Mode { path, old, new } => set_mode(fs, path, *new, *old)?,
-            Change::RenamedMany { .. } => return Err("renamed together".into()),
-            Change::Binned { bin, .. } => trash::restore(bin)?,
+/// Take it back; the change to make again with [`redo`].
+fn undo(change: &Change, fs: &mut dyn Fs) -> Result<Change, String> {
+    match change {
+        Change::Renamed { from, to, as_left } => {
+            rename_back(fs, to, from, as_left.as_ref())?;
         }
-        Ok(self.clone())
+        Change::CreatedFolder(p) => match fs.probe(p)? {
+            None => return Err("it is gone".into()),
+            Some(f) if !f.dir => return Err("it is no folder any more".into()),
+            Some(_) if !fs.list(p)?.is_empty() => {
+                return Err("the folder is no longer empty".into());
+            }
+            Some(_) => fs.rmdir(p)?,
+        },
+        Change::CreatedFile(p) => match fs.probe(p)? {
+            None => return Err("it is gone".into()),
+            Some(f) if f.dir || f.link || f.size > 0 => {
+                return Err("the file is no longer empty".into());
+            }
+            Some(_) => fs.unlink(p, &Default::default())?,
+        },
+        Change::Mode { path, old, new } => set_mode(fs, path, *new, *old)?,
+        Change::RenamedMany { .. } => return Err("renamed together".into()),
+        Change::Binned { bin, .. } => trash::restore(bin)?,
     }
+    Ok(change.clone())
+}
 
-    /// Make it again after an undo; the change to undo then.
-    fn redo(&self, fs: &mut dyn Fs) -> Result<Change, String> {
-        match self {
-            Change::Renamed { from, to, as_left } => {
-                rename_back(fs, from, to, as_left.as_ref())?;
+/// Make it again after an undo; the change to undo then.
+fn redo(change: &Change, fs: &mut dyn Fs) -> Result<Change, String> {
+    match change {
+        Change::Renamed { from, to, as_left } => {
+            rename_back(fs, from, to, as_left.as_ref())?;
+        }
+        Change::CreatedFolder(p) | Change::CreatedFile(p) => {
+            if fs.probe(p)?.is_some() {
+                return Err("something of this name is there now".into());
             }
-            Change::CreatedFolder(p) | Change::CreatedFile(p) => {
-                if fs.probe(p)?.is_some() {
-                    return Err("something of this name is there now".into());
-                }
-                match self {
-                    Change::CreatedFolder(_) => fs.mkdir(p)?,
-                    _ => fs.create(p)?,
-                }
-            }
-            Change::Mode { path, old, new } => set_mode(fs, path, *old, *new)?,
-            Change::RenamedMany { .. } => return Err("renamed together".into()),
-            Change::Binned { path, .. } => {
-                return Ok(Change::Binned {
-                    path: path.clone(),
-                    bin: trash::put(path)?,
-                });
+            match change {
+                Change::CreatedFolder(_) => fs.mkdir(p)?,
+                _ => fs.create(p)?,
             }
         }
-        Ok(self.clone())
+        Change::Mode { path, old, new } => set_mode(fs, path, *old, *new)?,
+        Change::RenamedMany { .. } => return Err("renamed together".into()),
+        Change::Binned { path, .. } => {
+            return Ok(Change::Binned {
+                path: path.clone(),
+                bin: trash::put(path)?,
+            });
+        }
     }
+    Ok(change.clone())
 }
 
 /// Take a batch rename back or make it again; what worked, and the errors.
@@ -195,20 +195,20 @@ fn many(
 /// Undo an operation's changes, the last one first, or make them again in
 /// order. The report's `changes` are those that worked, in the order the
 /// operation made them; the others are named in `errors`.
-pub fn apply(fs: &mut dyn Fs, changes: &[Change], redo: bool, cancel: &AtomicBool) -> Report {
+pub fn apply(fs: &mut dyn Fs, changes: &[Change], again: bool, cancel: &AtomicBool) -> Report {
     let mut r = Report::default();
     let mut one = |c: &Change| {
         if cancel.load(Ordering::Relaxed) {
             return;
         }
         if let Change::RenamedMany { dir, items } = c {
-            let (change, errors) = many(fs, dir, items, redo, cancel);
+            let (change, errors) = many(fs, dir, items, again, cancel);
             r.done += usize::from(change.is_some());
             r.changes.extend(change);
             r.errors.extend(errors);
             return;
         }
-        let done = if redo { c.redo(fs) } else { c.undo(fs) };
+        let done = if again { redo(c, fs) } else { undo(c, fs) };
         match done {
             Ok(c) => {
                 r.done += 1;
@@ -217,7 +217,7 @@ pub fn apply(fs: &mut dyn Fs, changes: &[Change], redo: bool, cancel: &AtomicBoo
             Err(e) => r.errors.push(format!("{}: {e}", c.path())),
         }
     };
-    if redo {
+    if again {
         changes.iter().for_each(&mut one);
     } else {
         changes.iter().rev().for_each(&mut one);
