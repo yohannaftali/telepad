@@ -610,12 +610,10 @@ fn cell(p: &P<'_>, h: &HostState, i: usize, key: SortKey, grip: bool) -> Option<
                             .flex_none()
                             .child(e.kind.label()),
                     )
-                    .children(known_os(h).map(|os| {
-                        div()
-                            .truncate()
-                            .text_color(p.weak())
-                            .child(format!("last known: {os}"))
-                    })),
+                    .children(
+                        known_os(h)
+                            .map(|os| div().truncate().text_color(p.weak()).child(os.to_string())),
+                    ),
                 None => line
                     .text_color(if r.is_some() {
                         p.cx.theme().foreground
