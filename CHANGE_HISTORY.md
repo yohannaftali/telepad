@@ -2,6 +2,11 @@
 
 Newest first.
 
+## [2026-12-23] — feat(ui): open a new page maximized instead of at a small fixed size
+- Issue #326 created on GitHub
+- Scope: telepad-app (workspace), telepad-gui (desk)
+- Labels: enhancement
+
 ## [2026-12-23] — release 0.11.3
 - **Updates are signed** (#316): Telepad installs a release only with a valid signature. Installed versions can still update to this one.
 - **A host cannot stop Telepad with its output** (#312, #315): reads stop at 64 MiB, deeply nested JSON no longer ends the program, a crash in background work shows as an error.

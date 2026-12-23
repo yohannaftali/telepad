@@ -572,3 +572,4 @@ the updater sets the execute bit on `telepad-check` (`platform::make_executable`
 | #316 | feat(update): signed releases | closed | 2026-12-23 |
 | #317 | refactor(app): split the long update functions, typed errors for the rest | closed | 2026-12-23 |
 | #318 | chore: #302 leftovers and outdated review notes | closed | 2026-12-23 |
+| #326 | feat(ui): open a new page maximized instead of at a small fixed size | open | 2026-12-23 |
