@@ -247,6 +247,53 @@ fn the_password_store_is_asked_off_the_ui_thread() {
     let _ = std::fs::remove_dir_all(&rig.dir);
 }
 
+/// #313: applying an import returns at once; the answer comes as a message.
+#[test]
+fn an_import_is_applied_off_the_ui_thread() {
+    use telepad_app::config::{CfgEffect, CfgMsg};
+    let config = std::env::temp_dir().join(format!("telepad-apply-{}", std::process::id()));
+    std::fs::write(&config, "Host web-01\n  HostName 192.0.2.10\n").unwrap();
+    let mut rig = Rig::new(&config.display().to_string(), "apply");
+    let load = CfgEffect::Load {
+        workspaces: Default::default(),
+        strategy: Default::default(),
+        paused: vec![],
+    };
+    let Some(Msg::Config(CfgMsg::Loaded(Ok(read)))) = rig.rt.run(Effect::Config(load)) else {
+        panic!("settings are read");
+    };
+    let history: Vec<_> = (0..20_000)
+        .map(|i| telepad_core::history::Entry {
+            at: Some(unix_now() - i),
+            host: "web-01".into(),
+            title: format!("made-up {i}"),
+            ..Default::default()
+        })
+        .collect();
+    let start = Instant::now();
+    let none = rig.rt.run(Effect::Config(CfgEffect::Apply {
+        config: Box::new(read.config),
+        mode: telepad_core::store::ImportMode::Merge,
+        history,
+    }));
+    let back = start.elapsed();
+    assert!(none.is_none(), "answered later, not at once");
+    let answer = loop {
+        match rig.rt.rx.recv_timeout(Duration::from_secs(60)) {
+            Ok(Msg::Config(CfgMsg::Applied(r))) => break r.unwrap(),
+            Ok(_) => {}
+            Err(e) => panic!("no answer: {e}"),
+        }
+    };
+    let whole = start.elapsed();
+    assert!(back < whole / 4, "waited {back:?} of {whole:?}");
+    assert_eq!(answer.history_added, 20_000);
+    assert!(!answer.backups.is_empty());
+    rig.rt.shutdown();
+    let _ = std::fs::remove_file(&config);
+    let _ = std::fs::remove_dir_all(&rig.dir);
+}
+
 /// Against the lab hosts of `TELEPAD_TEST_SSH` / `TELEPAD_TEST_SSH2`
 /// (see telepad-core `files/live_tests.rs`).
 #[test]

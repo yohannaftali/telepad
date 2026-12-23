@@ -80,6 +80,8 @@ pub struct Runtime {
     strategy: Option<(Sender<StrategyCmd>, thread::JoinHandle<()>)>,
     /// `preference.db` / `history.db` stay readable by others (#110).
     permission_notes: Vec<String>,
+    /// The import being written (#313); closing waits for it.
+    applying: Option<thread::JoinHandle<()>>,
     /// Every configuration file (#226, Config page).
     paths: Option<telepad_core::config_bundle::Paths>,
     /// Security jobs (#235-#240): free slots (at most [`SEC_JOBS`] run at
@@ -123,6 +125,7 @@ impl Runtime {
             history: None,
             strategy: None,
             permission_notes: Vec::new(),
+            applying: None,
             paths: None,
             sec_slots: Arc::new((Mutex::new(SEC_JOBS), std::sync::Condvar::new())),
             sec_cancel: Arc::new(Mutex::new(Default::default())),
@@ -672,6 +675,9 @@ impl Runtime {
             let _ = std::fs::remove_dir_all(dir);
         }
         tunnel::close_all();
+        if let Some(t) = self.applying.take() {
+            let _ = t.join();
+        }
     }
 
     fn with_store<T>(
