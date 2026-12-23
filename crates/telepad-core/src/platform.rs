@@ -457,25 +457,45 @@ pub fn hide_console(cmd: &mut Command) {
     let _ = cmd;
 }
 
-/// Stop a child process and what it started, and wait for its end. On Unix it
-/// is asked first (SIGTERM: rsync ends its helpers and removes its temporary
-/// files), then killed.
+/// Stop a child process and what it started, and wait for its end.
+#[cfg(target_os = "windows")]
 pub fn stop_process(child: &mut std::process::Child) {
-    let pid = child.id().to_string();
-    #[cfg(target_os = "windows")]
-    let mut ask = {
-        let mut c = Command::new("taskkill");
-        c.args(["/PID", &pid, "/T", "/F"]);
-        c
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+    let own = Pid::from_u32(child.id());
+    let Ok(mut sys) = System::new() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return;
     };
-    #[cfg(not(target_os = "windows"))]
-    let mut ask = {
-        let mut c = Command::new("kill");
-        c.args(["-TERM", &pid]);
-        c
-    };
-    hide_console(&mut ask);
-    let asked = ask
+    let what = ProcessRefreshKind::nothing();
+    sys.refresh_processes_specifics(ProcessesToUpdate::Some(&[own]), true, what);
+    let mut tree = vec![(own, sys.process(own).map_or(u64::MAX, |p| p.start_time()))];
+    let _ = child.kill();
+    let _ = child.wait();
+    // Its children still name it as their parent, and its id is not given out
+    // again while `child` is open. (`taskkill /T` takes seconds on a busy PC.)
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, what);
+    let mut i = 0;
+    while let Some(&(parent, since)) = tree.get(i) {
+        for (pid, p) in sys.processes() {
+            // An id is used again: a real child is not older than its parent.
+            let known = tree.iter().any(|(t, _)| t == pid);
+            if p.parent() == Some(parent) && p.start_time() >= since && !known {
+                tree.push((*pid, p.start_time()));
+                p.kill();
+            }
+        }
+        i += 1;
+    }
+}
+
+/// Stop a child process and what it started, and wait for its end: asked
+/// first (SIGTERM: rsync ends its helpers and removes its temporary files),
+/// then killed.
+#[cfg(not(target_os = "windows"))]
+pub fn stop_process(child: &mut std::process::Child) {
+    let asked = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
