@@ -4,7 +4,9 @@
 //! the files from the normal download links: neither counts against the API's
 //! 60 requests per hour per IP, which a whole office behind one NAT shares.
 //! The API (no token) is only a fallback, for when github.com cannot be read.
-//! A release carries `telepad-<version>-<os>-<arch>.zip` and its `.sha256`.
+//! A release carries `telepad-<version>-<os>-<arch>.zip`, its `.sha256` (read by
+//! versions before #316, and to see whether this OS has a download), and the
+//! signed list `SHA256SUMS`: nothing is installed without a valid signature.
 //! Everything here blocks, so it runs on background threads.
 
 pub use telepad_domain::update::*;
@@ -14,8 +16,11 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
+use telepad_domain::release_sign::{RELEASE_KEYS, SUMS, SUMS_SIGNATURE, SignError, signed_sha256};
 
 const MAX_DOWNLOAD: u64 = 300 * 1024 * 1024;
+/// `SHA256SUMS` and its signature are a few hundred bytes.
+const MAX_SIGNED_TEXT: u64 = 64 * 1024;
 
 #[derive(Debug, Deserialize)]
 struct GhRelease {
@@ -115,20 +120,6 @@ pub fn web_check(cfg: &UpdateConfig, tag: &str, has_download: bool) -> Check {
             size: 0,
         }),
         version,
-    }
-}
-
-/// First token of a `sha256sum`-style line, if it is a SHA-256.
-pub fn parse_sha256_file(text: &str) -> Result<String, String> {
-    let h = text
-        .trim_start_matches('\u{feff}')
-        .split_whitespace()
-        .next()
-        .unwrap_or_default();
-    if h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit()) {
-        Ok(h.to_ascii_lowercase())
-    } else {
-        Err("the release's .sha256 file is not valid".into())
     }
 }
 
@@ -257,6 +248,29 @@ fn both_failed(web: String, api: &ApiError) -> String {
     }
 }
 
+/// The link of another file in the same release.
+fn beside(asset: &Asset, name: &str) -> Option<String> {
+    asset
+        .url
+        .strip_suffix(&asset.name)
+        .map(|folder| format!("{folder}{name}"))
+}
+
+/// The list of checksums or its signature; a release without them is unsigned.
+fn fetch_signed(a: &ureq::Agent, asset: &Asset, name: &str) -> Result<String, String> {
+    let url = beside(asset, name).ok_or_else(|| SignError::Missing.to_string())?;
+    match a.get(&url).call() {
+        Ok(mut r) => r
+            .body_mut()
+            .with_config()
+            .limit(MAX_SIGNED_TEXT)
+            .read_to_string()
+            .map_err(|e| format!("downloading {name}: {e}")),
+        Err(ureq::Error::StatusCode(404)) => Err(SignError::Missing.to_string()),
+        Err(e) => Err(http_error(e)),
+    }
+}
+
 /// Download, verify and install `check`'s release. The running app keeps
 /// running the old code until it is restarted.
 pub fn install(check: &Check) -> Result<String, String> {
@@ -281,14 +295,11 @@ pub fn install(check: &Check) -> Result<String, String> {
         ));
     }
     let a = agent(Duration::from_secs(600));
-    let expected = a
-        .get(&asset.sha256_url)
-        .call()
-        .map_err(http_error)?
-        .body_mut()
-        .read_to_string()
-        .map_err(|e| format!("downloading {}.sha256: {e}", asset.name))?;
-    let expected = parse_sha256_file(&expected)?;
+    // The signature first: an unsigned release is not even downloaded.
+    let sums = fetch_signed(&a, asset, SUMS)?;
+    let signature = fetch_signed(&a, asset, SUMS_SIGNATURE)?;
+    let expected = signed_sha256(&RELEASE_KEYS, sums.as_bytes(), &signature, &asset.name)
+        .map_err(|e| e.to_string())?;
     let data = a
         .get(&asset.url)
         .call()
@@ -509,20 +520,6 @@ mod tests {
         assert!(!is_newer("garbage", "0.3.0"));
     }
 
-    #[test]
-    fn sha256_file_formats() {
-        assert_eq!(
-            parse_sha256_file(&format!("{SHA}  telepad.zip\n")).unwrap(),
-            SHA
-        );
-        assert_eq!(
-            parse_sha256_file(&format!("\u{feff}{}\r\n", SHA.to_uppercase())).unwrap(),
-            SHA
-        );
-        assert!(parse_sha256_file("abc  x.zip").is_err());
-        assert!(parse_sha256_file("").is_err());
-    }
-
     fn zip_with(files: &[(&str, &[u8])]) -> Vec<u8> {
         let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         for (name, data) in files {
@@ -609,6 +606,12 @@ mod tests {
             )
         );
         assert_eq!(a.sha256_url, format!("{}.sha256", a.url));
+        assert_eq!(
+            beside(&a, SUMS_SIGNATURE).as_deref(),
+            Some(
+                "https://github.com/yohannaftali/telepad/releases/download/v99.0.0/SHA256SUMS.minisig"
+            )
+        );
         assert_eq!(
             c.page_url,
             "https://github.com/yohannaftali/telepad/releases/tag/v99.0.0"

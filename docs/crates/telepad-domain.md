@@ -48,6 +48,7 @@ process, network, database, environment or clock, and it reads and writes no JSO
 | `db/` | Engines, targets, tables; SQL quoting, splitting, dangers (`sql.rs`), DDL (`ddl.rs`), import mapping, what a SQL file would do (`restore.rs`) |
 | `docker_actions.rs`, `authorized_keys.rs`, `login_log.rs`, `rdp.rs` | Commands and scripts as text, checked and quoted, and the parsers of their answers |
 | `portainer.rs`, `local_keys.rs`, `table_export.rs`, `update.rs`, `local.rs` | The values of these features |
+| `release_sign.rs`, `keys/*.pub` | Signed releases (#316): `signed_sha256` checks the signature of `SHA256SUMS` against the two built-in public keys and gives the hash of one file; `SignError` |
 | `secret.rs`, `shell.rs` | `Secret` (masked, wiped); `shell_quote`, `base64` |
 
 ## Adding to telepad-domain

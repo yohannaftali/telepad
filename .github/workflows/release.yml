@@ -2,6 +2,8 @@ name: Release
 
 # Push a tag that matches Cargo.toml's version, e.g.:
 #   git tag v0.4.1 && git push origin v0.4.1
+# The release stays a draft until the maintainer signs it on their own computer:
+#   pwsh scripts/sign-release.ps1 0.4.1
 # Pull requests that touch the release files run every build as a dry run
 # (nothing is published).
 on:
@@ -171,10 +173,11 @@ jobs:
           pattern: telepad-*
           merge-multiple: true
           path: dist
-      - name: Create release
+      - name: Create the draft release, to be signed
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -l dist
           v=${GITHUB_REF_NAME#v}
-          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Telepad $v" --generate-notes
+          (cd dist && sha256sum telepad-*.zip telepad-*.exe telepad-*.dmg > SHA256SUMS && cat SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Telepad $v" --generate-notes --draft

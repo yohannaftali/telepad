@@ -101,10 +101,37 @@ regenerate the PNG, `.ico` and `.icns`; commit the generated files.
    git push origin v0.4.1
    ```
 
+4. When the **Release** workflow has made the draft, sign and publish it on your own computer
+   (asks for the passphrase of the release key once):
+
+   ```sh
+   pwsh scripts/sign-release.ps1 0.4.1
+   ```
+
 The **Release** workflow tests and builds every platform (`windows-x86_64`, `linux-x86_64`,
-`linux-aarch64`, `macos-aarch64`, `macos-x86_64`), checks each zip, and publishes all of them
-with their `.sha256` files in one release; running apps offer the update on their next check.
+`linux-aarch64`, `macos-aarch64`, `macos-x86_64`), checks each zip, and puts all of them
+with their `.sha256` files and the list `SHA256SUMS` in one **draft** release, which nobody else sees.
+`sign-release.ps1` downloads the draft, compares every file with the list, signs the list
+(`SHA256SUMS.minisig`) and publishes; running apps offer the update on their next check and install
+it only with a valid signature.
 A pull request that changes the release files runs the same builds as a dry run.
+
+### Release keys (#316)
+
+Releases are signed with a [minisign](https://jedisct1.github.io/minisign/) Ed25519 key
+(`cargo install rsign2 --version 0.7.0 --locked`). Two public keys are built into Telepad
+(`crates/telepad-domain/src/keys/`): the release key and a spare one. Their private keys are made once
+with `pwsh scripts/signing-keys.ps1 -SpareFolder <USB stick>`, each with its own passphrase; the
+release key stays in `~/.telepad-signing` of the maintainer's computer, the spare key offline. They
+never go into the repository, a GitHub secret or a log.
+
+- **The release key is lost or stolen:** make a new pair, put its public key in `release.pub`, and sign
+  that release with the spare key (`sign-release.ps1 <version> -Key <spare key>`): installed versions
+  know the spare key and learn the new one with the update. If it was stolen, say so in a security
+  advisory: installed versions trust the old key until they are updated.
+- **The spare key is lost:** replace `release-spare.pub` in the next release, signed as usual.
+- **Both are lost:** users have to download the next version by hand.
+- **A fork** that publishes its own builds puts its own public keys in the two files.
 
 ## License of contributions
 

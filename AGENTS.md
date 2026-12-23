@@ -64,6 +64,7 @@ home folder are parameters. `tests/boundary.rs` checks this for it and for `tele
 | `src/secread.sh`, `src/security/` | The security script and everything that evaluates its answer (see the rows of the same name below) |
 | `src/files/`, `src/db/` | File windows and database windows as values: listings, views, text, syntax, charset, archive plans, compare; SQL quoting and splitting, DDL, engines and tables, plans of SQL files |
 | `src/portainer.rs`, `src/docker_actions.rs`, `src/authorized_keys.rs`, `src/local_keys.rs`, `src/rdp.rs`, `src/table_export.rs`, `src/update.rs` | Values, checks and scripts of these features |
+| `src/release_sign.rs`, `src/keys/*.pub` | Signed releases (#316): `signed_sha256` (minisign signature of `SHA256SUMS` by one of the two `RELEASE_KEYS` → hash of a file), `SignError` |
 | `src/shell.rs` | `shell_quote`, `base64` |
 
 ### telepad-core
@@ -88,7 +89,7 @@ everything that is JSON or TOML text (`src/json.rs`: values kept as JSON in a da
 | `src/docker_actions.rs` | Docker/compose action commands + terminal script (show, confirm, run), read-only "How it runs" (`docker inspect` → `docker run`, compose files, secrets masked) |
 | `src/cluster.rs` | Docker Swarm (managers) and Kubernetes (kubectl / k3s / microk8s) model + parsers for `===SWARM===` / `===KUBE===`; cluster key so several managers show one cluster |
 | `src/hostsync.rs` | Host Management (#58): block-preserving OpenSSH config model (`ConfigFile`: managed single-alias blocks vs kept text), `compare` (rows by alias), `apply` (upsert / delete blocks, new hosts before `Host *` / `Match`), `line_diff`, `write` (only if unchanged since loading; timestamped `.bak`, atomic, permissions kept) |
-| `src/update.rs` | Self-update: GitHub `releases/latest` over HTTPS (`ureq`), SemVer check, SHA-256 from the release's `.sha256`, replace both exes (`self_replace`), relaunch |
+| `src/update.rs` | Self-update: GitHub `releases/latest` over HTTPS (`ureq`), SemVer check, the signed list `SHA256SUMS` (#316) and the zip's SHA-256 in it, replace both exes (`self_replace`), relaunch |
 | `src/platform.rs` | Everything OS-specific: ssh binary lookup, hidden console, open terminal / RDP / URL / folder, `notify` (#256, `notify-rust`), `open_file` / `reveal` (#252: never a program or script, `open_refused`), ping, owner-only files (`restrict_to_owner` by SID, `restrict_db_files`), Windows Credential Manager for RDP (#108: `CredWriteW` / `CredReadW` / `CredDeleteW` via `windows-sys` — with `storage_property` (#196: `IOCTL_STORAGE_QUERY_PROPERTY` on `\\.\PhysicalDrive<n>` opened without read / write access → drive name / temperature bytes) the only `unsafe` in the project, Windows only, password never read back) |
 | `src/history.rs` | `history.db` (#100): transfer / file operation / SQL log `Entry` (kind, host, target, title, detail, outcome, rows, bytes, duration, method), `History::open` (trim to 90 days / 50 000 rows), `add`, `add_missing` (an import, all or none, #313), `list(Scope)`, `clear`, `mask_secrets` (password literals), `format_utc`, `to_csv`, `history_path` |
 | `src/local_keys.rs` | My keys (#101): `scan` (~/.ssh + IdentityFile paths) / `inspect` → `LocalKey` (format, type, fingerprint, comment, passphrase, permission warning), `detect` / `load` (OpenSSH, PPK v2 / v3 incl. Argon2id / AES, PKCS#1, SEC1, PKCS#8 plain / encrypted, DER, PKCS#12, JWK, OpenPGP armoured / binary via `pgp` (#107)), `convert(Target)` incl. public-only, `unsupported` per key type, `generate` (ssh-keygen into a private folder, `protect` with the passphrase, move into place, never overwrite), `convert_file`; own RSA conversion (`to_rsa`: ssh-key 0.6.7's passes `p` twice); live checks `TELEPAD_TEST_KEYGEN`, `TELEPAD_TEST_PPK_DIR` (also writes `.asc` samples for GnuPG) / `TELEPAD_TEST_PUTTYGEN` / `TELEPAD_TEST_GPG` |
@@ -333,8 +334,8 @@ in `update()` with a test → run the effect in `telepad-runtime` → draw/emit 
 - Host values are passed to processes as separate arguments, never through a shell string.
 - SSH: `BatchMode=yes` (never prompts), `StrictHostKeyChecking=accept-new`
   (trust on first use; changed keys still rejected).
-- Self-update downloads only from `https://github.com/<repo>/releases/download/`, verifies the
-  SHA-256 before anything is replaced, and never touches `telepad.db`, `preference.db`, `history.db`, `update.db`, `security_rules.toml`, `config` or `.env`.
+- Self-update downloads only from `https://github.com/<repo>/releases/download/`, verifies the signature
+  of `SHA256SUMS` (#316, `telepad-domain/src/release_sign.rs`; public keys in `src/keys/`) and the SHA-256 before anything is replaced, and never touches `telepad.db`, `preference.db`, `history.db`, `update.db`, `security_rules.toml`, `config` or `.env`.
 - UI text may use any character (the system's fonts fill in); icons only from `icons.rs` (Phosphor).
 - Test data uses documentation addresses (`192.0.2.0/24`, `198.51.100.0/24`) and made-up
   host names — never real inventory.
@@ -410,7 +411,8 @@ Bump `version` in `Cargo.toml`, add a `CHANGE_HISTORY.md` entry, commit, push, t
 push tag `v<version>`. `.github/workflows/release.yml` builds `telepad-<version>-<os>-<arch>.zip`
 for windows-x86_64, linux-x86_64, linux-aarch64, macos-aarch64 and macos-x86_64
 (`scripts/package-windows.ps1`, `scripts/package-unix.sh`), checks each, and publishes them
-all with `.sha256` files in one release. Zip names must match `update::asset_name`; on Unix
+all with `.sha256` files and `SHA256SUMS` in one **draft** release, which the owner signs and publishes with
+`pwsh scripts/sign-release.ps1 <version>` (#316; their passphrase: never run by an agent, never a key in the repo or GitHub). Zip names must match `update::asset_name`; on Unix
 the updater sets the execute bit on `telepad-check` (`platform::make_executable`).
 
 ## Tracked Issues

@@ -86,8 +86,17 @@ Only the latest release is supported.
   a **changed** host key is rejected, as with plain ssh.
 - Host fields are validated before they are saved, because the database is rendered
   into an ssh config; values are passed to ssh as separate arguments, never through a shell.
-- Updates are downloaded only from this repository's GitHub release downloads and
-  checked against the published SHA-256 before anything is replaced.
+- **Updates** are downloaded only from this repository's GitHub release downloads. Each release has a
+  list of its files' SHA-256 (`SHA256SUMS`) signed by the maintainer (`SHA256SUMS.minisig`, #316). The
+  updater checks that signature against the two public keys built into Telepad and the download against
+  the list before anything is replaced; without a valid signature it installs nothing and says why. The
+  private keys are kept by the maintainer with a passphrase, never in the repository or on GitHub, so
+  somebody who can change the release page cannot make an update that Telepad installs. The signature
+  covers what GitHub built: the maintainer signs the finished files and does not build them again.
+  Versions before the first signed release check only the SHA-256.
+- To check a download by hand, with [minisign](https://jedisct1.github.io/minisign/) and
+  `release.pub` from `crates/telepad-domain/src/keys/`:
+  `minisign -V -p release.pub -m SHA256SUMS`, then `sha256sum --ignore-missing -c SHA256SUMS`.
 - Telepad stores no SSH passwords or keys: it uses the OpenSSH client and the key files
   your ssh config already names (database passwords: see above). `telepad.db` holds host names, addresses, users and
   key *paths*, so treat it like an ssh config and do not share it.

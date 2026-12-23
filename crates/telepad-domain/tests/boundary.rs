@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-const NOT_IN_CODE: [&str; 10] = [
+const NOT_IN_CODE: [&str; 11] = [
     "std::fs",
     "std::process",
     "std::net::Tcp",
@@ -14,12 +14,14 @@ const NOT_IN_CODE: [&str; 10] = [
     ".canonicalize()",
     ".exists()",
     "current_dir()",
+    "from_file(", // minisign-verify can read files
 ];
 
 /// The libraries the two crates may name; all of them only compute.
-const LIBRARIES: [&str; 9] = [
+const LIBRARIES: [&str; 10] = [
     "telepad-domain",
     "encoding_rs",
+    "minisign-verify",
     "regex",
     "semver",
     "serde",
