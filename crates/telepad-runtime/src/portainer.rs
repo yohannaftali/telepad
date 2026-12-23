@@ -71,24 +71,31 @@ impl Runtime {
                     .map_err(|e| e.to_string());
                 // The token moves in the password store off the UI thread (#299).
                 let v = self.vault.clone();
-                self.background(move || {
-                    let r = saved.and_then(|()| {
-                        let renamed = old.as_deref().filter(|o| !o.eq_ignore_ascii_case(&p.name));
-                        vault::move_token(&*v, &p.name, token.as_ref(), renamed)
-                            .map_err(|e| format!("Saved, but the token was not stored: {e}"))
-                    });
-                    Msg::Portainer(PtMsg::Saved(r))
-                });
+                self.background(
+                    |e| Msg::Portainer(PtMsg::Saved(Err(e))),
+                    move || {
+                        let r = saved.and_then(|()| {
+                            let renamed =
+                                old.as_deref().filter(|o| !o.eq_ignore_ascii_case(&p.name));
+                            vault::move_token(&*v, &p.name, token.as_ref(), renamed)
+                                .map_err(|e| format!("Saved, but the token was not stored: {e}"))
+                        });
+                        Msg::Portainer(PtMsg::Saved(r))
+                    },
+                );
                 None
             }
             PtEffect::Delete(name) => {
                 let ws = self.ws.as_mut()?;
                 let removed = ws.store.delete_portainer(&name).map_err(|e| e.to_string());
                 let v = self.vault.clone();
-                self.background(move || {
-                    let r = removed.and_then(|()| v.token_forget(&name));
-                    Msg::Portainer(PtMsg::Saved(r))
-                });
+                self.background(
+                    |e| Msg::Portainer(PtMsg::Saved(Err(e))),
+                    move || {
+                        let r = removed.and_then(|()| v.token_forget(&name));
+                        Msg::Portainer(PtMsg::Saved(r))
+                    },
+                );
                 None
             }
             PtEffect::PickEnvFile { editor } => {
@@ -127,17 +134,26 @@ impl Runtime {
             PtEffect::Read { p, host, accept } => {
                 let s = self.ssh.clone()?;
                 let v = self.vault.clone();
-                self.background(move || {
-                    let result = match v.token_load(&p.name) {
-                        Ok(Some(t)) => pc::read(&s, &host, &p, &t, accept.as_deref()),
-                        Ok(None) => Err(pc::ReadError::NoToken),
-                        Err(e) => Err(pc::ReadError::Other(format!("password store: {e}"))),
-                    };
-                    Msg::Portainer(PtMsg::Read {
-                        name: p.name,
-                        result: Box::new(result),
-                    })
-                });
+                let name = p.name.clone();
+                self.background(
+                    |e| {
+                        Msg::Portainer(PtMsg::Read {
+                            name,
+                            result: Box::new(Err(pc::ReadError::Other(e))),
+                        })
+                    },
+                    move || {
+                        let result = match v.token_load(&p.name) {
+                            Ok(Some(t)) => pc::read(&s, &host, &p, &t, accept.as_deref()),
+                            Ok(None) => Err(pc::ReadError::NoToken),
+                            Err(e) => Err(pc::ReadError::Other(format!("password store: {e}"))),
+                        };
+                        Msg::Portainer(PtMsg::Read {
+                            name: p.name,
+                            result: Box::new(result),
+                        })
+                    },
+                );
                 None
             }
             PtEffect::Containers {
@@ -148,12 +164,20 @@ impl Runtime {
             } => {
                 let s = self.ssh.clone()?;
                 let v = self.vault.clone();
-                self.background(move || {
-                    let result = token_conn(&*v, &s, &host, &p)
-                        .and_then(|c| c.stack_containers(&stack))
-                        .map_err(|e| e.to_string());
-                    Msg::Portainer(PtMsg::StackContainers { editor, result })
-                });
+                self.background(
+                    move |e| {
+                        Msg::Portainer(PtMsg::StackContainers {
+                            editor,
+                            result: Err(e),
+                        })
+                    },
+                    move || {
+                        let result = token_conn(&*v, &s, &host, &p)
+                            .and_then(|c| c.stack_containers(&stack))
+                            .map_err(|e| e.to_string());
+                        Msg::Portainer(PtMsg::StackContainers { editor, result })
+                    },
+                );
                 None
             }
             PtEffect::LoadStack {
@@ -164,13 +188,21 @@ impl Runtime {
             } => {
                 let s = self.ssh.clone()?;
                 let v = self.vault.clone();
-                self.background(move || {
-                    let result = token_conn(&*v, &s, &host, &p).and_then(|c| c.stack(stack));
-                    Msg::Portainer(PtMsg::StackLoaded {
-                        editor,
-                        result: Box::new(result),
-                    })
-                });
+                self.background(
+                    move |e| {
+                        Msg::Portainer(PtMsg::StackLoaded {
+                            editor,
+                            result: Box::new(Err(pc::ReadError::Other(e))),
+                        })
+                    },
+                    move || {
+                        let result = token_conn(&*v, &s, &host, &p).and_then(|c| c.stack(stack));
+                        Msg::Portainer(PtMsg::StackLoaded {
+                            editor,
+                            result: Box::new(result),
+                        })
+                    },
+                );
                 None
             }
             PtEffect::Act {
@@ -183,28 +215,41 @@ impl Runtime {
                 let s = self.ssh.clone()?;
                 let v = self.vault.clone();
                 let log = self.history.as_ref().map(|(tx, _)| tx.clone());
-                self.background(move || {
-                    let started = std::time::Instant::now();
-                    let result = token_conn(&*v, &s, &host, &p)
-                        .and_then(|c| c.act(&act))
-                        .map_err(|e| e.to_string());
-                    let (method, path) = act.request();
-                    log_portainer(
-                        &log,
-                        &p,
-                        &title,
-                        &format!("{method} {}", path_only(&path)),
-                        &result,
-                        started,
-                    );
-                    Msg::Portainer(PtMsg::Acted {
-                        portainer: p.name,
-                        origin,
-                        act,
-                        title,
-                        result,
-                    })
-                });
+                let (name, act2, title2, origin2) =
+                    (p.name.clone(), act.clone(), title.clone(), origin);
+                self.background(
+                    move |e| {
+                        Msg::Portainer(PtMsg::Acted {
+                            portainer: name,
+                            origin: origin2,
+                            act: act2,
+                            title: title2,
+                            result: Err(e),
+                        })
+                    },
+                    move || {
+                        let started = std::time::Instant::now();
+                        let result = token_conn(&*v, &s, &host, &p)
+                            .and_then(|c| c.act(&act))
+                            .map_err(|e| e.to_string());
+                        let (method, path) = act.request();
+                        log_portainer(
+                            &log,
+                            &p,
+                            &title,
+                            &format!("{method} {}", path_only(&path)),
+                            &result,
+                            started,
+                        );
+                        Msg::Portainer(PtMsg::Acted {
+                            portainer: p.name,
+                            origin,
+                            act,
+                            title,
+                            result,
+                        })
+                    },
+                );
                 None
             }
             PtEffect::Update {
@@ -218,50 +263,61 @@ impl Runtime {
                 let s = self.ssh.clone()?;
                 let v = self.vault.clone();
                 let log = self.history.as_ref().map(|(tx, _)| tx.clone());
-                self.background(move || {
-                    let started = std::time::Instant::now();
-                    let result =
-                        token_conn(&*v, &s, &host, &p).and_then(|c| c.update_stack(&upd, expect));
-                    // A stack changed meanwhile sent nothing: not logged.
-                    if !matches!(result, Err(pc::ReadError::Changed)) {
-                        let r = result.clone().map_err(|e| e.to_string());
-                        let title = format!(
-                            "Update stack {} (environment {}{}{})",
-                            upd.id,
-                            upd.env,
-                            if upd.repull { ", re-pull" } else { "" },
-                            if upd.prune { ", prune" } else { "" }
-                        );
-                        log_portainer(&log, &p, &title, &summary, &r, started);
-                    }
-                    Msg::Portainer(PtMsg::StackUpdated { editor, result })
-                });
+                self.background(
+                    move |e| {
+                        Msg::Portainer(PtMsg::StackUpdated {
+                            editor,
+                            result: Err(pc::ReadError::Other(e)),
+                        })
+                    },
+                    move || {
+                        let started = std::time::Instant::now();
+                        let result = token_conn(&*v, &s, &host, &p)
+                            .and_then(|c| c.update_stack(&upd, expect));
+                        // A stack changed meanwhile sent nothing: not logged.
+                        if !matches!(result, Err(pc::ReadError::Changed)) {
+                            let r = result.clone().map_err(|e| e.to_string());
+                            let title = format!(
+                                "Update stack {} (environment {}{}{})",
+                                upd.id,
+                                upd.env,
+                                if upd.repull { ", re-pull" } else { "" },
+                                if upd.prune { ", prune" } else { "" }
+                            );
+                            log_portainer(&log, &p, &title, &summary, &r, started);
+                        }
+                        Msg::Portainer(PtMsg::StackUpdated { editor, result })
+                    },
+                );
                 None
             }
             PtEffect::Test { p, host, token } => {
                 let s = self.ssh.clone()?;
                 let v = self.vault.clone();
-                self.background(move || {
-                    let token = match token {
-                        Some(t) => Ok(Some(t)),
-                        None => v.token_load(&p.name),
-                    };
-                    let r = match token {
-                        Ok(Some(t)) => match pc::read(&s, &host, &p, &t, None) {
-                            Ok((snap, _)) => Ok(format!(
-                                "Portainer {} · {} environment(s) · {} stack(s)",
-                                snap.version,
-                                snap.environments.len(),
-                                snap.stacks.len()
-                            )),
-                            // A changed certificate is the saved one's business: the test only asks whether it answers.
-                            Err(e) => Err(e.to_string()),
-                        },
-                        Ok(None) => Err(pc::ReadError::NoToken.to_string()),
-                        Err(e) => Err(format!("password store: {e}")),
-                    };
-                    Msg::Portainer(PtMsg::Tested(r))
-                });
+                self.background(
+                    |e| Msg::Portainer(PtMsg::Tested(Err(e))),
+                    move || {
+                        let token = match token {
+                            Some(t) => Ok(Some(t)),
+                            None => v.token_load(&p.name),
+                        };
+                        let r = match token {
+                            Ok(Some(t)) => match pc::read(&s, &host, &p, &t, None) {
+                                Ok((snap, _)) => Ok(format!(
+                                    "Portainer {} · {} environment(s) · {} stack(s)",
+                                    snap.version,
+                                    snap.environments.len(),
+                                    snap.stacks.len()
+                                )),
+                                // A changed certificate is the saved one's business: the test only asks whether it answers.
+                                Err(e) => Err(e.to_string()),
+                            },
+                            Ok(None) => Err(pc::ReadError::NoToken.to_string()),
+                            Err(e) => Err(format!("password store: {e}")),
+                        };
+                        Msg::Portainer(PtMsg::Tested(r))
+                    },
+                );
                 None
             }
         }

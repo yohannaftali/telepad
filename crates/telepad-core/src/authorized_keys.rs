@@ -8,6 +8,7 @@ pub use telepad_domain::authorized_keys::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
+use crate::caught;
 use crate::collector::{SshSettings, explain_ssh_error, run_script};
 use crate::config::{Access, HostEntry};
 
@@ -92,7 +93,8 @@ pub fn apply_all(
         for _ in 0..workers.clamp(1, hosts.len().max(1)) {
             s.spawn(|| {
                 while let Some(h) = hosts.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    done(h.alias.to_string(), apply(settings, h, action, key, group));
+                    let r = caught(|| Ok(apply(settings, h, action, key, group)));
+                    done(h.alias.to_string(), r.unwrap_or_else(KeyOutcome::Failed));
                 }
             });
         }
@@ -129,7 +131,7 @@ pub fn list_all(
         for _ in 0..workers.clamp(1, hosts.len().max(1)) {
             s.spawn(|| {
                 while let Some(h) = hosts.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    done(h.alias.to_string(), list(settings, h));
+                    done(h.alias.to_string(), caught(|| list(settings, h)));
                 }
             });
         }

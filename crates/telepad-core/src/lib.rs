@@ -1,4 +1,5 @@
 pub mod authorized_keys;
+mod caught;
 pub mod cluster;
 pub mod collector;
 pub mod config;
@@ -22,6 +23,7 @@ pub mod strategy;
 pub mod table_export;
 pub mod update;
 
+pub use caught::{caught, panic_text};
 pub use telepad_domain::{certs, eol, gpu, macos, model, rdp, seclog, secret};
 
 use std::path::{Path, PathBuf};

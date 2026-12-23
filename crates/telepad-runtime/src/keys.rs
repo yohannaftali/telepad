@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
-use std::thread;
 
 use telepad_app::Msg;
 use telepad_core::collector::{self};
@@ -24,25 +23,36 @@ impl Runtime {
         match e {
             MkEffect::Scan { extra } => {
                 let (tx, win) = (self.tx.clone(), self.win.clone());
-                thread::spawn(move || {
-                    let dir = telepad_core::expand_home("~/.ssh");
-                    let paths: Vec<std::path::PathBuf> = extra
-                        .iter()
-                        .map(|f| telepad_core::expand_home(f.trim()))
-                        .collect();
-                    let keys = local_keys::scan(&dir, &paths);
-                    send(
-                        tx,
-                        win,
-                        MkMsg::Loaded {
-                            names: local_keys::file_names(&dir),
-                            used: local_keys::identities(&extra, &keys),
-                            dir,
-                            user_host: telepad_core::platform::user_at_host(),
-                            result: Ok(keys),
-                        },
-                    );
-                });
+                self.spawn(
+                    |e| {
+                        Msg::MyKeys(MkMsg::Loaded {
+                            dir: Default::default(),
+                            names: Default::default(),
+                            used: Default::default(),
+                            user_host: String::new(),
+                            result: Err(e),
+                        })
+                    },
+                    move || {
+                        let dir = telepad_core::expand_home("~/.ssh");
+                        let paths: Vec<std::path::PathBuf> = extra
+                            .iter()
+                            .map(|f| telepad_core::expand_home(f.trim()))
+                            .collect();
+                        let keys = local_keys::scan(&dir, &paths);
+                        send(
+                            tx,
+                            win,
+                            MkMsg::Loaded {
+                                names: local_keys::file_names(&dir),
+                                used: local_keys::identities(&extra, &keys),
+                                dir,
+                                user_host: telepad_core::platform::user_at_host(),
+                                result: Ok(keys),
+                            },
+                        );
+                    },
+                );
                 None
             }
             MkEffect::Generate {
@@ -52,18 +62,21 @@ impl Runtime {
                 pass,
             } => {
                 let (tx, win) = (self.tx.clone(), self.win.clone());
-                thread::spawn(move || {
-                    let r = match local_keys::check_new_path(&path) {
-                        Some(e) => Err(e),
-                        None => local_keys::generate(kind, &path, &comment, pass.expose()),
-                    };
-                    if let Ok((_, Some(w))) = &r {
-                        let _ = tx.send(Msg::Notice(format!(
-                            "Key created, but its permissions could not be narrowed: {w}"
-                        )));
-                    }
-                    send(tx, win, MkMsg::Generated(r.map(|(p, _)| p)));
-                });
+                self.spawn(
+                    |e| Msg::MyKeys(MkMsg::Generated(Err(e))),
+                    move || {
+                        let r = match local_keys::check_new_path(&path) {
+                            Some(e) => Err(e),
+                            None => local_keys::generate(kind, &path, &comment, pass.expose()),
+                        };
+                        if let Ok((_, Some(w))) = &r {
+                            let _ = tx.send(Msg::Notice(format!(
+                                "Key created, but its permissions could not be narrowed: {w}"
+                            )));
+                        }
+                        send(tx, win, MkMsg::Generated(r.map(|(p, _)| p)));
+                    },
+                );
                 None
             }
             MkEffect::Convert {
@@ -86,17 +99,20 @@ impl Runtime {
                     return Some(Msg::MyKeys(MkMsg::Converted(Err("Not saved".into()))));
                 };
                 let (tx, win) = (self.tx.clone(), self.win.clone());
-                thread::spawn(move || {
-                    let r = local_keys::convert_file(
-                        &source,
-                        pass_in.expose(),
-                        target,
-                        pass_out.expose(),
-                        &dest,
-                        &user_id,
-                    );
-                    send(tx, win, MkMsg::Converted(r));
-                });
+                self.spawn(
+                    |e| Msg::MyKeys(MkMsg::Converted(Err(e))),
+                    move || {
+                        let r = local_keys::convert_file(
+                            &source,
+                            pass_in.expose(),
+                            target,
+                            pass_out.expose(),
+                            &dest,
+                            &user_id,
+                        );
+                        send(tx, win, MkMsg::Converted(r));
+                    },
+                );
                 None
             }
             MkEffect::PickImport { dir } => {
@@ -126,27 +142,43 @@ impl Runtime {
         match e {
             LgEffect::Read { id, host } => {
                 let s = self.ssh.clone()?;
-                self.background(move || {
-                    Msg::Logins(LgMsg::Loaded {
-                        id,
-                        result: Box::new(telepad_core::login_log::read(&s, &host)),
-                    })
-                });
+                self.background(
+                    move |e| {
+                        Msg::Logins(LgMsg::Loaded {
+                            id,
+                            result: Box::new(Err(e)),
+                        })
+                    },
+                    move || {
+                        Msg::Logins(LgMsg::Loaded {
+                            id,
+                            result: Box::new(telepad_core::login_log::read(&s, &host)),
+                        })
+                    },
+                );
                 None
             }
             LgEffect::ReadEvents { id, host, days } => {
                 let s = self.ssh.clone()?;
-                self.background(move || {
-                    Msg::Logins(LgMsg::EventsLoaded {
-                        id,
-                        result: Box::new(collector::run_security_job(
-                            &s,
-                            &host,
-                            "logs",
-                            &[format!("days|{days}")],
-                        )),
-                    })
-                });
+                self.background(
+                    move |e| {
+                        Msg::Logins(LgMsg::EventsLoaded {
+                            id,
+                            result: Box::new(Err(e)),
+                        })
+                    },
+                    move || {
+                        Msg::Logins(LgMsg::EventsLoaded {
+                            id,
+                            result: Box::new(collector::run_security_job(
+                                &s,
+                                &host,
+                                "logs",
+                                &[format!("days|{days}")],
+                            )),
+                        })
+                    },
+                );
                 None
             }
             LgEffect::Terminal { host, register } => {

@@ -2,6 +2,7 @@
 
 pub use telepad_domain::collector::*;
 
+use crate::caught;
 use crate::config::{Access, HostEntry};
 use crate::model::HostReport;
 use crate::{parse, platform};
@@ -9,6 +10,7 @@ use std::collections::{HashSet, VecDeque};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
@@ -315,14 +317,15 @@ fn run(
         }
         drop(stdin);
     });
-    let stdout = pipe_reader(child.stdout.take());
-    let stderr = pipe_reader(child.stderr.take());
+    let stdout = pipe_reader(child.stdout.take(), MAX_OUTPUT);
+    let stderr = pipe_reader(child.stderr.take(), MAX_OUTPUT);
 
     let deadline = Instant::now() + settings.total_timeout;
     let status = loop {
         match child.try_wait() {
             Ok(Some(s)) => break Some(s),
-            Ok(None) if Instant::now() >= deadline => {
+            // A reader that is done early hit the limit; ssh would wait.
+            Ok(None) if Instant::now() >= deadline || stdout.is_cut() || stderr.is_cut() => {
                 let _ = child.kill();
                 let _ = child.wait();
                 break None;
@@ -332,9 +335,18 @@ fn run(
         }
     };
     let _ = writer.join();
-    let out = stdout.join().unwrap_or_default();
-    let err = stderr.join().unwrap_or_default();
+    let (out, out_cut) = stdout.finish();
+    let (err, err_cut) = stderr.finish();
 
+    if out_cut || err_cut {
+        return Err(ReadError::new(
+            ReadErrorKind::TooMuch,
+            format!(
+                "the host printed more than {} MiB, reading was stopped",
+                MAX_OUTPUT >> 20
+            ),
+        ));
+    }
     let Some(status) = status else {
         return Err(ReadError::new(
             ReadErrorKind::TimedOut,
@@ -394,15 +406,45 @@ fn tcp_open(host: &str, port: u16, timeout: Duration) -> Result<(), String> {
     Err(last)
 }
 
-/// Everything a child process prints, read on a thread of its own.
-pub(crate) fn pipe_reader<R: Read + Send + 'static>(r: Option<R>) -> thread::JoinHandle<String> {
-    thread::spawn(move || {
+/// The most a host may print in one read (#315). A whole read of a busy host
+/// is well below 1 MiB, application scans a few.
+pub(crate) const MAX_OUTPUT: u64 = 64 << 20;
+
+/// Reads what a child process prints, on a thread of its own.
+pub(crate) struct PipeReader {
+    thread: thread::JoinHandle<String>,
+    cut: Arc<AtomicBool>,
+}
+
+/// Read `r` to its end, or stop after `limit` bytes.
+pub(crate) fn pipe_reader<R: Read + Send + 'static>(r: Option<R>, limit: u64) -> PipeReader {
+    let cut = Arc::new(AtomicBool::new(false));
+    let c = cut.clone();
+    let thread = thread::spawn(move || {
         let mut buf = Vec::new();
-        if let Some(mut r) = r {
+        if let Some(r) = r {
+            let mut r = r.take(limit.saturating_add(1));
             let _ = r.read_to_end(&mut buf);
+            if buf.len() as u64 > limit {
+                c.store(true, Ordering::Relaxed);
+                return String::new();
+            }
         }
         String::from_utf8_lossy(&buf).into_owned()
-    })
+    });
+    PipeReader { thread, cut }
+}
+
+impl PipeReader {
+    fn is_cut(&self) -> bool {
+        self.cut.load(Ordering::Relaxed)
+    }
+
+    /// The text, and whether there was more than the limit (then it is empty).
+    pub(crate) fn finish(self) -> (String, bool) {
+        let text = self.thread.join().unwrap_or_default();
+        (text, self.cut.load(Ordering::Relaxed))
+    }
 }
 
 /// The message of [`ssh_error`], for callers that only show it.
@@ -532,6 +574,16 @@ impl Collector {
     }
 }
 
+/// A panic while reading a host is an error of that host (#315); the worker
+/// goes on with the next one.
+fn guarded(scope: Scope, read: impl FnOnce() -> Outcome) -> Outcome {
+    caught(|| Ok::<_, String>(read())).unwrap_or_else(|e| Outcome {
+        result: Err(ReadError::other(e)),
+        scope,
+        reach: Reach::Unchecked,
+    })
+}
+
 fn worker(
     q: Arc<Queue>,
     s: Arc<SshSettings>,
@@ -557,7 +609,7 @@ fn worker(
         }
         notify();
         let t = Instant::now();
-        let o = collect(&s, &job.host, job.scope);
+        let o = guarded(job.scope, || collect(&s, &job.host, job.scope));
         if let Ok(mut f) = q.in_flight.lock() {
             f.remove(alias.as_str());
         }
@@ -580,6 +632,59 @@ fn worker(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_panic_is_an_error_of_that_host() {
+        let o = guarded(Scope::LIVE, || panic!("made up"));
+        let e = o.result.unwrap_err();
+        assert_eq!(e.kind, ReadErrorKind::Other);
+        assert!(e.text.ends_with("made up"), "{e}");
+    }
+
+    #[test]
+    fn output_is_read_up_to_the_limit() {
+        let read = |n: usize, limit| {
+            pipe_reader(Some(std::io::Cursor::new(vec![b'x'; n])), limit).finish()
+        };
+        assert_eq!(read(3, 3), ("xxx".into(), false));
+        assert_eq!(read(4, 3), (String::new(), true));
+        assert_eq!(read(4, u64::MAX).0.len(), 4);
+        // One that never ends.
+        let (t, cut) = pipe_reader(Some(std::io::repeat(b'x')), 1 << 20).finish();
+        assert!(t.is_empty() && cut);
+    }
+
+    /// The whole way (#315): a program that never stops printing is ended
+    /// long before the time limit, and says so.
+    #[test]
+    fn a_host_that_never_stops_printing_is_an_error() {
+        let dir = std::env::temp_dir().join(format!("telepad-flood-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let line = "x".repeat(4000);
+        let (name, text) = if cfg!(windows) {
+            let big = dir.join("big.txt");
+            std::fs::write(&big, format!("{line}\r\n").repeat(5000)).unwrap();
+            let big = big.display();
+            (
+                "ssh.cmd",
+                format!("@echo off\r\n:a\r\ntype \"{big}\"\r\ngoto a\r\n"),
+            )
+        } else {
+            ("ssh.sh", format!("#!/bin/sh\nexec yes {line}\n"))
+        };
+        let fake = dir.join(name);
+        std::fs::write(&fake, text).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let mut s = SshSettings::new(dir.join("config"));
+        s.ssh_program = fake;
+        let e = run(&s, &HostEntry::new("web-01".parse().unwrap()), "").unwrap_err();
+        assert_eq!(e.kind, ReadErrorKind::TooMuch, "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn proxied_hosts_are_not_checked_directly() {

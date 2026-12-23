@@ -709,6 +709,7 @@ search box has text, the handles are hidden and a hint above the table says what
   | *key refused* | the host did not accept the key, or ssh ignores a key file that other users can read |
   | *host key changed* | the host key is not the one in `known_hosts`: check that it is the right machine |
   | *no shell* | the login worked, but the account cannot run Telepad's script (no `sh`, a restricted account) |
+  | *too much output* | the host printed more than 64 MiB, far more than any real answer; Telepad stopped reading. Look at what its login prints (`.profile`, `.bashrc`) |
   | *read failed* | anything else, e.g. no common SSH algorithm with an old host |
 
   ![Down hosts in a narrow window: key refused and unreachable in the OS column](images/hosts-down.png)

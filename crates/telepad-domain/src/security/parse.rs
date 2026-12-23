@@ -397,7 +397,19 @@ pub fn parse_datetime(s: &str) -> Option<i64> {
     let t: String = t.chars().take(8).collect();
     let mut tp = t.split(':').map(|x| x.parse::<i64>().unwrap_or(0));
     let (h, mi, sec) = (tp.next()?, tp.next().unwrap_or(0), tp.next().unwrap_or(0));
-    Some(days_from_civil(y, mo, day) * 86_400 + h * 3600 + mi * 60 + sec)
+    unix_seconds((y, mo, day), (h, mi, sec))
+}
+
+/// A date and time as a host printed it → Unix seconds; `None` when it is no
+/// date (#315: numbers from a host can be anything).
+pub fn unix_seconds((y, mo, d): (i64, i64, i64), (h, mi, s): (i64, i64, i64)) -> Option<i64> {
+    let ok = (0..=9999).contains(&y)
+        && (1..=12).contains(&mo)
+        && (1..=31).contains(&d)
+        && (0..=24).contains(&h)
+        && (0..60).contains(&mi)
+        && (0..=60).contains(&s);
+    ok.then(|| days_from_civil(y, mo, d) * 86_400 + h * 3600 + mi * 60 + s)
 }
 
 /// Days since 1970-01-01 (proleptic Gregorian, H. Hinnant's algorithm).

@@ -82,8 +82,12 @@ impl Runtime {
                     }
                     let cancelled = hunt
                         .is_some_and(|id| cancel.lock().map(|c| c.contains(&id)).unwrap_or(false));
-                    let result = (!cancelled)
-                        .then(|| collector::run_security_job(&ssh, &host, job.mode(), &data));
+                    let result = (!cancelled).then(|| {
+                        // A panic must give the slot back (#315).
+                        telepad_core::caught(|| {
+                            collector::run_security_job(&ssh, &host, job.mode(), &data)
+                        })
+                    });
                     {
                         let (m, cv) = &*slots;
                         *m.lock().unwrap_or_else(|p| p.into_inner()) += 1;

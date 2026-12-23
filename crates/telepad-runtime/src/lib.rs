@@ -426,11 +426,19 @@ impl Runtime {
             // Windows Credential Manager, off the UI thread (#299).
             Effect::RdpCredCheck { address } => {
                 let v = self.vault.clone();
-                self.background(move || Msg::RdpCredState {
-                    saved: v.rdp_saved(&address),
-                    address,
-                    result: Ok(String::new()),
-                });
+                let a = address.clone();
+                self.background(
+                    |e| Msg::RdpCredState {
+                        saved: false,
+                        address: a,
+                        result: Err(e),
+                    },
+                    move || Msg::RdpCredState {
+                        saved: v.rdp_saved(&address),
+                        address,
+                        result: Ok(String::new()),
+                    },
+                );
                 None
             }
             Effect::RdpCredSave {
@@ -439,30 +447,46 @@ impl Runtime {
                 password,
             } => {
                 let v = self.vault.clone();
-                self.background(move || {
-                    let r = v
-                        .rdp_save(&address, &user, password.expose())
-                        .map(|()| format!("Saved in Windows Credential Manager for {user}"));
-                    Msg::RdpCredState {
-                        saved: v.rdp_saved(&address),
-                        address,
-                        result: r,
-                    }
-                });
+                let a = address.clone();
+                self.background(
+                    |e| Msg::RdpCredState {
+                        saved: false,
+                        address: a,
+                        result: Err(e),
+                    },
+                    move || {
+                        let r = v
+                            .rdp_save(&address, &user, password.expose())
+                            .map(|()| format!("Saved in Windows Credential Manager for {user}"));
+                        Msg::RdpCredState {
+                            saved: v.rdp_saved(&address),
+                            address,
+                            result: r,
+                        }
+                    },
+                );
                 None
             }
             Effect::RdpCredForget { address } => {
                 let v = self.vault.clone();
-                self.background(move || {
-                    let r = v
-                        .rdp_forget(&address)
-                        .map(|()| "Removed from Windows Credential Manager".to_string());
-                    Msg::RdpCredState {
-                        saved: v.rdp_saved(&address),
-                        address,
-                        result: r,
-                    }
-                });
+                let a = address.clone();
+                self.background(
+                    |e| Msg::RdpCredState {
+                        saved: false,
+                        address: a,
+                        result: Err(e),
+                    },
+                    move || {
+                        let r = v
+                            .rdp_forget(&address)
+                            .map(|()| "Removed from Windows Credential Manager".to_string());
+                        Msg::RdpCredState {
+                            saved: v.rdp_saved(&address),
+                            address,
+                            result: r,
+                        }
+                    },
+                );
                 None
             }
             Effect::PickRdpFile => {
@@ -525,7 +549,17 @@ impl Runtime {
             }
             Effect::FetchRunInfo(h, c) => {
                 let s = self.ssh.clone()?;
-                self.background(move || Msg::RunInfoLoaded(collector::fetch_run_info(&s, &h, &c)));
+                let container = c.name.clone();
+                self.background(
+                    |e| {
+                        Msg::RunInfoLoaded(telepad_core::docker_actions::RunInfo {
+                            container,
+                            error: Some(e),
+                            ..Default::default()
+                        })
+                    },
+                    move || Msg::RunInfoLoaded(collector::fetch_run_info(&s, &h, &c)),
+                );
                 None
             }
             Effect::CopySshCommand(h) => {
@@ -535,11 +569,17 @@ impl Runtime {
                 Some(Msg::Notice("SSH command copied to clipboard".into()))
             }
             Effect::CheckUpdate(cfg) => {
-                self.background(move || Msg::UpdateChecked(Updater::new(cfg).check()));
+                self.background(
+                    |e| Msg::UpdateChecked(Err(e)),
+                    move || Msg::UpdateChecked(Updater::new(cfg).check()),
+                );
                 None
             }
             Effect::InstallUpdate(check) => {
-                self.background(move || Msg::UpdateInstalled(update::install(&check)));
+                self.background(
+                    |e| Msg::UpdateInstalled(Err(e)),
+                    move || Msg::UpdateInstalled(update::install(&check)),
+                );
                 None
             }
             Effect::SaveUpdateConfig(cfg) => Some(Msg::UpdateSettingsSaved(
@@ -556,7 +596,10 @@ impl Runtime {
                 self.strategy_send(StrategyCmd::HostPaused(alias, paused))
             }
             Effect::Ping(hosts) => {
-                self.background(move || Msg::Pinged(ping_all(&hosts)));
+                self.background(
+                    |_| Msg::Pinged(Vec::new()),
+                    move || Msg::Pinged(ping_all(&hosts)),
+                );
                 None
             }
             Effect::SaveUiPrefs(p) => {
@@ -565,7 +608,7 @@ impl Runtime {
             Effect::ListKeys(hosts) => {
                 let s = self.ssh.clone()?;
                 let (tx, win) = (self.tx.clone(), self.win.clone());
-                thread::spawn(move || {
+                self.spawn(Msg::Notice, move || {
                     authorized_keys::list_all(&s, &hosts, WORKERS, |alias, result| {
                         let _ = tx.send(Msg::AkListed { alias, result });
                         win.repaint();
@@ -581,7 +624,7 @@ impl Runtime {
             } => {
                 let s = self.ssh.clone()?;
                 let (tx, win) = (self.tx.clone(), self.win.clone());
-                thread::spawn(move || {
+                self.spawn(Msg::Notice, move || {
                     authorized_keys::apply_all(
                         &s,
                         &hosts,
@@ -603,15 +646,22 @@ impl Runtime {
             Effect::Files(e) => self.run_files(e),
             Effect::Logins(e) => self.run_logins(e),
             Effect::CollectLocal { slow } => {
-                self.background(move || {
-                    let start = Instant::now();
-                    let result = telepad_core::local::collect(slow).map(Box::new);
-                    Msg::LocalCollected {
-                        result,
-                        elapsed: start.elapsed(),
+                self.background(
+                    move |e| Msg::LocalCollected {
+                        result: Err(e),
+                        elapsed: std::time::Duration::ZERO,
                         slow,
-                    }
-                });
+                    },
+                    move || {
+                        let start = Instant::now();
+                        let result = telepad_core::local::collect(slow).map(Box::new);
+                        Msg::LocalCollected {
+                            result,
+                            elapsed: start.elapsed(),
+                            slow,
+                        }
+                    },
+                );
                 None
             }
             Effect::OpenLocalTerminal => {
@@ -638,14 +688,17 @@ impl Runtime {
                     .add_filter(format.title(), &[format.ext()])
                     .save_file()?;
                 let fonts = self.win.pdf_fonts();
-                self.background(move || {
-                    let generated = format!("Telepad · {} UTC", history::format_utc(now));
-                    let refs: Vec<&[u8]> = fonts.iter().map(|f| f.as_ref()).collect();
-                    let r = te::render(&data, format, &refs, &generated)
-                        .and_then(|b| te::write(&path, &b))
-                        .map(|()| (data.rows.len(), path));
-                    Msg::Table(telepad_app::grid::TableMsg::Exported(r))
-                });
+                self.background(
+                    |e| Msg::Table(telepad_app::grid::TableMsg::Exported(Err(e))),
+                    move || {
+                        let generated = format!("Telepad · {} UTC", history::format_utc(now));
+                        let refs: Vec<&[u8]> = fonts.iter().map(|f| f.as_ref()).collect();
+                        let r = te::render(&data, format, &refs, &generated)
+                            .and_then(|b| te::write(&path, &b))
+                            .map(|()| (data.rows.len(), path));
+                        Msg::Table(telepad_app::grid::TableMsg::Exported(r))
+                    },
+                );
                 None
             }
             Effect::OpenUrl(url) => platform::open_url(&url).err().map(Msg::Notice),
@@ -691,11 +744,36 @@ impl Runtime {
         }
     }
 
-    fn background(&self, job: impl FnOnce() -> Msg + Send + 'static) {
+    /// Run `job` on a thread and send its answer; [`Self::spawn`] for `failed`.
+    fn background(
+        &self,
+        failed: impl FnOnce(String) -> Msg + Send + 'static,
+        job: impl FnOnce() -> Msg + Send + 'static,
+    ) {
         let (tx, win) = (self.tx.clone(), self.win.clone());
-        thread::spawn(move || {
+        self.spawn(failed, move || {
             let _ = tx.send(job());
             win.repaint();
+        });
+    }
+
+    /// Run `job`, which sends its answers itself, on a thread. When it panics,
+    /// `failed` makes the answer (#315): the error for whoever waits.
+    fn spawn(
+        &self,
+        failed: impl FnOnce(String) -> Msg + Send + 'static,
+        job: impl FnOnce() + Send + 'static,
+    ) {
+        let (tx, win) = (self.tx.clone(), self.win.clone());
+        thread::spawn(move || {
+            let r: Result<(), String> = telepad_core::caught(|| {
+                job();
+                Ok(())
+            });
+            if let Err(e) = r {
+                let _ = tx.send(failed(e));
+                win.repaint();
+            }
         });
     }
 }

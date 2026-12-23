@@ -395,27 +395,40 @@ impl Runtime {
                     .and_then(|ws| ws.store.db_profile(&key).ok().flatten());
                 let want = profile.as_ref().is_some_and(|p| p.save_password);
                 let v = self.vault.clone();
-                self.background(move || {
-                    let store = v.available();
-                    let saved_password =
-                        want && store.is_ok() && matches!(v.db_load(&key), Ok(Some(_)));
-                    Msg::Db(DbMsg::Loaded {
-                        id,
-                        profile,
-                        store,
-                        saved_password,
-                    })
-                });
+                self.background(
+                    move |e| {
+                        Msg::Db(DbMsg::Loaded {
+                            id,
+                            profile: None,
+                            store: Err(e),
+                            saved_password: false,
+                        })
+                    },
+                    move || {
+                        let store = v.available();
+                        let saved_password =
+                            want && store.is_ok() && matches!(v.db_load(&key), Ok(Some(_)));
+                        Msg::Db(DbMsg::Loaded {
+                            id,
+                            profile,
+                            store,
+                            saved_password,
+                        })
+                    },
+                );
                 if !target.container_id.is_empty()
                     && !host.is_local()
                     && let Some(s) = self.ssh.clone()
                 {
-                    self.background(move || {
-                        Msg::Db(DbMsg::EnvUser {
-                            id,
-                            user: detect::fetch_env_user(&s, &host, &target.container_id),
-                        })
-                    });
+                    self.background(
+                        move |_| Msg::Db(DbMsg::EnvUser { id, user: None }),
+                        move || {
+                            Msg::Db(DbMsg::EnvUser {
+                                id,
+                                user: detect::fetch_env_user(&s, &host, &target.container_id),
+                            })
+                        },
+                    );
                 }
                 None
             }
@@ -443,87 +456,95 @@ impl Runtime {
                     cancel(&old.cancel);
                 }
                 let (tx, win, v) = (self.tx.clone(), self.win.clone(), self.vault.clone());
-                thread::spawn(move || {
-                    let send = |m: Msg| {
-                        let _ = tx.send(m);
-                        win.repaint();
-                    };
-                    if use_saved_password {
-                        match v.db_load(&profile.key) {
-                            Ok(Some(p)) => login.password = p,
-                            Ok(None) => {}
-                            Err(e) => {
-                                send(Msg::Db(DbMsg::Connected {
-                                    id,
-                                    result: Err(format!("Cannot read the saved password: {e}")),
-                                }));
-                                return;
+                self.spawn(
+                    move |e| Msg::Db(DbMsg::Connected { id, result: Err(e) }),
+                    move || {
+                        let send = |m: Msg| {
+                            let _ = tx.send(m);
+                            win.repaint();
+                        };
+                        if use_saved_password {
+                            match v.db_load(&profile.key) {
+                                Ok(Some(p)) => login.password = p,
+                                Ok(None) => {}
+                                Err(e) => {
+                                    send(Msg::Db(DbMsg::Connected {
+                                        id,
+                                        result: Err(format!("Cannot read the saved password: {e}")),
+                                    }));
+                                    return;
+                                }
                             }
                         }
-                    }
-                    let password = login.password.clone();
-                    let (session, info) =
-                        match Session::connect(&ssh, &host, &target, login, profile.read_only) {
+                        let password = login.password.clone();
+                        let (session, info) = match Session::connect(
+                            &ssh,
+                            &host,
+                            &target,
+                            login,
+                            profile.read_only,
+                        ) {
                             Ok(v) => v,
                             Err(e) => {
                                 send(Msg::Db(DbMsg::Connected { id, result: Err(e) }));
                                 return;
                             }
                         };
-                    if profile.save_password {
-                        if !password.is_empty()
-                            && let Err(e) = v.db_save(&profile.key, &password)
-                        {
-                            send(Msg::Notice(format!("Password not saved: {e}")));
+                        if profile.save_password {
+                            if !password.is_empty()
+                                && let Err(e) = v.db_save(&profile.key, &password)
+                            {
+                                send(Msg::Notice(format!("Password not saved: {e}")));
+                            }
+                        } else {
+                            let _ = v.db_forget(&profile.key);
                         }
-                    } else {
-                        let _ = v.db_forget(&profile.key);
-                    }
-                    send(Msg::Db(DbMsg::Connected {
-                        id,
-                        result: Ok(info),
-                    }));
-                    let mut session = session.with_cancel_slot(slot);
-                    for job in inbox {
-                        stop.store(false, Ordering::Relaxed);
-                        // Exports, dumps and SQL files report their progress (#139, #244).
-                        let msg = match job {
-                            DbJob::Export { .. } => export_job(&mut session, id, job, &send),
-                            DbJob::Dump { spec, path } => {
-                                dump_job(&mut session, id, spec, path, &stop, &send)
-                            }
-                            DbJob::RunFile {
-                                database,
-                                schema,
-                                text,
-                                plan,
-                                opts,
-                            } => {
-                                let mut last = Instant::now();
-                                let result = telepad_core::db::restore::run(
-                                    &mut session,
-                                    (&database, &schema),
-                                    &text.0,
-                                    &plan,
+                        send(Msg::Db(DbMsg::Connected {
+                            id,
+                            result: Ok(info),
+                        }));
+                        let mut session = session.with_cancel_slot(slot);
+                        for job in inbox {
+                            stop.store(false, Ordering::Relaxed);
+                            // Exports, dumps and SQL files report their progress (#139, #244).
+                            let msg = match job {
+                                DbJob::Export { .. } => export_job(&mut session, id, job, &send),
+                                DbJob::Dump { spec, path } => {
+                                    dump_job(&mut session, id, spec, path, &stop, &send)
+                                }
+                                DbJob::RunFile {
+                                    database,
+                                    schema,
+                                    text,
+                                    plan,
                                     opts,
-                                    &mut |p| {
-                                        if last.elapsed() >= Duration::from_millis(150) {
-                                            last = Instant::now();
-                                            send(Msg::Db(DbMsg::RunFileProgress {
-                                                id,
-                                                progress: *p,
-                                            }));
-                                        }
-                                    },
-                                    &stop,
-                                );
-                                DbMsg::RunFileDone { id, result }
-                            }
-                            job => db_job(&mut session, id, job),
-                        };
-                        send(Msg::Db(msg));
-                    }
-                });
+                                } => {
+                                    let mut last = Instant::now();
+                                    let result = telepad_core::db::restore::run(
+                                        &mut session,
+                                        (&database, &schema),
+                                        &text.0,
+                                        &plan,
+                                        opts,
+                                        &mut |p| {
+                                            if last.elapsed() >= Duration::from_millis(150) {
+                                                last = Instant::now();
+                                                send(Msg::Db(DbMsg::RunFileProgress {
+                                                    id,
+                                                    progress: *p,
+                                                }));
+                                            }
+                                        },
+                                        &stop,
+                                    );
+                                    DbMsg::RunFileDone { id, result }
+                                }
+                                job => db_job(&mut session, id, job),
+                            };
+                            send(Msg::Db(msg));
+                        }
+                    },
+                );
                 None
             }
             DbEffect::Export { id, name, mut job } => {
@@ -561,26 +582,33 @@ impl Runtime {
                         result: Err(JobError::NoFile),
                     }));
                 };
-                self.background(move || {
-                    use telepad_core::db::{TableRef, io::Exporter};
-                    let t = TableRef {
-                        table: "query".into(),
-                        ..Default::default()
-                    };
-                    let result = Exporter::create(&path, engine, &t, &grid.columns, spec).and_then(
-                        |mut x| match x.rows(&grid.rows, &grid.columns) {
-                            Ok(()) => x.finish(),
-                            Err(e) => {
-                                x.abort();
-                                Err(e)
-                            }
-                        },
-                    );
-                    Msg::Db(DbMsg::Exported {
-                        id,
-                        result: result.map_err(JobError::Other),
-                    })
-                });
+                self.background(
+                    move |e| {
+                        Msg::Db(DbMsg::Exported {
+                            id,
+                            result: Err(JobError::Other(e)),
+                        })
+                    },
+                    move || {
+                        use telepad_core::db::{TableRef, io::Exporter};
+                        let t = TableRef {
+                            table: "query".into(),
+                            ..Default::default()
+                        };
+                        let result = Exporter::create(&path, engine, &t, &grid.columns, spec)
+                            .and_then(|mut x| match x.rows(&grid.rows, &grid.columns) {
+                                Ok(()) => x.finish(),
+                                Err(e) => {
+                                    x.abort();
+                                    Err(e)
+                                }
+                            });
+                        Msg::Db(DbMsg::Exported {
+                            id,
+                            result: result.map_err(JobError::Other),
+                        })
+                    },
+                );
                 None
             }
             DbEffect::PickImport {
@@ -603,41 +631,44 @@ impl Runtime {
                         .add_filter("All files", &["*"])
                         .pick_file()?,
                 };
-                self.background(move || {
-                    use telepad_core::db::compress::OpenError;
-                    let name = picked
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    let read = telepad_core::db::io::read_import(
-                        &picked,
-                        entry.as_deref(),
-                        engine,
-                        &table,
-                    );
-                    Msg::Db(match read {
-                        Err(OpenError::Choose(entries)) => DbMsg::ZipChoose {
-                            id,
-                            purpose: telepad_app::db_dump::ZipFor::Import,
-                            path: picked,
-                            entries,
-                        },
-                        Err(e) => DbMsg::ImportLoaded {
-                            id,
-                            result: Err(e.to_string()),
-                        },
-                        Ok(f) => {
-                            let name = match &entry {
-                                Some(e) => format!("{name} › {e}"),
-                                None => name,
-                            };
-                            DbMsg::ImportLoaded {
+                self.background(
+                    move |e| Msg::Db(DbMsg::ImportLoaded { id, result: Err(e) }),
+                    move || {
+                        use telepad_core::db::compress::OpenError;
+                        let name = picked
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        let read = telepad_core::db::io::read_import(
+                            &picked,
+                            entry.as_deref(),
+                            engine,
+                            &table,
+                        );
+                        Msg::Db(match read {
+                            Err(OpenError::Choose(entries)) => DbMsg::ZipChoose {
                                 id,
-                                result: Ok((name, f)),
+                                purpose: telepad_app::db_dump::ZipFor::Import,
+                                path: picked,
+                                entries,
+                            },
+                            Err(e) => DbMsg::ImportLoaded {
+                                id,
+                                result: Err(e.to_string()),
+                            },
+                            Ok(f) => {
+                                let name = match &entry {
+                                    Some(e) => format!("{name} › {e}"),
+                                    None => name,
+                                };
+                                DbMsg::ImportLoaded {
+                                    id,
+                                    result: Ok((name, f)),
+                                }
                             }
-                        }
-                    })
-                });
+                        })
+                    },
+                );
                 None
             }
             DbEffect::PickRunFile {
@@ -655,9 +686,18 @@ impl Runtime {
                         .add_filter("All files", &["*"])
                         .pick_file()?,
                 };
-                self.background(move || {
-                    Msg::Db(read_sql_file(id, engine, database, schema, picked, entry))
-                });
+                let (db2, schema2) = (database.clone(), schema.clone());
+                self.background(
+                    move |e| {
+                        Msg::Db(DbMsg::RunFileLoaded {
+                            id,
+                            database: db2,
+                            schema: schema2,
+                            result: Err(e),
+                        })
+                    },
+                    move || Msg::Db(read_sql_file(id, engine, database, schema, picked, entry)),
+                );
                 None
             }
             DbEffect::Job { id, job } => match self.db.get(&id) {
@@ -711,13 +751,16 @@ impl Runtime {
             DbEffect::Forget { id, key } => {
                 let removed = self.with_store(|s| s.delete_db_profile(&key));
                 let v = self.vault.clone();
-                self.background(move || {
-                    let result = removed.and_then(|()| match v.available() {
-                        Ok(()) => v.db_forget(&key),
-                        Err(_) => Ok(()),
-                    });
-                    Msg::Db(DbMsg::Forgotten { id, result })
-                });
+                self.background(
+                    move |e| Msg::Db(DbMsg::Forgotten { id, result: Err(e) }),
+                    move || {
+                        let result = removed.and_then(|()| match v.available() {
+                            Ok(()) => v.db_forget(&key),
+                            Err(_) => Ok(()),
+                        });
+                        Msg::Db(DbMsg::Forgotten { id, result })
+                    },
+                );
                 None
             }
         }

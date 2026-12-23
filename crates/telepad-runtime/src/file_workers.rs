@@ -142,31 +142,40 @@ impl ThumbWorker {
                     }
                 };
                 let local = item.side == Side::Local || host.is_local();
-                let made = (|| {
-                    let mut bytes = Vec::new();
-                    if local {
-                        use std::io::Read;
-                        std::fs::File::open(&item.path)
-                            .and_then(|f| f.take(view::thumb_limit(true)).read_to_end(&mut bytes))
-                            .ok()?;
-                    } else {
-                        if sftp.is_none() {
-                            sftp = Some(Sftp::connect(&ssh, &host).ok()?);
+                let made = telepad_core::caught(|| {
+                    Ok::<_, String>((|| {
+                        let mut bytes = Vec::new();
+                        if local {
+                            use std::io::Read;
+                            std::fs::File::open(&item.path)
+                                .and_then(|f| {
+                                    f.take(view::thumb_limit(true)).read_to_end(&mut bytes)
+                                })
+                                .ok()?;
+                        } else {
+                            if sftp.is_none() {
+                                sftp = Some(Sftp::connect(&ssh, &host).ok()?);
+                            }
+                            // A file that grew since it was listed stops here.
+                            let (stop, mut n) = (AtomicBool::new(false), 0);
+                            let c = sftp.as_mut()?;
+                            let r = c.download(&item.path, &mut bytes, &stop, &mut |x| {
+                                n += x;
+                                stop.store(n > view::thumb_limit(false), Ordering::Relaxed);
+                            });
+                            if r.is_err() {
+                                sftp = None;
+                                return None;
+                            }
                         }
-                        // A file that grew since it was listed stops here.
-                        let (stop, mut n) = (AtomicBool::new(false), 0);
-                        let c = sftp.as_mut()?;
-                        let r = c.download(&item.path, &mut bytes, &stop, &mut |x| {
-                            n += x;
-                            stop.store(n > view::thumb_limit(false), Ordering::Relaxed);
-                        });
-                        if r.is_err() {
-                            sftp = None;
-                            return None;
-                        }
-                    }
-                    view::thumb(&item.name, &bytes).ok().map(Arc::new)
-                })();
+                        view::thumb(&item.name, &bytes).ok().map(Arc::new)
+                    })())
+                });
+                // A panic: the connection may be half way through an answer.
+                let made = made.unwrap_or_else(|_| {
+                    sftp = None;
+                    None
+                });
                 let _ = tx.send(Msg::Files(FmMsg::Thumb {
                     id,
                     item,

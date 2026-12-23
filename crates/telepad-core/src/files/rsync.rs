@@ -184,8 +184,9 @@ fn run_until(
     platform::hide_console(&mut c);
     let _running = Running::start();
     let mut child = c.spawn().map_err(|e| format!("cannot start rsync: {e}"))?;
-    let out = pipe_reader(child.stdout.take());
-    let err = pipe_reader(child.stderr.take());
+    // This computer's own rsync: no limit, it would stop at a closed pipe.
+    let out = pipe_reader(child.stdout.take(), u64::MAX);
+    let err = pipe_reader(child.stderr.take(), u64::MAX);
     let status = loop {
         if cancel.load(Ordering::Relaxed) {
             platform::stop_process(&mut child);
@@ -200,11 +201,7 @@ fn run_until(
             }
         }
     };
-    Ok((
-        status,
-        out.join().unwrap_or_default(),
-        err.join().unwrap_or_default(),
-    ))
+    Ok((status, out.finish().0, err.finish().0))
 }
 
 #[cfg(test)]

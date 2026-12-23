@@ -296,7 +296,10 @@ pub fn parse_kube(lines: &[String]) -> (Option<Kube>, Option<String>) {
                 namespace: ns.to_string(),
                 name: name.to_string(),
                 phase: phase.to_string(),
-                restarts: restarts.split_whitespace().map(num).sum(),
+                restarts: restarts
+                    .split_whitespace()
+                    .map(num)
+                    .fold(0, |a, b| a.saturating_add(b)),
                 reason: reasons.split_whitespace().next().unwrap_or("").to_string(),
             }),
             ("pods", [n]) => k.pods_total = num(n),
