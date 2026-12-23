@@ -402,6 +402,7 @@ queries of a database window.
 | Language detection and the line lexer → `Tok` spans | `crates/telepad-domain/src/files/syntax.rs` (`Lang`, `Lang::detect`, `syntax::highlight`) |
 | Read / save with the `Stamp` check, `.telepad-part` + rename | `crates/telepad-core/src/files/edit.rs` |
 | Drawing: tabs, find bar, status bar, compare, dialogs | `crates/telepad-gui/src/text_editor.rs` (`Ed`) |
+| Formatted view of a text: Markdown → `Block`s with their source line | `crates/telepad-domain/src/files/markup.rs`; drawn by `crates/telepad-gui/src/markup.rs` |
 | Colour schemes, shortcut styles | `crates/telepad-gui/src/schemes.rs`, `keymap.rs` |
 
 **How the text is drawn.** The text area is gpui-kit's `EditorState` (cursor, selection, undo,
@@ -417,6 +418,14 @@ step to undo (`put`), cursor and scroll position stay.
 **Keys** (#205). `Ed::key` sees every key before GPUI's bindings and looks it up in the chosen style
 with `keymap::press`, which also follows sequences of two keys (Ctrl+X Ctrl+S). Commands on the text
 run as the area's own actions (`Undo`, `Paste`, …) or on the text with the helpers of `text.rs`.
+
+**Code, Preview, Side by side** (#327). `EdTab::view` (`EdMsg::SetView`; only languages with
+`markup::has_preview`) says what a tab shows. The blocks are made on a background thread once typing
+rests (`Ed::read_sheet`), and only the blocks that changed are measured again (`markup::unchanged` →
+`ListState::splice`). For linked scrolling every block knows its source line: `block_at` / `line_at`
+translate, `Ed::sheet_drawn` looks after each drawing which half moved, and only the half in use (mouse
+over it, or typing) takes the other one along, so they never chase each other. The file preview (#252)
+draws the same blocks, made by its worker thread.
 
 **Indentation** (#182) is `EdTab::indent` (detected on load with `Indent::detect`).
 `EdMsg::SetIndent` changes what Tab inserts; `EdMsg::ConvertIndent { tab, to, sel }` rewrites

@@ -2,6 +2,11 @@
 
 Newest first.
 
+## [2026-12-23] — feat(editor): Markdown files with Code, Preview and Side by side (#327)
+- Three views per tab, linked scrolling, a dragged divider, Ctrl+Shift+V; the preview includes unsaved text and is made off the window's thread.
+- The Markdown reader moved from `telepad-gui` to `telepad-domain` (`files/markup.rs`); the file preview uses the same blocks and draws only those on screen. Raw HTML no longer swallows the paragraph after it; tables have columns, struck-through text is struck.
+- Verified: domain, app and headless window tests; the real window on Windows at 200 % in light and dark, at the smallest window size, with the wheel over each half; typing in a 1 MB file 12.9 ms side by side, 13.4 ms in Code. Not verified by hand: 100 %, dragging the divider, a file of a remote host (same code as a local one).
+
 ## [2026-12-23] — feat(editor): LaTeX — colours for .tex files, formulas in the Markdown preview and a simplified preview
 - Issue #328 created on GitHub (depends on #327)
 - Scope: telepad-domain (syntax), telepad-gui (editor, preview)

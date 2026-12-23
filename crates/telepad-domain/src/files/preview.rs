@@ -1,5 +1,8 @@
 //! Previews (#252): which files have one, up to which size, and what is shown.
 
+use std::sync::Arc;
+
+use super::markup::Block;
 use super::syntax::Lang;
 use super::text;
 
@@ -96,7 +99,7 @@ pub enum Shown {
         part: bool,
     },
     Markdown {
-        text: String,
+        blocks: Arc<Vec<Block>>,
         part: bool,
     },
     Image {

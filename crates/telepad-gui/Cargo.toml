@@ -21,8 +21,6 @@ telepad-runtime.workspace = true
 gpui-kit.workspace = true
 async-channel.workspace = true
 image.workspace = true
-# Markdown in the file preview (#252): parsed only, drawn by Telepad.
-pulldown-cmark.workspace = true
 # Icons of menus: outlines of the icon font as SVG.
 ttf-parser.workspace = true
 

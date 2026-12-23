@@ -5,9 +5,10 @@
 pub use telepad_domain::files::preview::*;
 
 use std::io::Read;
+use std::sync::Arc;
 
 use super::syntax::Lang;
-use super::{Entry, text};
+use super::{Entry, markup, text};
 /// Pictures with more pixels are refused before they are decoded.
 pub const MAX_PIXELS: u64 = 80_000_000;
 /// The longest side of a picture as shown.
@@ -41,7 +42,9 @@ pub fn build(name: &str, bytes: &[u8], part: bool) -> Result<Shown, String> {
             })
         }
         Kind::Markdown => Ok(Shown::Markdown {
-            text: text::decode(bytes).map_err(|e| e.to_string())?.text,
+            blocks: Arc::new(markup::markdown(
+                &text::decode(bytes).map_err(|e| e.to_string())?.text,
+            )),
             part,
         }),
         Kind::Image => image(bytes, SHOW),
@@ -354,7 +357,7 @@ mod tests {
         assert_eq!((lang, charset.as_str()), (Lang::Shell, "UTF-8"));
         assert!(build("x.txt", b"\x00\x01\x02bin", false).is_err());
         let md = build("a.md", b"# Title", false).unwrap();
-        assert!(matches!(md, Shown::Markdown { text, part: false } if text == "# Title"));
+        assert!(matches!(md, Shown::Markdown { blocks, part: false } if blocks[0].text == "Title"));
     }
 
     #[test]

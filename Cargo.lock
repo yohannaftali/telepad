@@ -9184,6 +9184,7 @@ version = "0.11.3"
 dependencies = [
  "encoding_rs",
  "minisign-verify",
+ "pulldown-cmark",
  "regex",
  "semver",
  "serde",
@@ -9200,7 +9201,6 @@ dependencies = [
  "async-channel",
  "gpui-kit",
  "image",
- "pulldown-cmark",
  "telepad-app",
  "telepad-core",
  "telepad-runtime",

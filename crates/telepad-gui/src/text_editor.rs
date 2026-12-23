@@ -9,6 +9,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::base::input as base;
 use gpui_kit::base::input::{
@@ -24,13 +26,14 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use telepad_app::db::{DbId, DbMsg};
 use telepad_app::editor::{
-    Answer, Bar, EdDraft, EdMsg, EdTab, OpenMode, TabState, Unsaved, indent_allowed,
+    Answer, Bar, EdDraft, EdMsg, EdTab, EdView, OpenMode, TabState, Unsaved, indent_allowed,
 };
 use telepad_app::files::{FileSession, FmMsg, Side};
 use telepad_app::portainer::EditorId;
 use telepad_app::workspace::Win;
 use telepad_app::{Drafts, Model, Msg, State};
 use telepad_core::db::human_size;
+use telepad_core::files::markup::{self, Block, has_preview};
 use telepad_core::files::syntax::{self, Lang, Tok};
 use telepad_core::files::text::{self, Charset, FindOpts, Indent};
 use telepad_core::files::{compare, time_text};
@@ -38,17 +41,24 @@ use telepad_core::files::{compare, time_text};
 use crate::core::Core;
 use crate::icons::{self, label};
 use crate::keymap::{self, Cmd, Press, Stroke};
+use crate::markup::{Blocks, new_list, sheet, swap};
 use crate::menu::{self, Item};
 use crate::schemes::{self, Scheme};
 use crate::table::{Col, Table};
 use crate::theme::{HOVER, Ink, pal, palette};
 use crate::turn::Spinner;
-use crate::ui::{Act, Dialog, Framed, P, tool, wrap};
+use crate::ui::{Act, Dialog, Edge, Framed, P, tool, wrap};
 
 /// Larger texts are shown without colours (fast enough to type in).
 const COLOUR_LIMIT: usize = 2 * 1024 * 1024;
 /// More matches than this are found and counted, but not marked.
 const MARKS_MAX: usize = 5_000;
+/// The preview is made again when typing rests this long.
+const TYPING_RESTS: Duration = Duration::from_millis(200);
+/// Neither half of Side by side gets narrower (logical pixels).
+const HALF_MIN: f32 = 240.0;
+/// Width of the line between the halves ([`Edge`]).
+const EDGE: f32 = 5.0;
 
 /// The text an [`Ed`] works on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -143,6 +153,36 @@ fn place(s: &FileSession, side: Side) -> String {
         Side::Remote if !s.host.is_local() => s.host.alias.to_string(),
         _ => "this computer".into(),
     }
+}
+
+/// First source line on screen in the code and in the preview, and what
+/// scrolls the code (tests).
+#[cfg(test)]
+pub fn places(win: u64, cx: &App) -> (f64, f64) {
+    let ed = cx.global::<Eds>().0[&Kind::Files(win)].read(cx);
+    let t = ed.tab().expect("a tab");
+    let i = t.input.read(cx);
+    let h = i.line_height().map_or(1.0, |h| f64::from(f32::from(h)));
+    (-i.scroll_y_f64() / h, t.sheet.line())
+}
+
+/// Scrolls one half as the mouse does (tests).
+#[cfg(test)]
+pub fn scroll_half(win: u64, preview: bool, line: usize, cx: &mut App) {
+    let ed = cx.global::<Eds>().0[&Kind::Files(win)].clone();
+    ed.update(cx, |ed, cx| {
+        ed.on_sheet = preview;
+        let t = ed.tab().expect("a tab");
+        if preview {
+            t.sheet.go_to(line as f64);
+        } else {
+            t.input.update(cx, |i, cx| {
+                let h = i.line_height().map_or(1.0, |h| f64::from(f32::from(h)));
+                i.set_scroll_y_f64(-(line as f64) * h, cx);
+            });
+        }
+        cx.notify();
+    });
 }
 
 /// Every open editor. Kept outside the windows: one that is minimized or
@@ -340,7 +380,70 @@ struct Tab {
     /// was asked for by the other side.
     offset: f64,
     follows: bool,
+    /// Code, Preview or Side by side, as last drawn (#327).
+    view: EdView,
+    sheet: Sheet,
     _subs: [Subscription; 2],
+}
+
+/// The preview of a tab (#327).
+struct Sheet {
+    list: ListState,
+    blocks: Blocks,
+    /// The text version it shows, and the one being read.
+    shows: Option<u64>,
+    reads: Option<u64>,
+    /// Lines of the text it shows.
+    lines: usize,
+    /// Why there is no preview.
+    error: Option<String>,
+    /// Goes to the place of the code once it is there.
+    align: bool,
+    /// Where it was scrolled to when last drawn.
+    at: (usize, f32),
+    task: Option<Task<()>>,
+}
+
+impl Sheet {
+    fn new() -> Self {
+        Sheet {
+            list: new_list(),
+            blocks: Blocks::default(),
+            shows: None,
+            reads: None,
+            lines: 0,
+            error: None,
+            align: false,
+            at: (0, 0.0),
+            task: None,
+        }
+    }
+
+    fn top(&self) -> (usize, f32) {
+        let top = self.list.logical_scroll_top();
+        (top.item_ix, top.offset_in_item.into())
+    }
+
+    fn height(&self, block: usize) -> f32 {
+        let b = self.list.bounds_for_item(block);
+        b.map_or(0.0, |b| b.size.height.into())
+    }
+
+    /// The source line at the top, with its fraction.
+    fn line(&self) -> f64 {
+        let (i, y) = self.top();
+        let h = self.height(i);
+        let part = if h > 0.0 { y / h } else { 0.0 };
+        markup::line_at(&self.blocks, i, part, self.lines)
+    }
+
+    fn go_to(&self, line: f64) {
+        let (i, part) = markup::block_at(&self.blocks, line, self.lines);
+        self.list.scroll_to(ListOffset {
+            item_ix: i,
+            offset_in_item: px(self.height(i) * part),
+        });
+    }
 }
 
 /// Which dialog of the editor itself is open.
@@ -380,6 +483,12 @@ pub struct Ed {
     ask: Option<Ask>,
     search: String,
     compared: Option<(u64, u64)>,
+    /// Side by side (#327): the code's share of the width, the width there
+    /// is, and whether the mouse was last over the preview: the half in use
+    /// scrolls the other one.
+    share: f32,
+    room: f32,
+    on_sheet: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -453,6 +562,9 @@ impl Ed {
             ask: None,
             search: String::new(),
             compared: None,
+            share: 0.5,
+            room: 0.0,
+            on_sheet: false,
             _subs: subs,
         };
         ed.sync(window, cx);
@@ -494,10 +606,20 @@ impl Ed {
                 .get(&id)
                 .and_then(|d| d.editor.insert.clone());
         }
+        let views: Vec<(u64, EdView)> = match self.kind {
+            Kind::Files(id) => session(&s.model, id)
+                .into_iter()
+                .flat_map(|f| f.editor.tabs.iter().map(|t| (t.id, t.view)))
+                .collect(),
+            _ => Vec::new(),
+        };
         let front = s.model.ws.focused == Some(self.kind.win());
         self.tabs.retain(|id, _| news.iter().any(|n| n.0 == *id));
         for (id, lang, indent, text) in news {
             self.take(id, lang, indent, text, window, cx);
+        }
+        for (id, view) in views {
+            self.look(id, view, window, cx);
         }
         // Insert a file (#205): its text at the cursor.
         if let (Kind::Files(id), Some((tab, text))) = (self.kind, insert)
@@ -519,12 +641,329 @@ impl Ed {
             self.counted = None;
             // The tab that comes up takes the keyboard.
             if front
-                && let (Kind::Files(_), Some(t)) = (self.kind, self.tabs.get(&shown))
+                && matches!(self.kind, Kind::Files(_))
                 && (first || self.focus.contains_focused(window, cx))
             {
-                t.input.read(cx).focus_handle(cx).clone().focus(window, cx);
+                self.focus_page(window, cx);
             }
         }
+    }
+
+    /// The keyboard to the text, or to the page when only the preview shows.
+    fn focus_page(&self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.tab() {
+            Some(_) if !self.code_shown() => self.focus.focus(window, cx),
+            Some(t) => t.input.read(cx).focus_handle(cx).clone().focus(window, cx),
+            None => {}
+        }
+    }
+
+    // -------------------------------------------------------------- preview
+
+    /// A tab shows its code, its preview or both (#327).
+    fn look(&mut self, id: u64, view: EdView, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(t) = self.tabs.get_mut(&id) else {
+            return;
+        };
+        let was = std::mem::replace(&mut t.view, view);
+        if was != view {
+            t.sheet.align |= was == EdView::Code;
+            if id == self.shown {
+                if view == EdView::Preview {
+                    self.bar = Bar::None;
+                    self.mark = None;
+                }
+                // The text that had the keyboard may be off the page already.
+                let text = self
+                    .tab()
+                    .map(|t| t.input.read(cx).focus_handle(cx).clone());
+                if self.focus.contains_focused(window, cx)
+                    || text.is_some_and(|t| t.is_focused(window))
+                {
+                    self.focus_page(window, cx);
+                }
+            }
+        }
+        self.read_sheet(id, cx);
+    }
+
+    fn code_shown(&self) -> bool {
+        self.compared.is_some() || self.tab().is_none_or(|t| t.view != EdView::Preview)
+    }
+
+    /// Makes the preview of a tab again if its text is a newer one: away
+    /// from the window's thread, while typing only once it rests.
+    fn read_sheet(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(t) = self.tabs.get_mut(&id) else {
+            return;
+        };
+        let version = t.version;
+        if t.view == EdView::Code || t.sheet.reads == Some(version) {
+            return;
+        }
+        t.sheet.reads = Some(version);
+        let first = t.sheet.shows.is_none();
+        t.sheet.task = Some(cx.spawn(async move |me, cx| {
+            if !first {
+                cx.background_executor().timer(TYPING_RESTS).await;
+            }
+            let text = me.read_with(cx, |ed, _| ed.tabs.get(&id).map(|t| t.last.clone()));
+            let Ok(Some(text)) = text else { return };
+            let read = cx.background_executor().spawn(async move {
+                let blocks = telepad_core::caught(|| Ok(markup::markdown(&text)));
+                (blocks, text::line_count(&text))
+            });
+            let (blocks, lines) = read.await;
+            let _ = me.update(cx, |ed, cx| ed.show_sheet(id, version, blocks, lines, cx));
+        }));
+    }
+
+    fn show_sheet(
+        &mut self,
+        id: u64,
+        version: u64,
+        blocks: Result<Vec<Block>, String>,
+        lines: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(t) = self.tabs.get_mut(&id) else {
+            return;
+        };
+        let s = &mut t.sheet;
+        let blocks = match blocks {
+            Ok(b) => b,
+            Err(e) => {
+                (s.error, s.shows) = (Some(e), Some(version));
+                cx.notify();
+                return;
+            }
+        };
+        s.error = None;
+        swap(&s.list, &s.blocks, &blocks);
+        (s.blocks, s.lines, s.shows) = (Arc::new(blocks), lines, Some(version));
+        if std::mem::take(&mut s.align) {
+            self.scroll_sheet(id, cx);
+        }
+        cx.notify();
+    }
+
+    /// The preview goes to where the code is.
+    fn scroll_sheet(&self, id: u64, cx: &mut Context<Self>) {
+        let Some(t) = self.tabs.get(&id) else { return };
+        let i = t.input.read(cx);
+        if let Some(h) = i.line_height() {
+            let line = -i.scroll_y_f64() / f64::from(f32::from(h));
+            t.sheet.go_to(line);
+            cx.notify();
+        }
+    }
+
+    fn synced(&self, cx: &App) -> bool {
+        let Kind::Files(win) = self.kind else {
+            return false;
+        };
+        let d = self.core.read(cx).state.drafts.files.get(&win);
+        d.is_some_and(|d| !d.editor.no_sync_scroll)
+    }
+
+    /// Both halves were drawn: the one the user scrolled takes the other
+    /// one along.
+    fn sheet_drawn(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.moved(id, cx);
+        let leads = self.on_sheet && self.synced(cx);
+        let Some(t) = self.tabs.get_mut(&id) else {
+            return;
+        };
+        let at = t.sheet.top();
+        if std::mem::replace(&mut t.sheet.at, at) == at || !leads || t.view != EdView::Split {
+            return;
+        }
+        let line = t.sheet.line();
+        t.input.update(cx, |i, cx| {
+            if let Some(h) = i.line_height() {
+                i.set_scroll_y_f64(-line * f64::from(f32::from(h)), cx);
+            }
+        });
+    }
+
+    /// Keys that move a preview shown alone.
+    fn sheet_key(&self, key: &str, cx: &mut Context<Self>) -> bool {
+        let Some(t) = self.tab() else { return false };
+        let list = &t.sheet.list;
+        let page = list.viewport_bounds().size.height;
+        match key {
+            "up" => list.scroll_by(px(-40.)),
+            "down" => list.scroll_by(px(40.)),
+            "pageup" => list.scroll_by(-page * 0.9),
+            "pagedown" | "space" => list.scroll_by(page * 0.9),
+            "home" => list.scroll_to(ListOffset {
+                item_ix: 0,
+                offset_in_item: px(0.),
+            }),
+            "end" => list.scroll_to_end(),
+            _ => return false,
+        }
+        cx.notify();
+        true
+    }
+
+    /// The text of a tab in the view chosen for it.
+    fn halves(&self, p: &P<'_>, win: u64, t: &EdTab) -> Div {
+        let page = div().size_full().relative();
+        let mine = self.tabs.get(&t.id).filter(|_| t.state == TabState::Ready);
+        let Some(mine) = mine.filter(|_| t.view != EdView::Code) else {
+            return page.child(self.body(p, win, t));
+        };
+        let (me, id) = (self.me.clone(), t.id);
+        let drawn = canvas(
+            |_, _, _| {},
+            move |here, _, window, cx| {
+                // The wheel says which half is in use, even if the mouse did
+                // not move since the last key.
+                let ed = me.clone();
+                window.on_mouse_event(move |e: &ScrollEvent, phase, _, cx| {
+                    if phase.capture() {
+                        let on = here.contains(&e.position);
+                        let _ = ed.update(cx, |ed, _| ed.on_sheet = on);
+                    }
+                });
+                let me = me.clone();
+                cx.defer(move |cx| {
+                    let _ = me.update(cx, |ed, cx| ed.sheet_drawn(id, cx));
+                });
+            },
+        )
+        .absolute()
+        .inset_0();
+        let sheet = if let Some(e) = &mine.sheet.error {
+            p.danger(format!("No preview: {e}"))
+                .p_2()
+                .into_any_element()
+        } else if mine.sheet.shows.is_none() {
+            wrap()
+                .p_2()
+                .child(Spinner::new())
+                .child("Making the preview…")
+                .into_any_element()
+        } else {
+            sheet(&self.core, &mine.sheet.list, &mine.sheet.blocks, p.cx)
+                .p_2()
+                .into_any_element()
+        };
+        let sheet = div().relative().size_full().child(sheet).child(drawn);
+        if t.view == EdView::Preview {
+            return page.child(sheet);
+        }
+        let me = self.me.clone();
+        let measure = canvas(
+            move |b, _, cx| {
+                let w: f32 = b.size.width.into();
+                let _ = me.update(cx, |ed, cx| {
+                    if (ed.room - w).abs() > 0.5 {
+                        ed.room = w;
+                        cx.notify();
+                    }
+                });
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
+        let Some(code_w) = code_width(self.share, self.room) else {
+            return page
+                .flex()
+                .flex_col()
+                .child(measure)
+                .child(p.note("Too narrow for both: only the code is shown."))
+                .child(div().flex_1().min_h_0().child(self.body(p, win, t)));
+        };
+        let over = |on: bool| {
+            let me = self.me.clone();
+            move |_: &MouseMoveEvent, _: &mut Window, cx: &mut App| {
+                let _ = me.update(cx, |ed, _| ed.on_sheet = on);
+            }
+        };
+        let me = self.me.clone();
+        let edge = Edge::new(
+            "halves-edge",
+            false,
+            code_w,
+            HALF_MIN..(self.room - HALF_MIN - EDGE).max(HALF_MIN),
+            move |w, cx| {
+                let _ = me.update(cx, |ed, cx| {
+                    ed.share = w / ed.room.max(1.0);
+                    cx.notify();
+                });
+            },
+        )
+        .before();
+        page.flex()
+            .child(measure)
+            .child(
+                div()
+                    .id("code-half")
+                    .flex_none()
+                    .w(px(code_w))
+                    .h_full()
+                    .on_mouse_move(over(false))
+                    .child(self.body(p, win, t)),
+            )
+            .child(edge)
+            .child(
+                div()
+                    .id("preview-half")
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .on_mouse_move(over(true))
+                    .child(sheet),
+            )
+    }
+
+    /// Code, Preview, Side by side: three buttons as one.
+    fn view_switch(&self, p: &P<'_>, win: u64, t: &EdTab) -> Div {
+        let keys = keymap::keys_of(self.profile(p.cx), Cmd::Preview);
+        let one = |id, glyph, name: &str, view: EdView, tip: String| {
+            Button::new(id)
+                .map(|b| {
+                    if t.view == view {
+                        b.primary()
+                    } else {
+                        b.ghost()
+                    }
+                })
+                .small()
+                .accessibility_label(format!("View: {name}"))
+                .child(label(glyph, name.to_string()))
+                .tooltip(tip)
+                .selected(t.view == view)
+                .on_click(p.send(ed_msg(win, EdMsg::SetView(t.id, view))))
+        };
+        div()
+            .flex()
+            .flex_none()
+            .framed(4., p.cx.theme())
+            .child(one(
+                "view-code",
+                icons::CODE,
+                "Code",
+                EdView::Code,
+                format!("The text of the file ({keys})"),
+            ))
+            .child(one(
+                "view-preview",
+                icons::EYE,
+                "Preview",
+                EdView::Preview,
+                format!("Formatted, with changes not saved yet ({keys}); links are not opened"),
+            ))
+            .child(one(
+                "view-split",
+                icons::COLUMNS,
+                "Side by side",
+                EdView::Split,
+                "Code on the left, preview on the right".into(),
+            ))
     }
 
     /// One tab as the model has it now; `text` when it changed elsewhere.
@@ -587,6 +1026,8 @@ impl Ed {
                 seen: (0..0, 0),
                 offset: 0.0,
                 follows: false,
+                view: EdView::Code,
+                sheet: Sheet::new(),
                 _subs: subs,
             },
         );
@@ -603,6 +1044,7 @@ impl Ed {
         }
         t.last = text.clone();
         t.version += 1;
+        self.read_sheet(id, cx);
         let kind = self.kind;
         self.core.update(cx, |c, cx| {
             kind.set(&mut c.state.drafts, id, text);
@@ -632,11 +1074,16 @@ impl Ed {
         }
         if t.seen != (sel.clone(), cursor) {
             t.seen = (sel, cursor);
+            self.on_sheet = false;
             cx.notify();
         }
         if (y - t.offset).abs() > 0.5 {
             t.offset = y;
-            if !std::mem::take(&mut t.follows) {
+            if t.view == EdView::Split && self.compared.is_none() {
+                if !self.on_sheet && self.synced(cx) {
+                    self.scroll_sheet(id, cx);
+                }
+            } else if !std::mem::take(&mut t.follows) {
                 self.lead(id, cx);
             }
         }
@@ -646,13 +1093,7 @@ impl Ed {
     /// matching line (#135).
     fn lead(&mut self, id: u64, cx: &mut Context<Self>) {
         let Some((a, b)) = self.compared else { return };
-        let Kind::Files(win) = self.kind else { return };
-        let drafts = &self.core.read(cx).state.drafts;
-        if drafts
-            .files
-            .get(&win)
-            .is_some_and(|d| d.editor.no_sync_scroll)
-        {
+        if !self.synced(cx) {
             return;
         }
         let (Some(l), Some(r)) = (self.tabs.get(&a), self.tabs.get(&b)) else {
@@ -718,8 +1159,17 @@ impl Ed {
         }
         let Some(t) = self.tab() else { return false };
         let input = t.input.clone();
-        let text = input.read(cx).focus_handle(cx).is_focused(window);
+        // A text behind its preview gets no keys.
+        let text = self.code_shown() && input.read(cx).focus_handle(cx).is_focused(window);
         let plain = !k.modifiers.modified();
+        if plain
+            && self.pending.is_empty()
+            && !self.code_shown()
+            && self.focus.is_focused(window)
+            && self.sheet_key(&k.key, cx)
+        {
+            return true;
+        }
         if k.key == "escape" && plain {
             if !self.pending.is_empty() {
                 self.pending.clear();
@@ -762,6 +1212,7 @@ impl Ed {
         let p = self.profile(cx);
         let waited = !self.pending.is_empty();
         match keymap::press(p, &mut self.pending, Stroke::of(k), text) {
+            Press::Run(Cmd::Preview) if !self.can_preview() => false,
             Press::Run(c) => {
                 self.run(c, window, cx);
                 cx.notify();
@@ -780,6 +1231,10 @@ impl Ed {
         }
     }
 
+    fn can_preview(&self) -> bool {
+        matches!(self.kind, Kind::Files(_)) && self.tab().is_some_and(|t| has_preview(t.lang))
+    }
+
     fn act(&self, a: Box<dyn Action>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(t) = self.tab() else { return };
         let handle = t.input.read(cx).focus_handle(cx).clone();
@@ -790,7 +1245,29 @@ impl Ed {
     /// Does what a shortcut, a button or a menu asks for.
     fn run(&mut self, c: Cmd, window: &mut Window, cx: &mut Context<Self>) {
         let shown = self.shown;
+        // What works on the text goes back to it first.
+        let on_code = matches!(
+            c,
+            Cmd::Find
+                | Cmd::Replace
+                | Cmd::FindNext
+                | Cmd::FindPrev
+                | Cmd::GotoLine
+                | Cmd::InsertFile
+        );
+        if on_code && !self.code_shown() {
+            self.look(shown, EdView::Code, window, cx);
+            self.send(EdMsg::SetView(shown, EdView::Code), cx);
+        }
         match c {
+            Cmd::Preview => {
+                let view = if self.code_shown() {
+                    EdView::Preview
+                } else {
+                    EdView::Code
+                };
+                self.send(EdMsg::SetView(shown, view), cx);
+            }
             Cmd::Save => self.send(EdMsg::Save(shown), cx),
             Cmd::SaveAs => self.send(EdMsg::ShowSaveAs, cx),
             Cmd::Open => self.send(EdMsg::ShowOpen, cx),
@@ -1561,14 +2038,26 @@ impl Ed {
         v.child(
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap_2()
                 .child(
                     div()
                         .flex_1()
-                        .min_w_0()
+                        .min_w(px(120.))
                         .child(p.mono(full).truncate().text_color(p.weak())),
                 )
+                .when(ready && t.view == EdView::Split, |v| {
+                    v.child(sync_box(
+                        p,
+                        s.id,
+                        d,
+                        "Scrolling one half moves the other one",
+                    ))
+                })
+                .when(ready && has_preview(t.lang), |v| {
+                    v.child(self.view_switch(p, s.id, t))
+                })
                 .child(
                     p.button("open", icons::FOLDER, "Open…")
                         .small()
@@ -1690,15 +2179,12 @@ impl Ed {
                         .child(p.color(c.danger, format!("{deleted} deleted")))
                 }
             })
-            .child(
-                Checkbox::new("sync-scroll")
-                    .label("Sync scroll")
-                    .tooltip("Scrolling one side scrolls the other to the matching line")
-                    .checked(!d.no_sync_scroll)
-                    .on_click(p.edit(move |d, on: &bool| {
-                        on_ed(d, id, |e| e.no_sync_scroll = !*on);
-                    })),
-            )
+            .child(sync_box(
+                p,
+                id,
+                d,
+                "Scrolling one side scrolls the other to the matching line",
+            ))
             .child(
                 p.button("end-compare", icons::X, "Close compare")
                     .small()
@@ -1983,7 +2469,7 @@ impl Render for Ed {
                         .flex()
                         .flex_col()
                         .child(self.head(&p, s, t, d))
-                        .child(div().flex_1().min_h_0().child(self.body(&p, id, t)))
+                        .child(div().flex_1().min_h_0().child(self.halves(&p, id, t)))
                         .child(self.status(&p, Some((t, d)))),
                 }
             }
@@ -2010,6 +2496,27 @@ impl Tab {
         self.input
             .update(cx, |i, cx| i.set_tab_size(tab_size(to), cx));
     }
+}
+
+/// Do the two halves scroll together (compare, Side by side)?
+fn sync_box(p: &P<'_>, id: u64, d: &EdDraft, tip: &'static str) -> Checkbox {
+    Checkbox::new("sync-scroll")
+        .label("Sync scroll")
+        .tooltip(tip)
+        .checked(!d.no_sync_scroll)
+        .on_click(p.edit(move |d, on: &bool| {
+            on_ed(d, id, |e| e.no_sync_scroll = !*on);
+        }))
+}
+
+/// Width of the code in Side by side with `room` for both (0 = not measured
+/// yet); `None`: too narrow for two halves.
+fn code_width(share: f32, room: f32) -> Option<f32> {
+    if room <= 0.0 {
+        return Some(HALF_MIN);
+    }
+    let most = room - EDGE - HALF_MIN;
+    (most >= HALF_MIN).then(|| (room * share).clamp(HALF_MIN, most))
 }
 
 fn tab_size(i: Indent) -> TabSize {
@@ -2573,7 +3080,15 @@ fn open(p: &P<'_>, s: &FileSession, d: &EdDraft) -> Option<Dialog> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Range, Tok, cover, follow, next_match};
+    use super::{HALF_MIN, Range, Tok, code_width, cover, follow, next_match};
+
+    #[test]
+    fn both_halves_keep_a_usable_width() {
+        assert_eq!(code_width(0.5, 1000.0), Some(500.0));
+        assert_eq!(code_width(0.01, 1000.0), Some(HALF_MIN));
+        assert_eq!(code_width(0.99, 1000.0), Some(1000.0 - 5.0 - HALF_MIN));
+        assert_eq!(code_width(0.5, 400.0), None, "one of them only");
+    }
 
     #[test]
     fn colours_cover_every_byte() {

@@ -16,6 +16,9 @@ pub(super) fn format(
         EdMsg::SetLang(tab, lang) => {
             if let Some(t) = e.tab_mut(tab) {
                 t.lang = lang;
+                if !has_preview(lang) {
+                    t.view = EdView::Code;
+                }
             }
         }
         EdMsg::SetIndent(tab, to) => {

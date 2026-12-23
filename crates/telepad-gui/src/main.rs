@@ -34,6 +34,7 @@ mod icons;
 mod keymap;
 mod keys;
 mod logins;
+mod markup;
 mod menu;
 mod mykeys;
 mod pages;

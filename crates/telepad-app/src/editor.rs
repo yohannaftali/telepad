@@ -11,6 +11,7 @@ mod tabs;
 use std::collections::HashMap;
 
 use telepad_domain::files::edit::{SaveError, Stamp};
+use telepad_domain::files::markup::has_preview;
 use telepad_domain::files::syntax::Lang;
 use telepad_domain::files::text::{
     self, Charset, Doc, FindOpts, Format, Indent, MAX_EDIT, convert_indent,
@@ -27,6 +28,16 @@ pub enum TabState {
     Ready,
     /// Could not be opened (binary, too big, not UTF-8, gone…).
     Failed(String),
+}
+
+/// What a tab shows of a text that has a formatted view (#327).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum EdView {
+    #[default]
+    Code,
+    Preview,
+    /// The code on the left, the preview on the right.
+    Split,
 }
 
 /// The file changed on disk since it was loaded: the question shown on Save.
@@ -47,6 +58,8 @@ pub struct EdTab {
     pub path: String,
     pub name: String,
     pub lang: Lang,
+    /// Always [`EdView::Code`] for a language without a preview.
+    pub view: EdView,
     /// What Tab inserts (#182): detected on load, changed from the status bar.
     pub indent: Indent,
     pub state: TabState,
@@ -82,6 +95,7 @@ impl EdTab {
             id,
             side,
             lang: Lang::detect(&path, ""),
+            view: EdView::Code,
             indent: Indent::default(),
             path,
             name,
@@ -278,6 +292,8 @@ pub enum EdMsg {
     /// The editor window's close button.
     CloseWindow,
     SetLang(TabId, Lang),
+    /// Code, Preview or Side by side (#327).
+    SetView(TabId, EdView),
     /// Indent using tabs / spaces of a size (#182): only what Tab inserts.
     SetIndent(TabId, Indent),
     /// Rewrite the indentation of the text (only the lines of `sel` when
@@ -338,6 +354,7 @@ pub(crate) fn update(
         | EdMsg::OpenPath { .. }
         | EdMsg::Loaded { .. }
         | EdMsg::Activate(..)
+        | EdMsg::SetView(..)
         | EdMsg::Close(..)
         | EdMsg::Save(..)
         | EdMsg::Saved { .. }
