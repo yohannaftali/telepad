@@ -107,23 +107,26 @@ impl Runtime {
                 };
                 // History can be large: read and zip off the UI thread.
                 let (tx, win) = (self.tx.clone(), self.win.clone());
-                thread::spawn(move || {
-                    let r = (|| {
-                        let h = if history {
-                            Some(
-                                history::History::open(&paths.history, now)
-                                    .and_then(|h| h.all(cb::HISTORY_MAX))
-                                    .map_err(|e| e.to_string())?,
-                            )
-                        } else {
-                            None
-                        };
-                        cb::export_zip(&path, &paths, &c, h.as_deref(), now)?;
-                        Ok(Some(path))
-                    })();
-                    let _ = tx.send(Msg::Config(CfgMsg::Exported(r)));
-                    win.repaint();
-                });
+                self.spawn(
+                    |e| Msg::Config(CfgMsg::Exported(Err(e))),
+                    move || {
+                        let r = (|| {
+                            let h = if history {
+                                Some(
+                                    history::History::open(&paths.history, now)
+                                        .and_then(|h| h.all(cb::HISTORY_MAX))
+                                        .map_err(|e| e.to_string())?,
+                                )
+                            } else {
+                                None
+                            };
+                            cb::export_zip(&path, &paths, &c, h.as_deref(), now)?;
+                            Ok(Some(path))
+                        })();
+                        let _ = tx.send(Msg::Config(CfgMsg::Exported(r)));
+                        win.repaint();
+                    },
+                );
                 None
             }
             CfgEffect::PickImport => {
@@ -134,10 +137,13 @@ impl Runtime {
                 let Some(p) = path else {
                     return msg(CfgMsg::ImportRead(Ok(None)));
                 };
-                self.background(move || {
-                    let r = cb::read_zip(&p).map(|b| Some((p, Box::new(b))));
-                    Msg::Config(CfgMsg::ImportRead(r))
-                });
+                self.background(
+                    |e| Msg::Config(CfgMsg::ImportRead(Err(e))),
+                    move || {
+                        let r = cb::read_zip(&p).map(|b| Some((p, Box::new(b))));
+                        Msg::Config(CfgMsg::ImportRead(r))
+                    },
+                );
                 None
             }
             CfgEffect::Apply {
@@ -148,7 +154,9 @@ impl Runtime {
                 let ssh_config = self.ws.as_ref()?.ssh_config.clone();
                 let (tx, win) = (self.tx.clone(), self.win.clone());
                 self.applying = Some(thread::spawn(move || {
-                    let r = apply(&paths, &ssh_config, &config, mode, &entries);
+                    let r = telepad_core::caught(|| {
+                        apply(&paths, &ssh_config, &config, mode, &entries)
+                    });
                     let _ = tx.send(Msg::Config(CfgMsg::Applied(r)));
                     win.repaint();
                 }));

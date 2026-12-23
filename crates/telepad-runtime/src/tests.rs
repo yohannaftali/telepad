@@ -247,6 +247,29 @@ fn the_password_store_is_asked_off_the_ui_thread() {
     let _ = std::fs::remove_dir_all(&rig.dir);
 }
 
+/// #315: work that panics still answers, with the error, and the runtime
+/// goes on.
+#[test]
+fn a_crashed_job_answers_with_an_error() {
+    let config = std::env::temp_dir().join(format!("telepad-crash-{}", std::process::id()));
+    std::fs::write(&config, "").unwrap();
+    let rig = Rig::new(&config.display().to_string(), "crash");
+    let next = || loop {
+        match rig.rt.rx.recv_timeout(Duration::from_secs(10)) {
+            Ok(Msg::Notice(n)) => break n,
+            Ok(_) => {}
+            Err(e) => panic!("no answer: {e}"),
+        }
+    };
+    rig.rt.background(Msg::Notice, || panic!("made up"));
+    assert!(next().ends_with("made up"));
+    rig.rt
+        .background(Msg::Notice, || Msg::Notice("fine".into()));
+    assert_eq!(next(), "fine");
+    let _ = std::fs::remove_file(&config);
+    let _ = std::fs::remove_dir_all(&rig.dir);
+}
+
 /// #313: applying an import returns at once; the answer comes as a message.
 #[test]
 fn an_import_is_applied_off_the_ui_thread() {

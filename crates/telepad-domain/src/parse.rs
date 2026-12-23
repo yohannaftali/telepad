@@ -213,8 +213,8 @@ fn stat_fields(line: &str) -> Option<(u64, u64)> {
     if v.len() < 4 {
         return None;
     }
-    let idle = v[3] + v.get(4).copied().unwrap_or(0);
-    Some((idle, v.iter().sum()))
+    let idle = v[3].saturating_add(v.get(4).copied().unwrap_or(0));
+    Some((idle, v.iter().fold(0, |a, b| a.saturating_add(*b))))
 }
 
 pub fn cpu_usage(a: Option<&String>, b: Option<&String>) -> Option<f32> {
@@ -246,7 +246,7 @@ pub fn parse_meminfo(lines: &[String]) -> Option<Memory> {
         ["MemFree", "Buffers", "Cached", "SReclaimable"]
             .iter()
             .filter_map(|k| kv.get(k))
-            .sum()
+            .fold(0, |a, b| a.saturating_add(*b))
     });
     Some(Memory {
         total_kb: total,

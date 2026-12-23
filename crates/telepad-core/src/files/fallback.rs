@@ -154,9 +154,11 @@ pub fn copy(
         match child.try_wait() {
             Ok(Some(st)) => {
                 let mut err = String::new();
-                if let Some(mut e) = child.stderr.take() {
+                if let Some(e) = child.stderr.take() {
                     use std::io::Read;
-                    let _ = e.read_to_string(&mut err);
+                    let mut b = Vec::new();
+                    let _ = e.take(64 << 10).read_to_end(&mut b);
+                    err = String::from_utf8_lossy(&b).into_owned();
                 }
                 return if st.success() {
                     Ok(())

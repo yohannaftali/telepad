@@ -165,7 +165,7 @@ assert!(update(&mut s, Msg::SetEditorScheme("monokai".into()), t0).is_empty());
 
 **4. Runtime.** `Effect::SaveUiPrefs` already existed (it writes `UiPrefs` through
 `Store::set_ui_prefs`), so nothing new was needed. A new effect gets a match arm in
-`Runtime::run`, on a thread through `self.background(move || …)` when it can be slow.
+`Runtime::run`, on a thread through `self.background(|e| …, move || …)` (the answer if it panics, the job) when it can be slow.
 
 **5. View.** The menu's items send the message; drawing reads the choice from the drafts:
 

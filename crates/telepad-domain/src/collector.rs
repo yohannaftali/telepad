@@ -70,6 +70,8 @@ pub enum ReadErrorKind {
     HostKeyChanged,
     /// Logged in, but the script did not run (no `sh`, a restricted account).
     NoShell,
+    /// More than any real answer: reading was stopped (#315).
+    TooMuch,
     Other,
 }
 
@@ -82,6 +84,7 @@ impl ReadErrorKind {
             Self::KeyRefused => "key refused",
             Self::HostKeyChanged => "host key changed",
             Self::NoShell => "no shell",
+            Self::TooMuch => "too much output",
             Self::Other => "read failed",
         }
     }

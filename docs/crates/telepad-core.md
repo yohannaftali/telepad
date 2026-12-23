@@ -58,7 +58,7 @@ outside libraries: [DEPENDENCIES.md](../DEPENDENCIES.md)
 
 | Module | What it does |
 |---|---|
-| `collector.rs` | Runs `ssh -F <config> -T -o BatchMode=yes … <alias> sh -s` with `script.sh` on stdin, bounded worker pool, timeouts, `Scope` (which tiers), `carry_over` of skipped facts, ping / TCP `reach` checks; a failed read is a `ReadError` (`ReadErrorKind` for lists, the whole text for the host page, #303), its kind set by `ssh_error` and `after`; results go back as `Update`s over a channel |
+| `collector.rs` | Runs `ssh -F <config> -T -o BatchMode=yes … <alias> sh -s` with `script.sh` on stdin, bounded worker pool, timeouts, `Scope` (which tiers), `carry_over` of skipped facts, ping / TCP `reach` checks; a failed read is a `ReadError` (`ReadErrorKind` for lists, the whole text for the host page, #303), its kind set by `ssh_error` and `after`; results go back as `Update`s over a channel; a host may print `MAX_OUTPUT` (then `TooMuch`), and a panic is that host's error (#315) |
 | `script.sh` | The remote, read-only POSIX `sh` script, embedded with `include_str!`; one `===SECTION===` per metric (sensors: `THERMAL`, `HWMON`, `NVIDIA` via `nvidia-smi`, `IPMI`); on a Mac also `MACOS` (#306), printed in the daily and in the live part; `TP_STATIC` / `TP_SLOW` switch the slower tiers |
 | `parse.rs` | `parse_report`: the domain's parsers with the reader of Swarm's JSON lines |
 | `json.rs` | Values kept as JSON text in a database column: read (unreadable = default) and write |
@@ -75,6 +75,7 @@ outside libraries: [DEPENDENCIES.md](../DEPENDENCIES.md)
 | Module | What it does |
 |---|---|
 | `docker_actions.rs` | Docker / compose command lines and the terminal script that shows, confirms and runs them; read-only "How it runs" |
+| `caught.rs` | `caught`: a panic of work on a worker thread as an ordinary error (#315) |
 | `authorized_keys.rs` | List, validate, add and revoke public keys in `~/.ssh/authorized_keys`; lockout guard |
 | `bmc_setup.sh` | Interactive BMC (`ipmitool`) setup in a user-opened terminal |
 | `security/helper.rs` | Set up / remove the read-only security helper in a user-opened terminal (#236); `collector::security_helper_args` sends it gzip + base64 |
@@ -127,6 +128,7 @@ telepad-app  update(Msg::Collected)   → model.hosts[alias].report = …
 
 | Kind | Where |
 |---|---|
+| Damaged answers | `tests/damaged.rs`: every fixture, damaged at random (the same way on each run), through every parser of host output; a new parser is added to `parse_everything` (#315) |
 | Parsers | `cluster.rs`, `portainer.rs` against `tests/fixtures/` (the others are in telepad-domain) |
 | Pure helpers | `#[cfg(test)] mod tests` next to the code (SQL quoting, key formats, config rendering, schema migration on a temp file, …) |
 | Live (skipped unless the variable is set) | `TELEPAD_TEST_SSH` (`tests/sshd` lab image), `TELEPAD_TEST_MYSQL`, `TELEPAD_TEST_PG`, `TELEPAD_TEST_KEYGEN`, `TELEPAD_TEST_PPK_DIR`, `TELEPAD_TEST_PUTTYGEN`, `TELEPAD_TEST_GPG` |

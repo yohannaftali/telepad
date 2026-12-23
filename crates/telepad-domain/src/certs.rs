@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::security::Severity;
-use crate::security::parse::{Run, days_from_civil};
+use crate::security::parse::{Run, unix_seconds};
 
 const US: char = '\u{1f}';
 
@@ -239,7 +239,7 @@ pub fn openssl_time(s: &str) -> Option<i64> {
     let mut t = w[2].split(':').map(|x| x.parse::<i64>().unwrap_or(0));
     let (h, mi, sec) = (t.next()?, t.next().unwrap_or(0), t.next().unwrap_or(0));
     let y: i64 = w[3].parse().ok()?;
-    Some(days_from_civil(y, m, d) * 86_400 + h * 3600 + mi * 60 + sec)
+    unix_seconds((y, m, d), (h, mi, sec))
 }
 
 pub fn parse(r: &Run) -> CertRead {

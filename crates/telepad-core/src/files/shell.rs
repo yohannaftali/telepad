@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::collector::SshSettings;
+use crate::collector::{MAX_OUTPUT, pipe_reader};
 use crate::config::HostEntry;
 use crate::platform;
 
@@ -82,19 +83,12 @@ pub fn run(
     if let Some(mut i) = child.stdin.take() {
         let _ = i.write_all(script.replace('\r', "").as_bytes());
     }
-    let err = child.stderr.take();
-    let errors = std::thread::spawn(move || {
-        let mut s = String::new();
-        if let Some(mut e) = err {
-            let _ = e.read_to_string(&mut s);
-        }
-        s
-    });
+    let errors = pipe_reader(child.stderr.take(), MAX_OUTPUT);
     let (tx, rx) = std::sync::mpsc::channel::<String>();
     if let Some(out) = child.stdout.take() {
         std::thread::spawn(move || {
-            for l in BufReader::new(out).lines() {
-                let Ok(l) = l else { break };
+            let mut out = BufReader::new(out);
+            while let Some(l) = next_line(&mut out) {
                 if tx.send(l).is_err() {
                     break;
                 }
@@ -122,7 +116,7 @@ pub fn run(
     }
     let status = child.wait().ok();
     Ok(Ran {
-        errors: errors.join().unwrap_or_default(),
+        errors: errors.finish().0,
         status,
         cancelled,
         timed_out,
@@ -130,7 +124,36 @@ pub fn run(
     })
 }
 
+/// The longest line a host may print; far more than any path (#315).
+const MAX_LINE: u64 = 1 << 20;
+
+/// The next line; `None` at the end, or when a line has no end in sight.
+fn next_line(r: &mut impl BufRead) -> Option<String> {
+    let mut b = Vec::new();
+    let n = r.take(MAX_LINE).read_until(b'\n', &mut b).ok()?;
+    if n == 0 || (n as u64 == MAX_LINE && !b.ends_with(b"\n")) {
+        return None;
+    }
+    let s = String::from_utf8_lossy(&b);
+    let s = s.strip_suffix('\n').unwrap_or(&s);
+    Some(s.strip_suffix('\r').unwrap_or(s).to_string())
+}
+
 /// `nice` / `timeout` when the host has them, then the command.
 pub const SLOW: &str = r#"P=""; command -v nice >/dev/null 2>&1 && P="nice -n 10"
 T=""; command -v timeout >/dev/null 2>&1 && T="timeout $TL"
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lines_have_a_longest_length() {
+        let mut r = &b"one\r\ntwo\n\nr\xe9sum\xe9\nlast"[..];
+        let all: Vec<String> = std::iter::from_fn(|| next_line(&mut r)).collect();
+        assert_eq!(all, ["one", "two", "", "r\u{fffd}sum\u{fffd}", "last"]);
+        let mut endless = BufReader::new(std::io::repeat(b'x'));
+        assert_eq!(next_line(&mut endless), None);
+    }
+}
