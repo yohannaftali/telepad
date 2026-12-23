@@ -4,6 +4,14 @@
 //! ([`crate::editor`]). Pure state and update logic; the runtime does the
 //! listing, copying, changing, loading and saving.
 
+mod clip;
+mod display;
+mod look;
+mod navigate;
+mod ops;
+mod sync;
+mod transfers;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -2630,19 +2638,18 @@ fn planned(
     }
 }
 
+/// Messages without a window yet: open one (or raise it), the favorites read.
+/// Gives back any other message.
 #[allow(clippy::too_many_arguments)]
-pub fn update(
+fn opening(
     sessions: &mut Vec<FileSession>,
     drafts: &mut BTreeMap<FmId, FileDraft>,
     next_id: &mut FmId,
     places: &mut BTreeMap<String, Places>,
-    clip: &mut Option<Clip>,
-    shelf: &mut Vec<ShelfItem>,
     host_entry: &dyn Fn(&str) -> Option<HostEntry>,
     msg: FmMsg,
-    now: Instant,
-) -> Vec<FmEffect> {
-    let mut fx = Vec::new();
+    fx: &mut Vec<FmEffect>,
+) -> Option<FmMsg> {
     if let FmMsg::OpenFile { alias, rel } = msg {
         if let Some(pos) = sessions.iter().position(|s| s.host.alias == alias) {
             let s = &mut sessions[pos];
@@ -2656,17 +2663,15 @@ pub fn update(
                         side: Side::Remote,
                         path,
                     },
-                    &mut fx,
+                    fx,
                 );
                 debug_assert!(!close);
             } else {
                 s.pending_edit = Some(rel);
             }
-            return fx;
+            return None;
         }
-        let Some(host) = host_entry(&alias) else {
-            return fx;
-        };
+        let host = host_entry(&alias)?;
         *next_id += 1;
         let id = *next_id;
         sessions.push(FileSession {
@@ -2680,7 +2685,7 @@ pub fn update(
             alias: host.alias.to_string(),
         });
         fx.push(FmEffect::Connect { id, host });
-        return fx;
+        return None;
     }
     if let FmMsg::Restore {
         alias,
@@ -2695,21 +2700,14 @@ pub fn update(
             if s.status == Status::Ready {
                 let d = drafts.entry(id).or_default();
                 for (side, path) in edit {
-                    crate::editor::update(
-                        s,
-                        d,
-                        crate::editor::EdMsg::OpenPath { side, path },
-                        &mut fx,
-                    );
+                    crate::editor::update(s, d, crate::editor::EdMsg::OpenPath { side, path }, fx);
                 }
             } else {
                 s.open_paths.extend(edit);
             }
-            return fx;
+            return None;
         }
-        let Some(host) = host_entry(&alias) else {
-            return fx;
-        };
+        let host = host_entry(&alias)?;
         *next_id += 1;
         let id = *next_id;
         sessions.push(FileSession {
@@ -2725,16 +2723,14 @@ pub fn update(
             alias: host.alias.to_string(),
         });
         fx.push(FmEffect::Connect { id, host });
-        return fx;
+        return None;
     }
     if let FmMsg::Open(alias) = msg {
         if let Some(s) = sessions.iter_mut().find(|s| s.host.alias == alias) {
             s.background = false;
-            return fx;
+            return None;
         }
-        let Some(host) = host_entry(&alias) else {
-            return fx;
-        };
+        let host = host_entry(&alias)?;
         *next_id += 1;
         let id = *next_id;
         sessions.push(FileSession {
@@ -2747,16 +2743,25 @@ pub fn update(
             alias: host.alias.to_string(),
         });
         fx.push(FmEffect::Connect { id, host });
-        return fx;
+        return None;
     }
     if let FmMsg::PlacesLoaded { alias, places: p } = msg {
         places.insert(alias, p);
-        return fx;
+        return None;
     }
-    let id = msg_id(&msg);
-    let Some(pos) = sessions.iter().position(|s| s.id == id) else {
-        return fx;
-    };
+    Some(msg)
+}
+
+/// The editor of a window, and messages that may close the window. Gives back
+/// any other message.
+fn whole_window(
+    sessions: &mut Vec<FileSession>,
+    drafts: &mut BTreeMap<FmId, FileDraft>,
+    pos: usize,
+    msg: FmMsg,
+    fx: &mut Vec<FmEffect>,
+) -> Option<FmMsg> {
+    let id = sessions[pos].id;
     if let FmMsg::Editor { msg, .. } = msg {
         if let EdMsg::Saved { tab, result } = &msg
             && let Some(t) = sessions[pos].editor.tab(*tab)
@@ -2773,23 +2778,23 @@ pub fn update(
                 outcome,
                 error,
             );
-            log(&mut sessions[pos], &mut fx, e);
+            log(&mut sessions[pos], fx, e);
         }
         let d = drafts.entry(id).or_default();
-        if crate::editor::update(&mut sessions[pos], d, msg, &mut fx) {
-            close_session(sessions, drafts, pos, &mut fx);
+        if crate::editor::update(&mut sessions[pos], d, msg, fx) {
+            close_session(sessions, drafts, pos, fx);
         }
-        return fx;
+        return None;
     }
     if let FmMsg::Discard(_) = msg {
-        close_session(sessions, drafts, pos, &mut fx);
-        return fx;
+        close_session(sessions, drafts, pos, fx);
+        return None;
     }
     if let FmMsg::Background(_) = msg {
         let s = &mut sessions[pos];
         if s.running_transfers() == 0 {
-            close_session(sessions, drafts, pos, &mut fx);
-            return fx;
+            close_session(sessions, drafts, pos, fx);
+            return None;
         }
         for t in s.transfers.iter_mut() {
             if matches!(t.state, TState::Asking | TState::Previewed(_)) {
@@ -2806,7 +2811,7 @@ pub fn update(
             d.editor = Default::default();
             d.name.clear();
         }
-        return fx;
+        return None;
     }
     if let FmMsg::Close(_) = msg {
         // Unsaved editor tabs: ask first (the window stays open).
@@ -2814,11 +2819,37 @@ pub fn update(
         let s = &mut sessions[pos];
         if has_unsaved(&s.editor, &d.editor) {
             s.editor.ask = Some(Unsaved::All { window: true });
-            return fx;
+            return None;
         }
-        close_session(sessions, drafts, pos, &mut fx);
-        return fx;
+        close_session(sessions, drafts, pos, fx);
+        return None;
     }
+    Some(msg)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn update(
+    sessions: &mut Vec<FileSession>,
+    drafts: &mut BTreeMap<FmId, FileDraft>,
+    next_id: &mut FmId,
+    places: &mut BTreeMap<String, Places>,
+    clip: &mut Option<Clip>,
+    shelf: &mut Vec<ShelfItem>,
+    host_entry: &dyn Fn(&str) -> Option<HostEntry>,
+    msg: FmMsg,
+    now: Instant,
+) -> Vec<FmEffect> {
+    let mut fx = Vec::new();
+    let Some(msg) = opening(sessions, drafts, next_id, places, host_entry, msg, &mut fx) else {
+        return fx;
+    };
+    let id = msg_id(&msg);
+    let Some(pos) = sessions.iter().position(|s| s.id == id) else {
+        return fx;
+    };
+    let Some(msg) = whole_window(sessions, drafts, pos, msg, &mut fx) else {
+        return fx;
+    };
     let s = &mut sessions[pos];
     let d = drafts.entry(id).or_default();
     if let FmMsg::CompressAsk { side, .. } = msg {
@@ -2853,1660 +2884,117 @@ pub fn update(
         | FmMsg::PlacesLoaded { .. }
         | FmMsg::Close(_)
         | FmMsg::Editor { .. } => {}
-        FmMsg::Connected {
-            result, local_home, ..
-        } => match result {
-            Ok((mode, home, remembered)) => {
-                s.status = Status::Ready;
-                s.mode = mode;
-                s.error = None;
-                s.remote_home = home.clone();
-                s.local_home = local_home.clone();
-                // The keys work from the start (#250).
-                d.active.get_or_insert(Side::Local);
-                let (l, r) = s
-                    .start_paths
-                    .take()
-                    .filter(|(l, r)| !l.is_empty() && !r.is_empty())
-                    .or(remembered)
-                    .unwrap_or((local_home, home));
-                list(&mut fx, s, d, Side::Local, l);
-                list(&mut fx, s, d, Side::Remote, r);
-                restore_tabs(s);
-                for (side, path) in std::mem::take(&mut s.open_paths) {
-                    crate::editor::update(
-                        s,
-                        d,
-                        crate::editor::EdMsg::OpenPath { side, path },
-                        &mut fx,
-                    );
-                }
-                if let Some(rel) = s.pending_edit.take() {
-                    let path = sftp::join(&s.remote_home, &rel);
-                    crate::editor::update(
-                        s,
-                        d,
-                        crate::editor::EdMsg::OpenPath {
-                            side: Side::Remote,
-                            path,
-                        },
-                        &mut fx,
-                    );
-                }
-            }
-            Err(e) => s.error = Some(e),
-        },
-        FmMsg::Retry(_) => {
-            s.error = None;
-            s.status = Status::Connecting;
-            fx.push(FmEffect::Close(id));
-            fx.push(FmEffect::Connect {
-                id,
-                host: s.host.clone(),
-            });
+        msg @ (FmMsg::Connected { .. }
+        | FmMsg::Retry(..)
+        | FmMsg::Navigate { .. }
+        | FmMsg::Enter { .. }
+        | FmMsg::Up { .. }
+        | FmMsg::Home { .. }
+        | FmMsg::Refresh { .. }
+        | FmMsg::Go { .. }
+        | FmMsg::OpenFavorite { .. }
+        | FmMsg::AddFavorite { .. }
+        | FmMsg::RemoveFavorite { .. }
+        | FmMsg::EditFavorites { .. }
+        | FmMsg::SaveFavorites(..)
+        | FmMsg::Listed { .. }
+        | FmMsg::Space { .. }
+        | FmMsg::Sort { .. }) => navigate::update(s, d, places, host_entry, &mut fx, msg),
+        msg @ (FmMsg::Look { .. }
+        | FmMsg::LookReset { .. }
+        | FmMsg::ThumbsOn { .. }
+        | FmMsg::ThumbsWant { .. }
+        | FmMsg::Thumb { .. }
+        | FmMsg::TabNew { .. }
+        | FmMsg::TabShow { .. }
+        | FmMsg::TabClose { .. }
+        | FmMsg::TabPin { .. }
+        | FmMsg::TabMove { .. }
+        | FmMsg::PreviewOpen { .. }
+        | FmMsg::PreviewFull(..)
+        | FmMsg::PreviewClose(..)
+        | FmMsg::Previewed { .. }
+        | FmMsg::PreviewOpenApp(..)
+        | FmMsg::PreviewReveal(..)) => display::display(s, d, places, host_entry, &mut fx, msg),
+        msg @ (FmMsg::Copy { .. }
+        | FmMsg::Planned { .. }
+        | FmMsg::AskRow { .. }
+        | FmMsg::AskAll { .. }
+        | FmMsg::AskStart(..)
+        | FmMsg::RetryTransfer { .. }
+        | FmMsg::AskCancel(..)) => transfers::start(s, d, host_entry, &mut fx, now, msg),
+        msg @ (FmMsg::CalcSizes { .. }
+        | FmMsg::SizeDone { .. }
+        | FmMsg::UsageShow { .. }
+        | FmMsg::UsageRun(..)
+        | FmMsg::UsageCancel(..)
+        | FmMsg::UsageProgress { .. }
+        | FmMsg::UsageDone { .. }
+        | FmMsg::UsageInto { .. }
+        | FmMsg::UsageUp { .. }
+        | FmMsg::UsageGo { .. }
+        | FmMsg::Checksum(..)
+        | FmMsg::Checksummed { .. }) => look::sizes(s, d, &mut fx, msg),
+        msg @ (FmMsg::SearchShow { .. }
+        | FmMsg::SearchRun(..)
+        | FmMsg::SearchCancel(..)
+        | FmMsg::SearchFound { .. }
+        | FmMsg::SearchDone { .. }
+        | FmMsg::SearchGo { .. }
+        | FmMsg::SearchEdit { .. }
+        | FmMsg::SearchCopy { .. }
+        | FmMsg::SearchShelf { .. }) => look::search(s, d, shelf, host_entry, &mut fx, msg),
+        msg @ (FmMsg::ShelfAdd { .. }
+        | FmMsg::ShelfRemove { .. }
+        | FmMsg::ShelfClear(..)
+        | FmMsg::ShelfCopy { .. }
+        | FmMsg::Clip { .. }
+        | FmMsg::Paste { .. }
+        | FmMsg::Pasted { .. }
+        | FmMsg::Duplicate { .. }
+        | FmMsg::MoveOver { .. }
+        | FmMsg::Drop { .. }
+        | FmMsg::DropFiles { .. }
+        | FmMsg::Relocated { .. }) => clip::moves(s, d, clip, shelf, host_entry, &mut fx, msg),
+        msg @ (FmMsg::Pause { .. }
+        | FmMsg::PauseAll { .. }
+        | FmMsg::QueueMove { .. }
+        | FmMsg::Verified { .. }
+        | FmMsg::Progress { .. }
+        | FmMsg::Finished { .. }
+        | FmMsg::Cancel { .. }
+        | FmMsg::ClearFinished(..)) => {
+            transfers::running(s, d, host_entry, &mut moved, &mut fx, now, msg)
+        }
+        msg @ (FmMsg::RsyncChecked { .. }
+        | FmMsg::RsyncPreviewed { .. }
+        | FmMsg::RsyncRun { .. }
+        | FmMsg::OptionsLoaded { .. }
+        | FmMsg::OptionsOpen(..)
+        | FmMsg::OptionsSave(..)
+        | FmMsg::OptionsClose(..)
+        | FmMsg::SyncOpen(..)
+        | FmMsg::SyncPreview(..)
+        | FmMsg::SyncPlanned { .. }
+        | FmMsg::SyncRun(..)
+        | FmMsg::SyncClose(..)
+        | FmMsg::Diff(..)) => sync::sync(s, d, host_entry, &mut fx, now, msg),
+        msg @ (FmMsg::Ask { .. }
+        | FmMsg::Confirm(..)
+        | FmMsg::CloseDialog(..)
+        | FmMsg::Measured { .. }
+        | FmMsg::Undo(..)
+        | FmMsg::Redo(..)
+        | FmMsg::Undone { .. }
+        | FmMsg::OpDone { .. }
+        | FmMsg::CopyPath { .. }
+        | FmMsg::DismissErrors(..)
+        | FmMsg::HistoryLoaded { .. }
+        | FmMsg::HistoryClear(..)
+        | FmMsg::HistoryExport(..)
+        | FmMsg::HistoryOpenFolder { .. }) => {
+            ops::operations(s, d, host_entry, &mut again, &mut fx, msg)
         }
-        FmMsg::Navigate { side, path, .. } => {
-            let p = path.trim().to_string();
-            if !p.is_empty() {
-                d.clear_selection(side);
-                list(&mut fx, s, d, side, p);
-            }
-        }
-        FmMsg::Enter { side, name, .. } => {
-            let p = join(s.local_side(side), &s.pane(side).path, &name);
-            d.clear_selection(side);
-            list(&mut fx, s, d, side, p);
-        }
-        FmMsg::Up { side, .. } => {
-            if let Some(p) = parent(s.local_side(side), &s.pane(side).path) {
-                d.clear_selection(side);
-                list(&mut fx, s, d, side, p);
-            }
-        }
-        FmMsg::Home { side, .. } => {
-            let p = match side {
-                Side::Local => s.local_home.clone(),
-                Side::Remote => s.remote_home.clone(),
-            };
-            d.clear_selection(side);
-            list(&mut fx, s, d, side, p);
-        }
-        FmMsg::Refresh { side, .. } => {
-            let p = s.pane(side).path.clone();
-            list(&mut fx, s, d, side, p);
-        }
-        FmMsg::Go { side, back, .. } => {
-            let p = s.pane(side);
-            let to = if back {
-                p.back.last()
-            } else {
-                p.forward.last()
-            };
-            // One step at a time: the next only once this one is shown.
-            if let Some(path) = to.filter(|_| !p.loading).cloned() {
-                d.clear_selection(side);
-                list(&mut fx, s, d, side, path);
-                s.pane_mut(side).nav = if back { Nav::Back } else { Nav::Forward };
-            }
-        }
-        FmMsg::OpenFavorite { side, path, .. } => {
-            d.clear_selection(side);
-            list(&mut fx, s, d, side, path.clone());
-            s.pane_mut(side).favorite = Some(path);
-        }
-        FmMsg::AddFavorite { side, path, .. } => {
-            let name = folder_name(s.local_side(side), &path);
-            change_places(s, side, places, host_entry, &mut fx, |p| {
-                p.add(&name, &path)
-            });
-        }
-        FmMsg::RemoveFavorite { side, path, .. } => {
-            change_places(s, side, places, host_entry, &mut fx, |p| p.remove(&path));
-            let p = s.pane_mut(side);
-            if p.gone.as_ref() == Some(&path) {
-                p.gone = None;
-                p.error = None;
-            }
-        }
-        FmMsg::EditFavorites { side, .. } => {
-            let rows = places.get(place_key(s, side)).map(|p| p.favorites.clone());
-            d.fav_form = Some((side, rows.unwrap_or_default()));
-        }
-        FmMsg::SaveFavorites(_) => {
-            if let Some((side, mut rows)) = d.fav_form.take() {
-                let local = s.local_side(side);
-                for f in &mut rows {
-                    f.name = f.name.trim().to_string();
-                    if f.name.is_empty() {
-                        f.name = folder_name(local, &f.path);
-                    }
-                }
-                change_places(s, side, places, host_entry, &mut fx, |p| {
-                    let changed = p.favorites != rows;
-                    p.favorites = rows;
-                    changed
-                });
-            }
-        }
-        FmMsg::Listed { side, result, .. } => {
-            let tab = s.listing.get_mut(&side).and_then(|q| q.pop_front());
-            if tab.is_some_and(|t| t != s.shown_tab_id(side)) {
-                listed_away(s, side, tab.unwrap_or(0), result);
-                return fx;
-            }
-            let local = s.local_side(side);
-            let p = s.pane_mut(side);
-            p.loading = false;
-            let nav = std::mem::take(&mut p.nav);
-            let favorite = p.favorite.take();
-            match result {
-                Ok((path, entries)) => {
-                    let from = (p.path != path).then(|| {
-                        p.space = None;
-                        p.path.clone()
-                    });
-                    p.went_to(nav, &path);
-                    p.entries = entries;
-                    p.rev += 1;
-                    p.sizes.clear();
-                    p.archive = None;
-                    p.error = None;
-                    *d.path_mut(side) = path.clone();
-                    let names: BTreeSet<String> =
-                        p.entries.iter().map(|e| e.name.clone()).collect();
-                    d.selected_mut(side).retain(|n| names.contains(n));
-                    if let Some((s2, n)) = d.select_after.take() {
-                        if s2 == side && names.contains(&n) {
-                            d.select_one(side, &n);
-                        } else if s2 != side {
-                            d.select_after = Some((s2, n));
-                        }
-                    }
-                    if let Some(from) = from {
-                        // Up or back: the cursor on the folder come from.
-                        if let Some(n) = child_towards(local, &path, &from)
-                            && names.contains(&n)
-                            && d.selected(side).is_empty()
-                        {
-                            d.select_one(side, &n);
-                        }
-                        change_places(s, side, places, host_entry, &mut fx, |p| p.visit(&path));
-                    }
-                    let own = places.get(place_key(s, side));
-                    let look = own.map(|p| p.views.look(&path)).unwrap_or_default();
-                    s.pane_mut(side).look = look;
-                }
-                Err(e) if p.path.is_empty() => {
-                    // A folder saved in the workspace is gone (#99): the home
-                    // folder instead, with a note.
-                    let home = match side {
-                        Side::Local => s.local_home.clone(),
-                        Side::Remote => s.remote_home.clone(),
-                    };
-                    let gone = d.path_mut(side).clone();
-                    if !home.is_empty() && home != gone {
-                        s.notice = Some(format!(
-                            "{gone} cannot be opened ({e}); showing the home folder"
-                        ));
-                        list(&mut fx, s, d, side, home);
-                    } else {
-                        s.pane_mut(side).error = Some(e);
-                    }
-                }
-                Err(e) => {
-                    // Keep showing the folder that worked; the path bar goes back to it.
-                    p.error = Some(e);
-                    p.gone = favorite;
-                    // Back does not try this one again.
-                    match nav {
-                        Nav::Back => drop(p.back.pop()),
-                        Nav::Forward => drop(p.forward.pop()),
-                        Nav::New => {}
-                    }
-                    *d.path_mut(side) = p.path.clone();
-                }
-            }
-        }
-        FmMsg::Space {
-            side, path, space, ..
-        } => {
-            let p = s.pane_mut(side);
-            if p.path == path {
-                p.space = space;
-            } else if let Some(t) = s.tabs.get_mut(&side) {
-                let kept = t.iter_mut().filter_map(|t| t.kept.as_deref_mut());
-                for (p, _) in kept.filter(|(p, _)| p.path == path) {
-                    p.space = space;
-                }
-            }
-        }
-        FmMsg::Sort { side, col, .. } => {
-            let mut look = s.pane(side).look.clone();
-            look.descending = look.sort == col && !look.descending;
-            look.sort = col;
-            set_look(s, side, look, places, host_entry, &mut fx);
-        }
-        FmMsg::Look { side, look, .. } => {
-            set_look(s, side, look, places, host_entry, &mut fx);
-        }
-        FmMsg::LookReset { side, .. } => {
-            let path = s.pane(side).path.clone();
-            s.pane_mut(side).look = Look::default();
-            if !path.is_empty() {
-                change_places(s, side, places, host_entry, &mut fx, |p| {
-                    p.views.reset(&path)
-                });
-            }
-        }
-        FmMsg::ThumbsOn { side, on, .. } => {
-            if !on {
-                s.thumbs.asked.remove(&side);
-            }
-            change_places(s, side, places, host_entry, &mut fx, |p| {
-                p.views.thumbs.replace(on) != Some(on)
-            });
-        }
-        FmMsg::ThumbsWant { side, names, .. } => {
-            if thumbs_blocked(s, side).is_some() || !thumbs_on(s, side, places) {
-                return fx;
-            }
-            let local = s.local_side(side);
-            let p = s.pane(side);
-            let mut want = Vec::new();
-            for e in p.entries.iter().filter(|e| names.contains(&e.name)) {
-                let path = join(local, &p.path, &e.name);
-                let ask = view::has_thumb(e)
-                    && e.size <= view::thumb_limit(local)
-                    && !s.thumbs.known(side, &path, e);
-                if ask {
-                    want.push(ThumbItem {
-                        side,
-                        path,
-                        name: e.name.clone(),
-                        stamp: (e.size, e.mtime),
-                    });
-                }
-            }
-            // What the other pane waits for stays wanted; what scrolled away
-            // in this one does not.
-            s.thumbs.asked.insert(side, want);
-            let items = s.thumbs.asked.values().flatten().cloned().collect();
-            fx.push(FmEffect::Thumbs { id, items });
-        }
-        FmMsg::Thumb { item, image, .. } => {
-            if let Some(v) = s.thumbs.asked.get_mut(&item.side) {
-                v.retain(|x| x.path != item.path);
-            }
-            s.thumbs.put(item, image);
-        }
-        FmMsg::Copy { from, names, .. } => {
-            if names.is_empty() || s.status != Status::Ready {
-                return fx;
-            }
-            let direction = match from {
-                Side::Local => Direction::Upload,
-                Side::Remote => Direction::Download,
-            };
-            let src_dir = s.pane(from).path.clone();
-            let src_local = s.local_side(from);
-            let dest = s.pane(other(from)).path.clone();
-            // Excluded folders (#131) stay out, also when picked themselves.
-            let names: Vec<String> = names
-                .into_iter()
-                .filter(|n| {
-                    !s.pane(from)
-                        .entries
-                        .iter()
-                        .any(|e| &e.name == n && e.is_dir() && s.opts.excluded(n))
-                })
-                .collect();
-            let sources: Vec<Source> = names
-                .iter()
-                .filter_map(|n| s.pane(from).entries.iter().find(|e| &e.name == n))
-                .map(|e| (join(src_local, &src_dir, &e.name), e.is_dir()))
-                .collect();
-            if sources.is_empty() {
-                s.notice =
-                    Some("Nothing to copy: the folders are excluded in Transfer settings".into());
-                return fx;
-            }
-            s.next_transfer += 1;
-            let tid = s.next_transfer;
-            let rsync = d.use_rsync && matches!(s.rsync, Some(Ok(())));
-            let what = if names.len() == 1 {
-                names[0].clone()
-            } else {
-                format!("{} items", names.len())
-            };
-            s.transfers.push(Transfer {
-                id: tid,
-                direction,
-                title: format!(
-                    "{} {what} {} {}",
-                    if direction == Direction::Upload {
-                        "Upload"
-                    } else {
-                        "Download"
-                    },
-                    "→",
-                    short_dir(&dest)
-                ),
-                sources: sources.clone(),
-                dest: dest.clone(),
-                rsync,
-                state: TState::Planning,
-                items: vec![],
-                decisions: HashMap::new(),
-                current: String::new(),
-                done_items: 0,
-                bytes_total: 0,
-                bytes_done: 0,
-                started: None,
-                errors: vec![],
-                opts: s.opts.clone(),
-                between: None,
-                paused: false,
-                paused_at: None,
-                previous: None,
-                done: BTreeSet::new(),
-                bad: BTreeSet::new(),
-                verified: None,
-            });
-            if rsync {
-                fx.push(FmEffect::Rsync {
-                    id,
-                    transfer: tid,
-                    direction,
-                    sources: sources.into_iter().map(|(p, _)| p).collect(),
-                    dest,
-                    dry_run: true,
-                    opts: s.opts.clone(),
-                });
-            } else if s.mode == Mode::Fallback {
-                let items = fallback_items(s, from, &names);
-                planned(s, tid, items, host_entry, &mut fx, now);
-            } else {
-                fx.push(FmEffect::Plan {
-                    id,
-                    transfer: tid,
-                    direction,
-                    sources,
-                    dest,
-                    opts: s.opts.clone(),
-                });
-            }
-        }
-        FmMsg::TabNew {
-            side, path, show, ..
-        } => {
-            let p = s.pane(side);
-            let path = path.unwrap_or_else(|| p.path.clone());
-            if s.status != Status::Ready || path.is_empty() {
-                return fx;
-            }
-            let pane = Pane {
-                path: path.clone(),
-                look: p.look.clone(),
-                ..Default::default()
-            };
-            let view = TabView {
-                path,
-                ..Default::default()
-            };
-            s.shown_id(side);
-            let id = s.new_tab_id();
-            let at = s.shown_tab(side) + 1;
-            let tabs = s.tabs.entry(side).or_default();
-            // After the pinned ones.
-            let at = at.max(tabs.iter().filter(|t| t.pinned).count());
-            tabs.insert(
-                at,
-                PaneTab {
-                    id,
-                    pinned: false,
-                    kept: Some(Box::new((pane, view))),
-                },
-            );
-            if at <= s.shown_tab(side) {
-                *s.shown.entry(side).or_default() += 1;
-            }
-            if show {
-                show_tab(s, d, side, at, &mut fx);
-            }
-        }
-        FmMsg::TabShow { side, tab, .. } => {
-            if let Some(i) = s.pane_tabs(side).iter().position(|t| t.id == tab) {
-                show_tab(s, d, side, i, &mut fx);
-            }
-        }
-        FmMsg::TabClose { side, tab, .. } => {
-            let tabs = s.pane_tabs(side);
-            let Some(i) = tabs.iter().position(|t| t.id == tab) else {
-                return fx;
-            };
-            if tabs.len() < 2 || tabs[i].pinned {
-                return fx;
-            }
-            if i == s.shown_tab(side) {
-                let next = if i + 1 < tabs.len() { i + 1 } else { i - 1 };
-                show_tab(s, d, side, next, &mut fx);
-            }
-            if let Some(t) = s.tabs.get_mut(&side) {
-                t.remove(i);
-            }
-            let shown = s.shown.entry(side).or_default();
-            if *shown > i {
-                *shown -= 1;
-            }
-        }
-        FmMsg::TabPin { side, tab, .. } => {
-            reorder(s, side, |tabs| {
-                let Some(i) = tabs.iter().position(|t| t.id == tab) else {
-                    return;
-                };
-                let mut t = tabs.remove(i);
-                t.pinned = !t.pinned;
-                // Pinned first; it goes to the edge of its group.
-                let pinned = tabs.iter().filter(|t| t.pinned).count();
-                tabs.insert(pinned, t);
-            });
-        }
-        FmMsg::TabMove { side, tab, by, .. } => {
-            reorder(s, side, |tabs| {
-                let Some(i) = tabs.iter().position(|t| t.id == tab) else {
-                    return;
-                };
-                let j = i as i64 + i64::from(by);
-                if j < 0 || j as usize >= tabs.len() {
-                    return;
-                }
-                let j = j as usize;
-                if tabs[j].pinned == tabs[i].pinned {
-                    tabs.swap(i, j);
-                }
-            });
-        }
-        FmMsg::CalcSizes { side, .. } => {
-            if s.status != Status::Ready {
-                return fx;
-            }
-            let p = s.pane_mut(side);
-            let names: Vec<String> = selected_entries_of(p, d.selected(side))
-                .into_iter()
-                .filter(|e| e.kind == Kind::Dir)
-                .map(|e| e.name)
-                .filter(|n| p.sizes.get(n) != Some(&FolderSize::Counting))
-                .collect();
-            if names.is_empty() {
-                return fx;
-            }
-            for n in &names {
-                p.sizes.insert(n.clone(), FolderSize::Counting);
-                p.rev += 1;
-            }
-            fx.push(FmEffect::Sizes {
-                id,
-                side,
-                dir: p.path.clone(),
-                names,
-            });
-        }
-        FmMsg::SizeDone {
-            side,
-            dir,
-            name,
-            result,
-            partial,
-            ..
-        } => {
-            let p = s.pane_mut(side);
-            if p.path == dir && p.sizes.contains_key(&name) {
-                let v = match result {
-                    Ok(n) => FolderSize::Done {
-                        bytes: n.bytes,
-                        partial: partial || n.denied > 0,
-                    },
-                    Err(e) => FolderSize::Failed(e),
-                };
-                p.sizes.insert(name, v);
-                p.rev += 1;
-            }
-        }
-        FmMsg::UsageShow { side, .. } => {
-            d.show_usage = true;
-            d.show_search = false;
-            d.show_history = false;
-            d.show_shelf = false;
-            let root = s.pane(side).path.clone();
-            let running = s.usage.as_ref().is_some_and(|v| v.running);
-            let same = s
-                .usage
-                .as_ref()
-                .is_some_and(|v| v.side == side && v.root == root);
-            if !running && !same && !root.is_empty() {
-                s.usage = Some(UsageView {
-                    side,
-                    root,
-                    ..Default::default()
-                });
-            }
-        }
-        FmMsg::UsageRun(_) => {
-            if s.status != Status::Ready {
-                return fx;
-            }
-            let Some(v) = s.usage.as_mut() else {
-                return fx;
-            };
-            if v.running {
-                return fx;
-            }
-            s.next_usage += 1;
-            v.seq = s.next_usage;
-            v.running = true;
-            v.items = 0;
-            v.scan = None;
-            v.error = None;
-            v.at.clear();
-            fx.push(FmEffect::Usage {
-                id,
-                seq: v.seq,
-                side: v.side,
-                root: v.root.clone(),
-            });
-        }
-        FmMsg::UsageCancel(_) => {
-            if s.usage.as_ref().is_some_and(|v| v.running) {
-                fx.push(FmEffect::UsageCancel(id));
-            }
-        }
-        FmMsg::UsageProgress { seq, items, .. } => {
-            if let Some(v) = s.usage.as_mut().filter(|v| v.seq == seq && v.running) {
-                v.items = items;
-            }
-        }
-        FmMsg::UsageDone { seq, result, .. } => {
-            if let Some(v) = s.usage.as_mut().filter(|v| v.seq == seq) {
-                v.running = false;
-                match result {
-                    Ok(sc) => {
-                        v.items = sc.root.files + sc.root.dirs;
-                        v.scan = Some(sc);
-                    }
-                    Err(e) => v.error = Some(e),
-                }
-            }
-        }
-        FmMsg::UsageInto { name, .. } => {
-            if let Some(v) = s.usage.as_mut() {
-                let mut at = v.at.clone();
-                at.push(name);
-                if v.scan.as_ref().and_then(|sc| sc.root.at(&at)).is_some() {
-                    v.at = at;
-                }
-            }
-        }
-        FmMsg::UsageUp { depth, .. } => {
-            if let Some(v) = s.usage.as_mut() {
-                v.at.truncate(depth);
-            }
-        }
-        FmMsg::UsageGo { name, .. } => {
-            let Some(v) = s.usage.as_ref() else {
-                return fx;
-            };
-            let side = v.side;
-            let local = s.local_side(side);
-            let mut dir = v.root.clone();
-            for n in &v.at {
-                dir = join(local, &dir, n);
-            }
-            let is_rest = v
-                .shown()
-                .and_then(|n| n.children.iter().find(|c| c.name == name))
-                .is_none_or(|c| c.rest);
-            if !is_rest {
-                d.clear_selection(side);
-                d.select_after = Some((side, name));
-            }
-            d.active = Some(side);
-            list(&mut fx, s, d, side, dir);
-        }
-        FmMsg::Checksum(_) => {
-            let Some(dl) = s.dialog.as_mut() else {
-                return fx;
-            };
-            let side = dl.side;
-            if let DialogKind::Properties {
-                item,
-                path,
-                sums,
-                summing,
-                ..
-            } = &mut dl.kind
-                && item.kind == Kind::File
-                && !*summing
-            {
-                *summing = true;
-                *sums = None;
-                fx.push(FmEffect::Checksum {
-                    id,
-                    side,
-                    path: path.clone(),
-                });
-            }
-        }
-        FmMsg::Checksummed {
-            path: done, result, ..
-        } => {
-            if let Some(dl) = s.dialog.as_mut()
-                && let DialogKind::Properties {
-                    path,
-                    sums,
-                    summing,
-                    ..
-                } = &mut dl.kind
-                && *path == done
-            {
-                *summing = false;
-                *sums = Some(result);
-            }
-        }
-        FmMsg::SearchShow { side, .. } => {
-            d.show_search = true;
-            d.show_usage = false;
-            d.search_focus = true;
-            d.show_history = false;
-            d.show_shelf = false;
-            let root = s.pane(side).path.clone();
-            let running = s.search.as_ref().is_some_and(|v| v.running);
-            if !running && !root.is_empty() {
-                let old = s.search.take().unwrap_or_default();
-                // The same folder: the results stay.
-                s.search = Some(if old.side == side && old.root == root {
-                    old
-                } else {
-                    SearchView {
-                        side,
-                        root,
-                        ..Default::default()
-                    }
-                });
-            }
-        }
-        FmMsg::SearchRun(_) => {
-            let text = d.search_text.trim().to_string();
-            d.search_wait = None;
-            let Some(v) = s.search.as_mut() else {
-                return fx;
-            };
-            if text.is_empty() {
-                return fx;
-            }
-            if let Err(e) = search::Query::parse(&text, 0) {
-                v.error = Some(e);
-                return fx;
-            }
-            if v.running {
-                fx.push(FmEffect::SearchCancel(id));
-            }
-            s.next_search += 1;
-            let v = s.search.as_mut().map(|v| {
-                v.seq = s.next_search;
-                v.text = text.clone();
-                v.running = true;
-                v.hits.clear();
-                v.stats = None;
-                v.error = None;
-                v.clone()
-            });
-            if let Some(v) = v {
-                fx.push(FmEffect::Search {
-                    id,
-                    seq: v.seq,
-                    side: v.side,
-                    root: v.root,
-                    text,
-                });
-            }
-        }
-        FmMsg::SearchCancel(_) => {
-            if s.search.as_ref().is_some_and(|v| v.running) {
-                fx.push(FmEffect::SearchCancel(id));
-            }
-        }
-        FmMsg::SearchFound { seq, hits, .. } => {
-            if let Some(v) = s.search.as_mut().filter(|v| v.seq == seq) {
-                let room = search::MAX_HITS.saturating_sub(v.hits.len());
-                v.hits.extend(hits.into_iter().take(room));
-            }
-        }
-        FmMsg::SearchDone { seq, result, .. } => {
-            if let Some(v) = s.search.as_mut().filter(|v| v.seq == seq) {
-                v.running = false;
-                match result {
-                    Ok(st) => v.stats = Some(st),
-                    Err(e) => v.error = Some(e),
-                }
-            }
-        }
-        FmMsg::SearchGo { index, .. } => {
-            let Some((side, hit)) = search_hit(s, index) else {
-                return fx;
-            };
-            let local = s.local_side(side);
-            if let Some(dir) = parent(local, &hit.path) {
-                d.clear_selection(side);
-                d.select_after = Some((side, hit.name.clone()));
-                d.active = Some(side);
-                list(&mut fx, s, d, side, dir);
-            }
-        }
-        FmMsg::SearchEdit { index, .. } => {
-            if let Some((side, hit)) = search_hit(s, index).filter(|(_, h)| !h.is_dir) {
-                let path = hit.path;
-                crate::editor::update(s, d, EdMsg::OpenPath { side, path }, &mut fx);
-            }
-        }
-        FmMsg::SearchCopy { index, .. } => {
-            if let Some((side, hit)) = search_hit(s, index) {
-                let r = Relocate {
-                    from: place_key(s, side).to_string(),
-                    sources: vec![(hit.path, hit.is_dir)],
-                    to: other(side),
-                    dest: s.pane(other(side)).path.clone(),
-                    mv: false,
-                };
-                relocate(s, d, r, false, host_entry, &mut fx);
-            }
-        }
-        FmMsg::SearchShelf { index, .. } => {
-            if let Some((side, hit)) = search_hit(s, index) {
-                let alias = place_key(s, side).to_string();
-                if !shelf.iter().any(|x| x.alias == alias && x.path == hit.path) {
-                    shelf.push(ShelfItem {
-                        alias,
-                        path: hit.path,
-                        name: hit.name,
-                        is_dir: hit.is_dir,
-                    });
-                }
-            }
-        }
-        FmMsg::PreviewOpen {
-            side, name, quick, ..
-        } => {
-            if s.status != Status::Ready || name == PARENT {
-                return fx;
-            }
-            let path = join(s.local_side(side), &s.pane(side).path, &name);
-            if let Some(p) = s.preview.as_mut()
-                && p.side == side
-                && p.name == name
-                && p.path == path
-            {
-                p.quick |= quick;
-                return fx;
-            }
-            let Some(e) = s
-                .pane(side)
-                .entries
-                .iter()
-                .find(|e| e.name == name)
-                .cloned()
-            else {
-                return fx;
-            };
-            s.next_preview += 1;
-            let mut p = Preview {
-                seq: s.next_preview,
-                side,
-                path,
-                name,
-                is_dir: e.is_dir(),
-                size: e.size,
-                mtime: e.mtime,
-                quick,
-                full: false,
-                state: PvState::Loading,
-            };
-            let kind = preview::kind_of(&p.name);
-            if side == Side::Remote && s.mode == Mode::Fallback {
-                p.state = PvState::Failed("Needs SFTP on the host".into());
-            } else if let (false, preview::Kind::Other(why)) = (p.is_dir, kind) {
-                p.state = PvState::NoPreview(why.into());
-            } else if let Some(why) = preview::too_big(kind, p.size).filter(|_| !p.is_dir) {
-                p.state = PvState::TooBig(why);
-            } else {
-                fx.push(preview_read(s.id, &p));
-            }
-            s.preview = Some(p);
-        }
-        FmMsg::PreviewFull(_) => {
-            if let Some(p) = s.preview.as_mut().filter(|p| !p.full && !p.is_dir) {
-                let part = matches!(&p.state, PvState::Ready(sh) if matches!(**sh, Shown::Text { part: true, .. } | Shown::Markdown { part: true, .. }));
-                if part || matches!(p.state, PvState::TooBig(_)) {
-                    p.full = true;
-                    p.state = PvState::Loading;
-                    fx.push(preview_read(id, p));
-                }
-            }
-        }
-        FmMsg::PreviewClose(_) => {
-            if s.preview.as_ref().is_some_and(|p| p.quick) {
-                s.preview = None;
-                fx.push(FmEffect::PreviewCancel(id));
-            }
-        }
-        FmMsg::Previewed { seq, result, .. } => {
-            if let Some(p) = s.preview.as_mut().filter(|p| p.seq == seq) {
-                p.state = match result {
-                    Ok(v) => PvState::Ready(v),
-                    Err(e) => PvState::Failed(e),
-                };
-            }
-        }
-        FmMsg::PreviewOpenApp(_) | FmMsg::PreviewReveal(_) => {
-            let open = matches!(msg, FmMsg::PreviewOpenApp(_));
-            if let Some(p) = s.preview.as_ref().filter(|p| s.local_side(p.side)) {
-                fx.push(if open {
-                    FmEffect::OpenFile(p.path.clone())
-                } else {
-                    FmEffect::Reveal(p.path.clone())
-                });
-            }
-        }
-        FmMsg::ShelfAdd { side, .. } => {
-            let alias = place_key(s, side).to_string();
-            let local = s.local_side(side);
-            for (path, is_dir) in sources_of(s, side, d.selected(side)) {
-                if !shelf.iter().any(|x| x.alias == alias && x.path == path) {
-                    shelf.push(ShelfItem {
-                        alias: alias.clone(),
-                        name: folder_name(local, &path),
-                        path,
-                        is_dir,
-                    });
-                }
-            }
-        }
-        FmMsg::ShelfRemove { index, .. } => {
-            if index < shelf.len() {
-                shelf.remove(index);
-            }
-        }
-        FmMsg::ShelfClear(_) => shelf.clear(),
-        FmMsg::ShelfCopy { side, .. } => {
-            // One copy per computer the items are on, in shelf order.
-            let mut from: Vec<String> = Vec::new();
-            for x in shelf.iter() {
-                if !from.contains(&x.alias) {
-                    from.push(x.alias.clone());
-                }
-            }
-            for alias in from {
-                let sources = shelf
-                    .iter()
-                    .filter(|x| x.alias == alias)
-                    .map(|x| (x.path.clone(), x.is_dir))
-                    .collect();
-                let r = Relocate {
-                    from: alias,
-                    sources,
-                    to: side,
-                    dest: s.pane(side).path.clone(),
-                    mv: false,
-                };
-                relocate(s, d, r, false, host_entry, &mut fx);
-            }
-        }
-        FmMsg::Clip { side, cut, .. } => {
-            let sources = sources_of(s, side, d.selected(side));
-            if sources.is_empty() {
-                return fx;
-            }
-            let paths: Vec<&str> = sources.iter().map(|(p, _)| p.as_str()).collect();
-            let text = paths.join("\n");
-            fx.push(FmEffect::CopyText(text.clone()));
-            *clip = Some(Clip {
-                alias: place_key(s, side).to_string(),
-                sources,
-                cut,
-                text,
-            });
-        }
-        FmMsg::Paste { side, .. } => {
-            if s.status == Status::Ready {
-                fx.push(FmEffect::ReadClipboard { id, side });
-            }
-        }
-        FmMsg::Pasted {
-            side, files, text, ..
-        } => {
-            let dest = s.pane(side).path.clone();
-            let ours = clip
-                .as_ref()
-                .filter(|c| files.is_empty() && lines(&c.text).eq(lines(&text)));
-            let r = if let Some(c) = ours {
-                Relocate {
-                    from: c.alias.clone(),
-                    sources: c.sources.clone(),
-                    to: side,
-                    dest,
-                    mv: c.cut,
-                }
-            } else if !files.is_empty() {
-                Relocate {
-                    from: LOCAL_ALIAS.to_string(),
-                    sources: files.into_iter().map(|p| (p, false)).collect(),
-                    to: side,
-                    dest,
-                    mv: false,
-                }
-            } else {
-                s.notice = Some("Nothing to paste: no copied files on the clipboard".into());
-                return fx;
-            };
-            // Cut items are moved once.
-            if r.mv {
-                *clip = None;
-            }
-            relocate(s, d, r, false, host_entry, &mut fx);
-        }
-        FmMsg::Duplicate { side, .. } => {
-            let r = Relocate {
-                from: place_key(s, side).to_string(),
-                sources: sources_of(s, side, d.selected(side)),
-                to: side,
-                dest: s.pane(side).path.clone(),
-                mv: false,
-            };
-            relocate(s, d, r, false, host_entry, &mut fx);
-        }
-        FmMsg::MoveOver { side, .. } => {
-            let r = Relocate {
-                from: place_key(s, side).to_string(),
-                sources: sources_of(s, side, d.selected(side)),
-                to: other(side),
-                dest: s.pane(other(side)).path.clone(),
-                mv: true,
-            };
-            relocate(s, d, r, false, host_entry, &mut fx);
-        }
-        FmMsg::Drop {
-            from,
-            names,
-            to,
-            into,
-            mv,
-            ..
-        } => {
-            let Some(dest) = folder_in(s, to, into) else {
-                return fx;
-            };
-            let r = Relocate {
-                from: place_key(s, from).to_string(),
-                sources: sources_of(s, from, &names.into_iter().collect()),
-                to,
-                dest,
-                mv,
-            };
-            relocate(s, d, r, false, host_entry, &mut fx);
-        }
-        FmMsg::DropFiles {
-            to, into, paths, ..
-        } => {
-            let Some(dest) = folder_in(s, to, into) else {
-                return fx;
-            };
-            let r = Relocate {
-                from: LOCAL_ALIAS.to_string(),
-                sources: paths.into_iter().map(|p| (p, false)).collect(),
-                to,
-                dest,
-                mv: false,
-            };
-            relocate(s, d, r, false, host_entry, &mut fx);
-        }
-        FmMsg::Relocated {
-            transfer, outcome, ..
-        } => {
-            let side = s.transfer(transfer).map(|t| match t.direction {
-                Direction::Upload => Side::Remote,
-                Direction::Download => Side::Local,
-            });
-            // A move inside one file system can be taken back.
-            if let Some(side) = side.filter(|_| !outcome.renamed.is_empty()) {
-                let label = match &outcome.renamed[..] {
-                    [c] => format!("Move {}", folder_name(s.local_side(side), c.path())),
-                    v => format!("Move {} items", v.len()),
-                };
-                remember(s, side, label, outcome.renamed);
-            }
-            if let Some(t) = s.transfer_mut(transfer) {
-                let why = "the folder stays: not everything in it was moved";
-                t.errors
-                    .extend(outcome.kept.iter().map(|p| format!("{p}: {why}")));
-            }
-        }
-        FmMsg::Planned {
-            transfer, result, ..
-        } => match result {
-            Ok(items) => planned(s, transfer, items, host_entry, &mut fx, now),
-            Err(e) => {
-                if let Some(t) = s.transfer_mut(transfer) {
-                    t.state = match e {
-                        FileError::Cancelled => TState::Cancelled,
-                        e => TState::Failed(e.to_string()),
-                    };
-                }
-            }
-        },
-        FmMsg::AskRow { item, decision, .. } => {
-            if let Some(a) = &s.ask
-                && a.conflicts.contains(&item)
-                && let Some(t) = s.transfer_mut(a.transfer)
-            {
-                t.decisions.insert(item, decision);
-            }
-        }
-        FmMsg::AskAll { decision, .. } => {
-            if let Some(a) = s.ask.clone()
-                && let Some(t) = s.transfer_mut(a.transfer)
-            {
-                for i in a.conflicts {
-                    t.decisions.insert(i, decision);
-                }
-            }
-        }
-        FmMsg::AskStart(_) => {
-            if let Some(a) = s.ask.clone() {
-                s.ask = None;
-                next_or_run(s, a.transfer, host_entry, &mut fx, now);
-                next_ask(s);
-            }
-        }
-        FmMsg::Pause { transfer, on, .. } => {
-            let why = s.transfer(transfer).and_then(|t| pause_blocked(s, t));
-            if let Some(why) = why {
-                s.notice = Some(why.into());
-            } else if let Some(t) = s.transfer_mut(transfer)
-                && t.set_paused(on, now)
-            {
-                fx.push(FmEffect::Pause { id, transfer, on });
-            }
-        }
-        FmMsg::PauseAll { on, .. } => {
-            let can: Vec<u64> = (s.transfers.iter())
-                .filter(|t| pause_blocked(s, t).is_none())
-                .map(|t| t.id)
-                .collect();
-            for t in s.transfers.iter_mut().filter(|t| can.contains(&t.id)) {
-                if t.set_paused(on, now) {
-                    fx.push(FmEffect::Pause {
-                        id,
-                        transfer: t.id,
-                        on,
-                    });
-                }
-            }
-        }
-        FmMsg::RetryTransfer { transfer, .. } => {
-            if let Some(why) = retry_blocked(s, transfer) {
-                s.notice = Some(why.into());
-                return fx;
-            }
-            let Some(t) = s.transfer_mut(transfer).filter(|t| t.can_retry()) else {
-                return fx;
-            };
-            t.state = TState::Planning;
-            t.errors.clear();
-            t.done_items = 0;
-            t.bytes_done = 0;
-            t.bytes_total = 0;
-            t.current.clear();
-            t.started = None;
-            t.verified = None;
-            if t.rsync {
-                // rsync itself copies only what is missing.
-                fx.push(FmEffect::Rsync {
-                    id,
-                    transfer,
-                    direction: t.direction,
-                    sources: t.sources.iter().map(|(p, _)| p.clone()).collect(),
-                    dest: t.dest.clone(),
-                    dry_run: true,
-                    opts: t.opts.clone(),
-                });
-                return fx;
-            }
-            let before = Attempt {
-                items: std::mem::take(&mut t.items),
-                decisions: std::mem::take(&mut t.decisions),
-                done: std::mem::take(&mut t.done),
-                bad: std::mem::take(&mut t.bad),
-            };
-            // A Retry stopped while it was still listing keeps the attempt
-            // before it.
-            if !before.items.is_empty() {
-                if let Some(b) = t.between.as_mut().filter(|b| b.job.mv) {
-                    // What moved is no longer at the source.
-                    b.job.sources.retain(|(src, _)| !before.moved(src));
-                }
-                t.previous = Some(before);
-            }
-            let between = t.between.clone();
-            let (direction, sources, dest, opts) = (
-                t.direction,
-                t.sources.clone(),
-                t.dest.clone(),
-                t.opts.clone(),
-            );
-            match between {
-                Some(b) => match (end(s, &b.from, host_entry), end(s, &b.to, host_entry)) {
-                    (Some(from), Some(to)) => fx.push(FmEffect::PlanBetween {
-                        id,
-                        transfer,
-                        from,
-                        to,
-                        job: b.job,
-                    }),
-                    _ => {
-                        if let Some(t) = s.transfer_mut(transfer) {
-                            t.state =
-                                TState::Failed("The host is no longer in the inventory".into());
-                        }
-                    }
-                },
-                None => fx.push(FmEffect::Plan {
-                    id,
-                    transfer,
-                    direction,
-                    sources,
-                    dest,
-                    opts,
-                }),
-            }
-        }
-        FmMsg::QueueMove { transfer, up, .. } => {
-            let queued: Vec<usize> = (0..s.transfers.len())
-                .filter(|&i| s.transfers[i].state == TState::Queued)
-                .collect();
-            if let Some(k) = queued.iter().position(|&i| s.transfers[i].id == transfer) {
-                let other = if up { k.checked_sub(1) } else { Some(k + 1) };
-                if let Some(&j) = other.and_then(|o| queued.get(o)) {
-                    s.transfers.swap(queued[k], j);
-                }
-            }
-        }
-        FmMsg::Verified {
-            transfer,
-            checked,
-            problems,
-            ..
-        } => {
-            if let Some(t) = s.transfer_mut(transfer) {
-                t.verified = Some(checked);
-                for (i, why) in problems {
-                    t.bad.insert(i);
-                    t.errors.push(why);
-                }
-            }
-        }
-        FmMsg::AskCancel(_) => {
-            if let Some(a) = s.ask.take()
-                && let Some(t) = s.transfer_mut(a.transfer)
-            {
-                t.state = TState::Cancelled;
-            }
-            next_ask(s);
-        }
-        FmMsg::Progress {
-            transfer, event, ..
-        } => {
-            if let Some(t) = s.transfer_mut(transfer) {
-                match event {
-                    Event::Start(i) => {
-                        if let Some(it) = t.items.get(i) {
-                            t.current = it.label.clone();
-                        }
-                    }
-                    Event::Bytes(n) => t.bytes_done += n,
-                    Event::Wrote(..) => {}
-                    Event::Done(i, r) => {
-                        t.done_items += 1;
-                        if r == Ok(true) {
-                            t.done.insert(i);
-                        }
-                        if let Err(e) = r
-                            && !e.is_cancelled()
-                        {
-                            let label = t
-                                .items
-                                .get(i)
-                                .map(|it| it.label.clone())
-                                .unwrap_or_default();
-                            t.errors.push(format!("{label}: {e}"));
-                        }
-                    }
-                }
-            }
-        }
-        FmMsg::Finished {
-            transfer, result, ..
-        } => {
-            let mut refresh = None;
-            let mut entry = None;
-            let mode = s.mode;
-            if let Some(t) = s.transfer_mut(transfer) {
-                t.current.clear();
-                t.paused = false;
-                let now = t.paused_at.take().unwrap_or(now);
-                let bad = t.bad.len();
-                t.state = match result {
-                    Ok((copied, skipped, failed)) => TState::Done {
-                        copied: copied.saturating_sub(bad),
-                        skipped,
-                        failed: failed + bad,
-                    },
-                    Err(FileError::Cancelled) => TState::Cancelled,
-                    Err(e) => TState::Failed(e.to_string()),
-                };
-                // Telepad may be behind other windows: a notification.
-                if t.started
-                    .is_some_and(|at| now.duration_since(at).as_secs() >= 10)
-                {
-                    let how = match &t.state {
-                        TState::Done { failed: 0, .. } => "done".to_string(),
-                        TState::Done { failed, .. } => format!("done, {failed} failed"),
-                        TState::Cancelled => "cancelled".into(),
-                        _ => "failed".into(),
-                    };
-                    fx.push(FmEffect::Notify {
-                        title: format!("Telepad: copy {how}"),
-                        body: t.title.clone(),
-                    });
-                }
-                if t.between.is_none() {
-                    refresh = Some(match t.direction {
-                        Direction::Upload => Side::Remote,
-                        Direction::Download => Side::Local,
-                    });
-                }
-                entry = Some(transfer_entry(t, mode, now));
-            }
-            if let Some(e) = entry {
-                let e = LogEntry {
-                    host: s.host.alias.to_string(),
-                    ..e
-                };
-                moved = s
-                    .transfer(transfer)
-                    .and_then(|t| t.between.clone())
-                    .map(|b| (b, e.clone()));
-                log(s, &mut fx, e);
-            }
-            if let Some(side) = refresh {
-                let p = s.pane(side).path.clone();
-                list(&mut fx, s, d, side, p);
-            }
-            start_queued(s, host_entry, &mut fx, now);
-        }
-        FmMsg::Cancel { transfer, .. } => {
-            if let Some(t) = s.transfer_mut(transfer) {
-                match t.state {
-                    TState::Queued => t.state = TState::Cancelled,
-                    TState::Asking | TState::Previewed(_) => {
-                        t.state = TState::Cancelled;
-                        if s.ask.as_ref().is_some_and(|a| a.transfer == transfer) {
-                            s.ask = None;
-                            next_ask(s);
-                        }
-                    }
-                    TState::Planning | TState::Running => {
-                        fx.push(FmEffect::Cancel { id, transfer })
-                    }
-                    _ => {}
-                }
-            }
-        }
-        FmMsg::ClearFinished(_) => s.transfers.retain(|t| !t.state.finished()),
-        FmMsg::RsyncChecked { result, .. } => s.rsync = Some(result),
-        FmMsg::RsyncPreviewed {
-            transfer, result, ..
-        } => {
-            if let Some(t) = s.transfer_mut(transfer) {
-                t.state = match result {
-                    Ok(list) => TState::Previewed(list),
-                    Err(FileError::Cancelled) => TState::Cancelled,
-                    Err(e) => TState::Failed(e.to_string()),
-                };
-            }
-        }
-        FmMsg::Ask { side, op, .. } => ask(s, d, side, op, &mut fx),
-        FmMsg::Confirm(_) => match s.dialog.take() {
-            Some(Dialog {
-                kind: DialogKind::MoveFolders(r),
-                ..
-            }) => relocate(s, d, r, true, host_entry, &mut fx),
-            Some(
-                dl @ Dialog {
-                    kind:
-                        DialogKind::Compress { .. }
-                        | DialogKind::ArchivePassword { .. }
-                        | DialogKind::ArchiveExisting { .. },
-                    ..
-                },
-            ) => {
-                s.dialog = Some(dl);
-                crate::archive::confirm(s, d, &mut fx);
-            }
-            other => {
-                s.dialog = other;
-                confirm(s, d, &mut fx);
-            }
-        },
-        FmMsg::CloseDialog(_) => match s.dialog.take().map(|dl| dl.kind) {
-            Some(DialogKind::Properties { summing: true, .. }) => {
-                fx.push(FmEffect::ChecksumCancel(id));
-            }
-            // An extraction waiting for an answer ends here.
-            Some(DialogKind::ArchivePassword { .. } | DialogKind::ArchiveExisting { .. }) => {
-                s.extraction = None;
-                d.archive_password = Secret::default();
-            }
-            _ => {}
-        },
-        FmMsg::Measured { side, result, .. } => {
-            if let Some(dl) = s.dialog.as_mut()
-                && dl.side == side
-            {
-                match &mut dl.kind {
-                    DialogKind::Delete { measure, .. } => *measure = Some(result),
-                    DialogKind::Properties { measure, .. } => {
-                        *measure = Some(result.and_then(|v| {
-                            v.into_iter()
-                                .next()
-                                .ok_or_else(|| "nothing measured".to_string())
-                        }))
-                    }
-                    _ => {}
-                }
-            }
-        }
-        FmMsg::Undo(_) | FmMsg::Redo(_) => {
-            let redo = matches!(msg, FmMsg::Redo(_));
-            if s.status != Status::Ready || s.undoing.is_some() || s.dialog.is_some() {
-                return fx;
-            }
-            let step = if redo { s.redo.pop() } else { s.undo.pop() };
-            if let Some(step) = step {
-                s.op_errors.clear();
-                fx.push(FmEffect::Op {
-                    id,
-                    side: step.side,
-                    op: FileOp::Undo {
-                        changes: step.changes.clone(),
-                        redo,
-                    },
-                });
-                s.undoing = Some((step, redo));
-            }
-        }
-        FmMsg::Undone { result, .. } => {
-            let Some((step, redo)) = s.undoing.take() else {
-                return fx;
-            };
-            let what = if redo { "Redo" } else { "Undo" };
-            let detail: Vec<String> = step.changes.iter().map(|c| c.path().to_string()).collect();
-            let (changes, errors) = match result {
-                Ok(r) => (r.changes, r.errors),
-                Err(e) => (vec![], vec![e]),
-            };
-            let outcome = if errors.is_empty() {
-                LogOutcome::Done
-            } else {
-                LogOutcome::Failed
-            };
-            let e = file_entry(
-                s,
-                LogKind::FileOp,
-                side_label(step.side, &format!("{what}: {}", step.label)),
-                detail.join("\n"),
-                outcome,
-                errors.join("\n"),
-            );
-            log(s, &mut fx, e);
-            // What was refused is not tried again.
-            if !changes.is_empty() {
-                let to = if redo { &mut s.undo } else { &mut s.redo };
-                to.push(Step { changes, ..step });
-            }
-            s.op_errors = errors
-                .into_iter()
-                .map(|e| format!("{what} refused — {e}"))
-                .collect();
-            again = Some(place_key(s, step.side).to_string());
-        }
-        FmMsg::OpDone { side, result, .. } => {
-            let path = s.pane(side).path.clone();
-            let mut label = String::new();
-            let local = s.local_side(side);
-            if let Some(dl) = s.dialog.as_ref().filter(|dl| dl.side == side) {
-                let (mut title, mut detail) = op_text(dl, s.local_side(dl.side), &d.name, d.mode);
-                // A batch rename writes down every name it changed.
-                if let Ok((r, _)) = &result
-                    && let [Change::RenamedMany { items, .. }] = &r.changes[..]
-                {
-                    title = format!("Rename {} items", items.len());
-                    let line = |(a, b, _): &(String, String, _)| format!("{a} → {b}");
-                    detail = items.iter().map(line).collect::<Vec<_>>().join("\n");
-                    detail = format!("{path}\n{detail}");
-                }
-                let (outcome, error) = match &result {
-                    Ok((r, _)) if r.errors.is_empty() => (LogOutcome::Done, String::new()),
-                    Ok((r, _)) => (LogOutcome::Failed, r.errors.join("\n")),
-                    Err(e) => (LogOutcome::Failed, e.clone()),
-                };
-                label = title.clone();
-                if !matches!(dl.kind, DialogKind::Properties { .. }) {
-                    let e = file_entry(
-                        s,
-                        LogKind::FileOp,
-                        side_label(side, &title),
-                        detail,
-                        outcome,
-                        error,
-                    );
-                    log(s, &mut fx, e);
-                }
-            }
-            match result {
-                Ok((report, select)) => {
-                    s.dialog = None;
-                    s.op_errors = report.errors;
-                    d.selected_mut(side).clear();
-                    if let [Change::RenamedMany { items, .. }] = &report.changes[..] {
-                        let names = items.iter().map(|(_, to, _)| to.clone());
-                        d.selected_mut(side).extend(names);
-                    }
-                    remember(s, side, label, report.changes);
-                    if !report.refused.is_empty() {
-                        // The Recycle Bin did not take them: for good, or not.
-                        let line = |(e, why): &(Entry, String)| format!("{}: {why}", e.name);
-                        let refused = report.refused.iter().map(line).collect();
-                        let items: Vec<Entry> =
-                            report.refused.into_iter().map(|(e, _)| e).collect();
-                        let measure = measured(&mut fx, id, side, &path, &items);
-                        debug_assert!(local);
-                        s.dialog = Some(Dialog {
-                            side,
-                            dir: path.clone(),
-                            kind: DialogKind::Delete {
-                                items,
-                                measure,
-                                forever: true,
-                                refused,
-                            },
-                            error: None,
-                            busy: false,
-                        });
-                    }
-                    if let Some(n) = select {
-                        d.select_one(side, &n);
-                    }
-                    list(&mut fx, s, d, side, path);
-                }
-                Err(e) => match s.dialog.as_mut() {
-                    // New / Rename: say why and let the user try another name.
-                    Some(dl) if dl.side == side => {
-                        dl.busy = false;
-                        dl.error = Some(e);
-                    }
-                    _ => s.op_errors = vec![e],
-                },
-            }
-        }
-        FmMsg::CopyPath { side, .. } => {
-            let p = s.pane(side);
-            let sel = d.selected(side);
-            let text = if sel.is_empty() {
-                p.path.clone()
-            } else {
-                sel.iter()
-                    .map(|n| join(s.local_side(side), &p.path, n))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            };
-            if !text.is_empty() {
-                fx.push(FmEffect::CopyText(text));
-            }
-        }
-        FmMsg::DismissErrors(_) => {
-            s.op_errors.clear();
-            s.notice = None;
-        }
-        FmMsg::HistoryLoaded { result, .. } => match result {
-            Ok(mut v) => {
-                v.extend(s.history.drain(..).filter(|e| e.at.is_none()));
-                s.history = v;
-            }
-            Err(e) => s.notice = Some(format!("History not available: {e}")),
-        },
-        FmMsg::HistoryClear(_) => {
-            d.history_clear = false;
-            s.history.clear();
-            fx.push(FmEffect::ClearHistory {
-                alias: s.host.alias.to_string(),
-            });
-        }
-        FmMsg::HistoryExport(_) => {
-            fx.push(FmEffect::ExportHistory(
-                history_shown(s, d).into_iter().cloned().collect(),
-            ));
-        }
-        FmMsg::HistoryOpenFolder { path, .. } => fx.push(FmEffect::OpenFolder(path)),
-        FmMsg::RsyncRun { transfer, .. } => {
-            if let Some(t) = s.transfer_mut(transfer)
-                && matches!(t.state, TState::Previewed(_))
-            {
-                t.state = TState::Running;
-                t.started = Some(now);
-                fx.push(FmEffect::Rsync {
-                    id,
-                    transfer,
-                    direction: t.direction,
-                    sources: t.sources.iter().map(|(p, _)| p.clone()).collect(),
-                    dest: t.dest.clone(),
-                    dry_run: false,
-                    opts: t.opts.clone(),
-                });
-            }
-        }
-        FmMsg::OptionsLoaded { opts, .. } => s.opts = opts,
-        FmMsg::OptionsOpen(_) => {
-            d.opts_form = s.opts.clone();
-            d.opts_exclude = s.opts.exclude.join("; ");
-            d.show_opts = true;
-        }
-        FmMsg::OptionsSave(_) => {
-            let opts = Options {
-                exclude: Options::parse_exclude(&d.opts_exclude),
-                ..d.opts_form.clone()
-            };
-            d.show_opts = false;
-            if opts != s.opts {
-                s.opts = opts.clone();
-                fx.push(FmEffect::SaveOptions {
-                    alias: s.host.alias.to_string(),
-                    opts,
-                });
-            }
-        }
-        FmMsg::OptionsClose(_) => d.show_opts = false,
-        FmMsg::SyncOpen(_) => {
-            if s.status != Status::Ready {
-                return fx;
-            }
-            if s.mode == Mode::Fallback {
-                s.notice = Some("Synchronize needs SFTP on the host".into());
-                return fx;
-            }
-            s.sync = Some(SyncView {
-                left: s.local.path.clone(),
-                right: s.remote.path.clone(),
-                ..Default::default()
-            });
-        }
-        FmMsg::SyncPreview(_) => {
-            if let Some(v) = s.sync.as_mut()
-                && !v.busy
-            {
-                v.busy = true;
-                v.plan = None;
-                v.planned = Some(d.sync);
-                fx.push(FmEffect::SyncPlan {
-                    id,
-                    left: v.left.clone(),
-                    right: v.right.clone(),
-                    req: d.sync,
-                    opts: s.opts.clone(),
-                });
-            }
-        }
-        FmMsg::SyncPlanned { result, .. } => {
-            if let Some(v) = s.sync.as_mut() {
-                v.busy = false;
-                v.plan = Some(result);
-            }
-        }
-        FmMsg::SyncRun(_) => {
-            let ready = matches!(
-                &s.sync,
-                Some(SyncView {
-                    busy: false,
-                    plan: Some(Ok(_)),
-                    planned: Some(_),
-                    ..
-                })
-            );
-            if !ready {
-                return fx;
-            }
-            let Some(SyncView {
-                left,
-                right,
-                plan: Some(Ok(plan)),
-                planned: Some(_),
-                ..
-            }) = s.sync.take()
-            else {
-                return fx;
-            };
-            run_sync(s, plan, &left, &right, host_entry, &mut fx, now);
-        }
-        FmMsg::SyncClose(_) => s.sync = None,
-        FmMsg::Diff(_) => diff(s, d, &mut fx),
     }
     if let Some((b, e)) = moved {
         after_between(sessions, drafts, pos, &b, e, &mut fx);

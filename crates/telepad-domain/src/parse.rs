@@ -496,12 +496,15 @@ pub fn parse_docker(ps: Option<&[String]>, net: &[String]) -> Docker {
 /// `Fan1A RPM        | 30h | ok  |  7.1 | 3600 RPM`
 /// `Inlet Temp       | 04h | ok  |  7.1 | 23 degrees C`
 /// Returns (BMC present, error, sensors). Rows with no numeric reading are skipped.
-pub fn parse_ipmi(lines: &[String]) -> (bool, Option<String>, Vec<Sensor>) {
+pub fn parse_ipmi(lines: &[String]) -> (bool, Option<BmcError>, Vec<Sensor>) {
     let mut err = None;
     let mut out = Vec::new();
     for l in lines {
         if let Some(e) = l.strip_prefix("ERR ") {
-            err = Some(e.trim().to_string());
+            err = Some(match e.trim() {
+                "ipmitool not installed" => BmcError::NoTool,
+                e => BmcError::NoAccess(e.to_string()),
+            });
             continue;
         }
         let p: Vec<&str> = l.split('|').map(str::trim).collect();
@@ -939,7 +942,10 @@ mod tests {
         assert_eq!(parse_ipmi(&[]), (false, None, vec![]));
         let (bmc, err, s) = parse_ipmi(&["ERR ipmitool not installed".to_string()]);
         assert!(bmc && s.is_empty());
-        assert_eq!(err.as_deref(), Some("ipmitool not installed"));
+        assert_eq!(err, Some(BmcError::NoTool));
+        assert_eq!(BmcError::NoTool.to_string(), "ipmitool not installed");
+        let (_, err, _) = parse_ipmi(&["ERR sudo rule missing for /usr/bin/ipmitool".to_string()]);
+        assert!(matches!(err, Some(BmcError::NoAccess(_))));
     }
 
     #[test]

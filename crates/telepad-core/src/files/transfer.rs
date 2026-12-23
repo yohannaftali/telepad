@@ -11,7 +11,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::sftp::{self, Attrs, Sftp};
+use super::sftp::{self, Attrs, Sftp, SftpError};
 use super::{Entry, Kind, list_local, local_join};
 
 /// The right-hand pane of a file window: the host over SFTP, or this
@@ -100,7 +100,7 @@ impl Remote for Sftp {
                 mtime: a.mtime.map(i64::from),
                 perm: a.perm.map(|p| p & 0o7777),
             })),
-            Err(e) if e.starts_with("No such file") => Ok(None),
+            Err(SftpError::NotFound(_)) => Ok(None),
             Err(e) => Err(format!("{path}: {e}")),
         }
     }

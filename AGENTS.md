@@ -238,6 +238,10 @@ in `update()` with a test → run the effect in `telepad-runtime` → draw/emit 
 - **Where code goes** (#302): a value, a rule or a parser in `telepad-domain`; what touches a file, a host, a
   database or JSON text in `telepad-core`; behaviour in `telepad-app`. Text from outside becomes a checked
   value where it comes in (`Alias`), forms keep plain text until they are saved (`HostText`).
+- **Long `update` functions are split** (#317): `update.rs`, `files.rs`, `db.rs`, `db_dump.rs`, `editor.rs`, `portainer.rs`, `security.rs`
+  and `hostsync.rs` of `telepad-app`, and `run*` of `telepad-runtime`, only list groups of messages; the arms are in
+  `<module>/<group>.rs` (map: `docs/crates/telepad-app.md`, `telepad-runtime.md`). No function there longer than
+  about 300 lines.
 - **`telepad-check --json`** prints its own types (`crates/telepad-check/src/json.rs`); a changed field of the
   model does not change the output unnoticed (`tests/fixtures/report.json`).
 - Rust edition 2024; `cargo fmt --all`; `cargo clippy --workspace --all-targets -- -D warnings` clean;
@@ -247,9 +251,9 @@ in `update()` with a test → run the effect in `telepad-runtime` → draw/emit 
   `files::error::FileError` (`Cancelled`, `NeedPassword`, `WrongPassword`, `Other`; "cancelled" is
   decided by the cancel flag, `FileError::after`), `db::JobError` (`NoFile`, `Cancelled`, `Other`),
   `db::compress::OpenError` (`Choose`, `NoMatch`, `TooBig`, `ZipBomb`, `Other`),
-  `files::sftp::SftpError` (`NoServer` → the `scp` fallback, `Other`; a broken session is told by
+  `files::sftp::SftpError` (`NoServer` → the `scp` fallback, `NotFound`, `Other`; a broken session is told by
   `Sftp::alive`, not by its message), `collector::ReadError` (`kind`: what the Hosts table says of a
-  down host, #303). Messages shown to the user stay their `Display`.
+  down host, #303), `files::text::DecodeError`, `model::BmcError` (#317). Messages shown to the user stay their `Display`.
 - **Read-only**: nothing the app runs may change a remote host. `sudo` only as `sudo -n`.
   Two exceptions, both only in an interactive terminal the user opened, never in the background:
   `telepad-core/src/bmc_setup.sh` ("Set up BMC access…") prints the exact sudo commands, waits for

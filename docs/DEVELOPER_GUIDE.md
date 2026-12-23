@@ -110,7 +110,8 @@ pub fn dispatch(&mut self, state: &mut State, msg: Msg) {
 Big features keep their own sub-message types so `msg.rs` stays readable: `FmMsg` (file
 windows), `EdMsg` (editor), `DbMsg` (databases), `PtMsg` / `PtEffect` (Portainers),
 `StMsg` (groups and clusters), `WsMsg` (workspace), `TableMsg` (table exports). Each has
-its own `update` in its module (`files.rs`, `editor.rs`, `db.rs`, `portainer.rs`, …),
+its own `update` in its module (`files.rs`, `editor.rs`, `db.rs`, `portainer.rs`, …; the arms are in groups, one file each, listed
+in [telepad-app](crates/telepad-app.md)),
 called from the main `update()`.
 
 ## Adding a feature, end to end

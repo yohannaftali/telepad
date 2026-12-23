@@ -1,6 +1,13 @@
 //! The only place the [`Model`] changes. No I/O: anything outside the
 //! process is requested as an [`Effect`], and the current time is a parameter.
 
+mod app;
+mod containers;
+mod hosts;
+mod import_export;
+mod keys;
+mod reads;
+
 use std::time::{Duration, Instant};
 
 use telepad_domain::authorized_keys::{KeyOutcome, PublicKey};
@@ -39,1127 +46,120 @@ pub fn update(state: &mut State, msg: Msg, now: Instant) -> Vec<Effect> {
     let raise = raise_target(&msg);
     let collected_host = matches!(msg, Msg::Collected(collector::Update::Done { .. }));
     match msg {
-        Msg::Started {
-            db_path,
-            ssh_config_path,
-            imported_from,
-            update_config,
-            ui_prefs,
-            prefs,
-            strategy,
-        } => {
-            match strategy {
-                Ok(l) => {
-                    crate::security::restore(m, &l.security);
-                    m.strategy = l.strategy;
-                    m.strategy_ok = true;
-                    m.restored = l.facts.into_iter().map(|f| (f.alias.clone(), f)).collect();
-                    m.paused_hosts = l.paused_hosts.into_iter().collect();
-                }
-                Err(e) => {
-                    m.strategy = Default::default();
-                    m.strategy_ok = false;
-                    say(m, now, format!("Update strategy is not saved: {e}"));
-                }
-            }
-            m.paused_at = m.strategy.paused.then_some(now);
-            d.strategy = crate::state::StrategyDraft {
-                form: m.strategy,
-                ..Default::default()
-            };
-            set_ui_prefs(m, d, &ui_prefs);
-            m.ws_legacy = ui_prefs.workspace.clone();
-            match prefs {
-                Ok(p) => {
-                    m.wss = p;
-                    m.prefs_ok = true;
-                }
-                Err(e) => {
-                    m.wss = Default::default();
-                    m.prefs_ok = false;
-                    say(m, now, format!("Workspaces are not saved: {e}"));
-                }
-            }
-            restore_current(m);
-            m.ws_saved = (crate::workspace::layout(m), m.ws.sidebar_collapsed);
-            fx.extend(start_page_sessions(m, d));
-            if let Some(src) = imported_from {
-                say(
-                    m,
-                    now,
-                    format!("Created {} from {}", db_path.display(), src.display()),
-                );
-            }
-            m.db_path = Some(db_path);
-            m.ssh_config_path = Some(ssh_config_path);
-            match update_config {
-                Ok(c) => {
-                    d.update_form = c.clone();
-                    m.update.config = Some(c);
-                }
-                Err(e) => m.update.error = Some(format!("update settings: {e}")),
-            }
-            fx.push(Effect::LoadHosts);
-            fx.push(Effect::Security(crate::security::ScEffect::Load));
-            if m.update.enabled() {
-                start_check(m, now, false, &mut fx);
-            }
-        }
-        Msg::Fatal(e) => {
-            m.fatal = Some(format!("Cannot open the host database: {e}"));
-            m.fatal_newer = None;
-        }
-        Msg::FatalNewer(n) => {
-            m.fatal = Some(n.explanation());
-            m.fatal_newer = Some(n);
-            let cfg = UpdateConfig::default();
-            d.update_form = cfg.clone();
-            m.update.config = Some(cfg);
-        }
-        Msg::NewerDb(v) => m.newer_db = Some(v),
-        Msg::FatalUpdate => {
-            if m.update.config.is_none() {
-                let cfg = UpdateConfig::default();
-                d.update_form = cfg.clone();
-                m.update.config = Some(cfg);
-            }
-            if m.update.can_install()
-                && let Some(c) = m.update.check.clone()
-            {
-                m.update.fatal_install = false;
-                m.update.phase = UpdatePhase::Installing;
-                m.update.error = None;
-                fx.push(Effect::InstallUpdate(c));
-            } else if m.update.phase == crate::state::UpdatePhase::Idle {
-                m.update.fatal_install = true;
-                start_check(m, now, true, &mut fx);
-            }
-        }
-        Msg::OpenFolder(p) => fx.push(Effect::OpenFolder(p)),
-        Msg::CopyText { text, notice } => fx.push(Effect::CopyText { text, notice }),
-        Msg::Tick { busy } => {
-            m.busy = busy;
-            let every = if m.update.error.is_some() {
-                RETRY_AFTER_FAILURE
-            } else {
-                CHECK_EVERY
-            };
-            if m.update.enabled() && elapsed(m.update.last_check, now) >= Some(every) {
-                start_check(m, now, false, &mut fx);
-            }
-            if !m.strategy.paused {
-                automatic(m, busy, now, &mut fx);
-            }
-            local_due(m, now, &mut fx);
-        }
-        Msg::LocalRefresh => collect_local(m, true, &mut fx),
-        Msg::LocalCollected {
-            result,
-            elapsed,
-            slow,
-        } => {
-            if slow && result.is_ok() {
-                m.local_slow = Some(now);
-            }
-            let l = &mut m.local;
-            l.loading = false;
-            l.updated = Some(now);
-            l.elapsed = Some(elapsed);
-            match result {
-                Ok(mut r) => {
-                    if !slow && let Some(prev) = &l.report {
-                        telepad_domain::local::keep_slow(&mut r, prev);
-                    }
-                    l.report = Some(*r);
-                    l.error = None;
-                }
-                Err(e) => l.error = Some(collector::ReadError::other(e)),
-            }
-        }
-        Msg::LocalTerminal => fx.push(Effect::OpenLocalTerminal),
-        Msg::SetPaused(paused) => {
-            if m.strategy.paused != paused {
-                m.strategy.paused = paused;
-                m.paused_at = paused.then_some(now);
-                say(
-                    m,
-                    now,
-                    if paused {
-                        "Automatic checks paused — Refresh all still works"
-                    } else {
-                        "Automatic checks resumed"
-                    },
-                );
-                save_strategy(m, &mut fx);
-                if !paused {
-                    // Catch up at once on what came due while paused.
-                    m.last_refresh = None;
-                    m.last_ping = None;
-                }
-            }
-        }
-        Msg::PauseHosts { aliases, paused } => {
-            let mut n = 0;
-            for a in aliases {
-                if !m.hosts.iter().any(|h| h.entry.alias == a) {
-                    continue;
-                }
-                let changed = if paused {
-                    m.paused_hosts.insert(a.clone())
-                } else {
-                    m.paused_hosts.remove(&a)
-                };
-                if changed {
-                    n += 1;
-                    if m.strategy_ok {
-                        fx.push(Effect::SaveHostPaused { alias: a, paused });
-                    }
-                }
-            }
-            if n > 0 {
-                let what = if n == 1 {
-                    "1 host".to_string()
-                } else {
-                    format!("{n} hosts")
-                };
-                say(
-                    m,
-                    now,
-                    if paused && n == 1 {
-                        format!("Paused {what} — its own Refresh still reads it")
-                    } else if paused {
-                        format!("Paused {what} — their own Refresh still reads them")
-                    } else {
-                        format!("Resumed {what}")
-                    },
-                );
-                if !paused {
-                    // Read at once on the next tick.
-                    m.last_refresh = None;
-                    m.last_ping = None;
-                }
-            }
-        }
-        Msg::StrategyOpen => {
-            d.strategy = crate::state::StrategyDraft {
-                form: m.strategy,
-                error: None,
-                host_filter: std::mem::take(&mut d.strategy.host_filter),
-            };
-            m.ws.open(crate::workspace::Win::Strategy);
-        }
-        Msg::StrategyReset => {
-            d.strategy.form = telepad_domain::strategy::Strategy {
-                paused: m.strategy.paused,
-                ..Default::default()
-            };
-            d.strategy.error = None;
-        }
-        Msg::StrategySave => {
-            let form = telepad_domain::strategy::Strategy {
-                paused: m.strategy.paused,
-                ..d.strategy.form
-            };
-            match form.validate() {
-                Err(e) => d.strategy.error = Some(e),
-                Ok(()) => {
-                    d.strategy.error = None;
-                    d.strategy.form = form;
-                    if form != m.strategy {
-                        m.strategy = form;
-                        save_strategy(m, &mut fx);
-                        say(m, now, "Update strategy saved");
-                    }
-                }
-            }
-        }
-        Msg::Pinged(results) => pinged(m, results, now, &mut fx),
-
-        // Asked for by the user: everything, not only what is due.
-        Msg::RefreshAll => refresh_all(m, now, true, &mut fx),
-        Msg::Refresh(i) => {
-            if let Some(h) = m.hosts.get(i).filter(|h| !h.entry.unmonitored) {
-                fx.push(Effect::Collect(vec![full(&h.entry)]));
-            }
-        }
-        Msg::Ssh(i) => {
-            if let Some(h) = m.hosts.get(i) {
-                fx.push(match h.entry.access {
-                    Access::Rdp => Effect::OpenRdp(h.entry.clone()),
-                    Access::Ssh => Effect::OpenSsh(h.entry.clone()),
-                });
-            }
-        }
-        Msg::CopySsh(i) => {
-            if let Some(h) = m.hosts.get(i) {
-                fx.push(Effect::CopySshCommand(h.entry.clone()));
-            }
-        }
-        Msg::BmcSetup(i) => {
-            if let Some(h) = m.hosts.get(i) {
-                fx.push(Effect::OpenBmcSetup(h.entry.clone()));
-            }
-        }
-        Msg::DockerAction {
-            host,
-            container,
-            action,
-        } => {
-            let found = m.hosts.get(host).and_then(|h| {
-                let c = h
-                    .report
-                    .as_ref()?
-                    .docker
-                    .containers
-                    .iter()
-                    .find(|c| c.id == container)?;
-                Some((h.entry.clone(), Plan::container(c, action)))
-            });
-            match found {
-                Some((entry, Ok(plan))) => fx.push(Effect::OpenDockerAction(entry, plan)),
-                Some((_, Err(e))) => say(m, now, e),
-                None => say(m, now, "That container is gone; refresh the host"),
-            }
-        }
-        Msg::StackAction {
-            host,
-            stack,
-            action,
-        } => {
-            let found = m.hosts.get(host).and_then(|h| {
-                let d = &h.report.as_ref()?.docker;
-                let cs: Vec<&Container> =
-                    d.containers.iter().filter(|c| c.stack == stack).collect();
-                let first = cs.first()?;
-                let plan = match d.stack_manager(&cs) {
-                    Manager::Portainer { .. } => Err(format!(
-                        "{stack} is a Portainer stack: change it in Portainer"
-                    )),
-                    Manager::Standalone => Err(format!("{stack} is not a compose stack")),
-                    Manager::Compose { .. } => {
-                        ComposeProject::from_container(first).and_then(|p| Plan::stack(&p, action))
-                    }
-                };
-                Some((h.entry.clone(), plan))
-            });
-            match found {
-                Some((entry, Ok(plan))) => fx.push(Effect::OpenDockerAction(entry, plan)),
-                Some((_, Err(e))) => say(m, now, e),
-                None => say(m, now, "That stack is gone; refresh the host"),
-            }
-        }
-        Msg::ShowRunInfo { host, container } => {
-            let found = m.hosts.get(host).and_then(|h| {
-                let c = h
-                    .report
-                    .as_ref()?
-                    .docker
-                    .containers
-                    .iter()
-                    .find(|c| c.id == container)?;
-                Some((h.entry.clone(), c.clone()))
-            });
-            if let Some((entry, c)) = found {
-                d.run_info = Some(RunInfoView::Loading {
-                    host: entry.alias.to_string(),
-                    container: c.name.clone(),
-                });
-                fx.push(Effect::FetchRunInfo(entry, Box::new(c)));
-            }
-        }
-        Msg::CloseRunInfo => d.run_info = None,
-        Msg::SwarmService {
-            host,
-            service,
-            action,
-        } => {
-            let plan = swarm(m, host).map(|(e, sw)| {
-                let ok = sw.services.iter().any(|s| s.name == service);
-                (
-                    e,
-                    if ok {
-                        Plan::swarm_service(&service, action)
-                    } else {
-                        Err(gone("service"))
-                    },
-                )
-            });
-            open_plan(m, now, &mut fx, plan);
-        }
-        Msg::SwarmStackRemove { host, stack } => {
-            let plan = swarm(m, host).map(|(e, sw)| {
-                let ok = sw.stacks.iter().any(|(s, _)| *s == stack);
-                (
-                    e,
-                    if ok {
-                        Plan::swarm_stack_remove(&stack)
-                    } else {
-                        Err(gone("stack"))
-                    },
-                )
-            });
-            open_plan(m, now, &mut fx, plan);
-        }
-        Msg::SwarmNode {
-            host,
-            node_id,
-            action,
-        } => {
-            let plan = swarm(m, host).map(|(e, sw)| {
-                let plan = match sw.nodes.iter().find(|n| n.id == node_id) {
-                    Some(n) => Plan::swarm_node(&n.id, &n.hostname, action),
-                    None => Err(gone("node")),
-                };
-                (e, plan)
-            });
-            open_plan(m, now, &mut fx, plan);
-        }
-        Msg::KubeWorkload {
-            host,
-            namespace,
-            name,
-            action,
-        } => {
-            let plan = m.hosts.get(host).and_then(|h| {
-                let k = h.report.as_ref()?.cluster.kube.as_ref()?;
-                let plan = match k
-                    .workloads
-                    .iter()
-                    .find(|w| w.namespace == namespace && w.name == name)
-                {
-                    Some(w) => Plan::kube_workload(&k.tool, w, action),
-                    None => Err(gone("workload")),
-                };
-                Some((h.entry.clone(), plan))
-            });
-            open_plan(m, now, &mut fx, plan);
-        }
-        Msg::RunInfoLoaded(info) => {
-            // Ignore a late answer for a window that was closed or replaced.
-            if matches!(&d.run_info, Some(RunInfoView::Loading { container, .. }) if *container == info.container)
-            {
-                d.run_info = Some(RunInfoView::Ready(info));
-            }
-        }
-        Msg::Select(i) => {
-            m.selected = i.filter(|&i| i < m.hosts.len());
-            if m.selected.is_some() {
-                m.ws.open(crate::workspace::Win::Host);
-            }
-        }
-        Msg::MoveHost { from, to } => {
-            if from != to && from < m.hosts.len() && to < m.hosts.len() {
-                let selected = selected_id(m);
-                let h = m.hosts.remove(from);
-                m.hosts.insert(to, h);
-                m.selected =
-                    selected.and_then(|id| m.hosts.iter().position(|h| h.entry.id == Some(id)));
-                fx.push(Effect::SaveOrder(
-                    m.hosts.iter().filter_map(|h| h.entry.id).collect(),
-                ));
-            }
-        }
-        Msg::OrderSaved(Ok(())) => {}
-        Msg::OrderSaved(Err(e)) => {
-            say(m, now, format!("Cannot save the host order: {e}"));
-            // Back to the order in the database; results are kept by host id.
-            fx.push(Effect::LoadHosts);
-        }
-        Msg::ShowOverview(page) => {
-            m.overview = page;
-            m.ws.open(match page {
-                crate::state::OverviewPage::Hosts => crate::workspace::Win::Overview,
-                crate::state::OverviewPage::Docker => crate::workspace::Win::Docker,
-            });
-        }
-        Msg::Ws(w) => {
-            m.ws.update(w);
-        }
-        Msg::SortBy(key) => d.sort = d.sort.clicked(key),
-        Msg::SetCompactHostList(compact) => {
-            if d.compact_host_list != compact {
-                d.compact_host_list = compact;
-                fx.push(Effect::SaveUiPrefs(d.ui_prefs(m)));
-            }
-        }
-        Msg::SetGroupByStatus(group) => {
-            if d.group_by_status != group {
-                d.group_by_status = group;
-                fx.push(Effect::SaveUiPrefs(d.ui_prefs(m)));
-            }
-        }
-        Msg::SetOverviewCards(cards) => {
-            if d.overview_cards != cards {
-                d.overview_cards = cards;
-                fx.push(Effect::SaveUiPrefs(d.ui_prefs(m)));
-            }
-        }
-        Msg::SetSort(sort) => d.sort = sort,
-        Msg::SetTheme(theme) => {
-            if d.theme != theme {
-                d.theme = theme;
-                fx.push(Effect::SaveUiPrefs(d.ui_prefs(m)));
-            }
-        }
-        Msg::SetEditorScheme(key) => {
-            if d.editor_scheme != key {
-                d.editor_scheme = key;
-                fx.push(Effect::SaveUiPrefs(d.ui_prefs(m)));
-            }
-        }
-        Msg::SetEditorKeymap(key) => {
-            if d.editor_keymap != key {
-                d.editor_keymap = key;
-                fx.push(Effect::SaveUiPrefs(d.ui_prefs(m)));
-            }
-        }
-        Msg::UiPrefsSaved(Ok(())) => {}
-        Msg::PrefsSaved(Ok(())) => {}
-        Msg::PrefsSaved(Err(e)) => say(m, now, format!("Cannot save the workspaces: {e}")),
+        msg @ (Msg::Started { .. }
+        | Msg::Fatal(..)
+        | Msg::FatalNewer(..)
+        | Msg::NewerDb(..)
+        | Msg::FatalUpdate
+        | Msg::OpenFolder(..)
+        | Msg::CopyText { .. }
+        | Msg::ShowOverview(..)
+        | Msg::Ws(..)
+        | Msg::SortBy(..)
+        | Msg::SetCompactHostList(..)
+        | Msg::SetGroupByStatus(..)
+        | Msg::SetOverviewCards(..)
+        | Msg::SetSort(..)
+        | Msg::SetTheme(..)
+        | Msg::SetEditorScheme(..)
+        | Msg::SetEditorKeymap(..)
+        | Msg::UiPrefsSaved(..)
+        | Msg::PrefsSaved(..)
+        | Msg::UpdateWindow(..)
+        | Msg::UpdateCheck
+        | Msg::UpdateInstall
+        | Msg::UpdateLater
+        | Msg::UpdateSaveSettings
+        | Msg::UpdateSettingsSaved(..)
+        | Msg::Restart
+        | Msg::OpenUrl(..)
+        | Msg::UpdateChecked(..)
+        | Msg::UpdateInstalled(..)
+        | Msg::Notice(..)) => app::app(m, d, &mut fx, now, msg),
+        msg @ (Msg::Tick { .. }
+        | Msg::LocalRefresh
+        | Msg::LocalCollected { .. }
+        | Msg::LocalTerminal
+        | Msg::SetPaused(..)
+        | Msg::PauseHosts { .. }
+        | Msg::StrategyOpen
+        | Msg::StrategyReset
+        | Msg::StrategySave
+        | Msg::Pinged(..)
+        | Msg::RefreshAll
+        | Msg::Refresh(..)
+        | Msg::Collected(..)) => reads::reads(m, d, &mut fx, now, msg),
+        msg @ (Msg::Ssh(..)
+        | Msg::CopySsh(..)
+        | Msg::BmcSetup(..)
+        | Msg::DockerAction { .. }
+        | Msg::StackAction { .. }
+        | Msg::ShowRunInfo { .. }
+        | Msg::CloseRunInfo
+        | Msg::SwarmService { .. }
+        | Msg::SwarmStackRemove { .. }
+        | Msg::SwarmNode { .. }
+        | Msg::KubeWorkload { .. }
+        | Msg::RunInfoLoaded(..)) => containers::containers(m, d, &mut fx, now, msg),
+        msg @ (Msg::Select(..)
+        | Msg::MoveHost { .. }
+        | Msg::OrderSaved(..)
+        | Msg::SelectAlias(..)
+        | Msg::AddHost
+        | Msg::Edit(..)
+        | Msg::Clone(..)
+        | Msg::KeysFound(..)
+        | Msg::Delete(..)
+        | Msg::ConfirmDelete
+        | Msg::CancelDelete
+        | Msg::EditorSave
+        | Msg::EditorDelete
+        | Msg::EditorClose
+        | Msg::EditorBrowseKey
+        | Msg::KeyPicked(..)
+        | Msg::HostsLoaded { .. }
+        | Msg::HostSaved(..)
+        | Msg::HostDeleted { .. }) => hosts::hosts(m, d, &mut fx, now, msg),
         Msg::Wk(_) | Msg::Config(_) => {}
-        Msg::UiPrefsSaved(Err(e)) => say(m, now, format!("Cannot save view settings: {e}")),
-        Msg::SelectAlias(alias) => {
-            m.selected = m.hosts.iter().position(|h| h.entry.alias == alias);
-            if m.selected.is_some() {
-                m.ws.open(crate::workspace::Win::Host);
-            }
-        }
-        Msg::AddHost => {
-            d.editor = Some(Editor::empty());
-            fx.push(Effect::FindKeys);
-        }
-        Msg::Edit(i) => {
-            if let Some(h) = m.hosts.get(i) {
-                let mut ed = Editor::new(h.entry.clone());
-                ed.set_rdp(m.rdp.get(h.entry.alias.as_str()));
-                if telepad_domain::rdp::RDP_CREDENTIALS {
-                    fx.push(Effect::RdpCredCheck {
-                        address: ed.rdp_address(),
-                    });
-                }
-                d.editor = Some(ed);
-                fx.push(Effect::FindKeys);
-            }
-        }
-        Msg::Clone(i) => {
-            if let Some(h) = m.hosts.get(i) {
-                let mut ed = Editor::clone_of(&h.entry);
-                // The copy's settings are new for the clone (saved with it).
-                ed.set_rdp(m.rdp.get(h.entry.alias.as_str()));
-                ed.rdp_saved = None;
-                d.editor = Some(ed);
-                fx.push(Effect::FindKeys);
-            }
-        }
-        Msg::OpenRdp(i) => {
-            if let Some(h) = m.hosts.get(i) {
-                fx.push(Effect::OpenRdp(h.entry.clone()));
-            }
-        }
-        Msg::RdpLoaded(Ok(map)) => m.rdp = map,
-        Msg::RdpLoaded(Err(e)) => say(m, now, format!("Remote Desktop settings: {e}")),
-        Msg::EditorRdpImport => fx.push(Effect::PickRdpFile),
-        Msg::RdpPicked(Ok(r)) => {
-            if let Some(ed) = &mut d.editor {
-                let saved = ed.rdp_saved.clone();
-                ed.set_rdp(Some(&r));
-                ed.rdp_saved = saved;
-                if ed.entry.hostname.trim().is_empty() && !r.address.is_empty() {
-                    ed.entry.hostname = r.address.clone();
-                }
-                say(
-                    m,
-                    now,
-                    "Remote Desktop settings read from the file; Save keeps them",
-                );
-            }
-        }
-        Msg::RdpPicked(Err(e)) => say(m, now, e),
-        Msg::EditorRdpExport => {
-            if let Some(ed) = &mut d.editor {
-                match (ed.build(), ed.build_rdp()) {
-                    (Ok(e), Ok(r)) => {
-                        let host = if e.hostname.is_empty() {
-                            e.alias.to_string()
-                        } else {
-                            e.hostname.clone()
-                        };
-                        let port = if e.access == Access::Rdp {
-                            e.port
-                        } else {
-                            3389
-                        };
-                        fx.push(Effect::ExportRdp {
-                            alias: e.alias.to_string(),
-                            text: r.unwrap_or_default().render(&host, port),
-                        });
-                    }
-                    (Err(x), _) | (_, Err(x)) => ed.error = Some(x),
-                }
-            }
-        }
-        Msg::EditorRdpCredCheck => {
-            if let Some(ed) = &mut d.editor {
-                ed.rdp_cred_saved = None;
-                fx.push(Effect::RdpCredCheck {
-                    address: ed.rdp_address(),
-                });
-            }
-        }
-        Msg::EditorRdpCredSave => {
-            if let Some(ed) = &mut d.editor
-                && !ed.rdp_cred_busy
-            {
-                let login = ed.rdp_login();
-                ed.rdp_cred_note = if login.is_empty() {
-                    Some(Err(
-                        "Set the user first (Remote Desktop settings or User)".into()
-                    ))
-                } else if ed.rdp_cred_pass.is_empty() {
-                    Some(Err("Type the password".into()))
-                } else if ed.rdp_cred_pass != ed.rdp_cred_pass2 {
-                    Some(Err("The two passwords differ".into()))
-                } else {
-                    fx.push(Effect::RdpCredSave {
-                        address: ed.rdp_address(),
-                        user: login,
-                        password: std::mem::take(&mut ed.rdp_cred_pass),
-                    });
-                    ed.rdp_cred_pass2 = Default::default();
-                    ed.rdp_cred_busy = true;
-                    None
-                };
-            }
-        }
-        Msg::EditorRdpCredForget => {
-            if let Some(ed) = &mut d.editor
-                && !ed.rdp_cred_busy
-            {
-                ed.rdp_cred_busy = true;
-                fx.push(Effect::RdpCredForget {
-                    address: ed.rdp_address(),
-                });
-            }
-        }
-        Msg::RdpCredState {
-            address,
-            saved,
-            result,
-        } => {
-            if let Some(ed) = &mut d.editor
-                && ed.rdp_address() == address
-            {
-                ed.rdp_cred_saved = Some(saved);
-                ed.rdp_cred_busy = false;
-                ed.rdp_cred_note = match result {
-                    Ok(t) if t.is_empty() => None,
-                    r => Some(r),
-                };
-            }
-        }
-        Msg::RdpSaved(Ok(())) => {}
-        Msg::RdpSaved(Err(e)) => say(m, now, format!("Remote Desktop settings not saved: {e}")),
-        Msg::KeysFound(keys) => {
-            if let Some(ed) = &mut d.editor {
-                ed.key_choices = keys;
-            }
-        }
-        Msg::Delete(i) => {
-            if let Some(h) = m.hosts.get(i)
-                && let Some(id) = h.entry.id
-            {
-                m.pending_delete = Some((id, h.entry.alias.to_string()));
-            }
-        }
-        Msg::ConfirmDelete => {
-            if let Some((id, alias)) = m.pending_delete.take() {
-                fx.push(Effect::DeleteHost { id, alias });
-            }
-        }
-        Msg::CancelDelete => m.pending_delete = None,
-        Msg::EditorSave => {
-            if let Some(ed) = &mut d.editor {
-                match (ed.build(), ed.build_rdp()) {
-                    (Ok(entry), Ok(rdp)) => {
-                        // Written after the host itself (Msg::HostSaved).
-                        ed.rdp_pending = (rdp != ed.rdp_saved).then_some(rdp);
-                        fx.push(Effect::SaveHost(entry));
-                    }
-                    (Err(e), _) | (_, Err(e)) => ed.error = Some(e),
-                }
-            }
-        }
-        Msg::EditorDelete => {
-            if let Some(ed) = d.editor.take()
-                && let Some(id) = ed.entry.id
-            {
-                fx.push(Effect::DeleteHost {
-                    id,
-                    alias: ed.entry.alias.to_string(),
-                });
-            }
-        }
-        Msg::EditorClose => d.editor = None,
-        Msg::EditorBrowseKey => {
-            let current = d
-                .editor
-                .as_ref()
-                .map(|e| e.identity.clone())
-                .unwrap_or_default();
-            fx.push(Effect::PickKeyFile(current));
-        }
-        Msg::KeyPicked(p) => {
-            if let Some(ed) = &mut d.editor {
-                ed.identity = p.display().to_string();
-            }
-        }
-        Msg::Import => fx.push(Effect::PickImportFile),
-        Msg::ImportSshConfig => fx.push(Effect::ReadUserSshConfig),
-        Msg::ImportOpened(Ok((path, inventory))) => {
-            if inventory.hosts.is_empty() {
-                say(m, now, format!("No hosts found in {}", path.display()));
-            } else {
-                fx.push(Effect::PreviewImport {
-                    inventory: inventory.clone(),
-                    mode: ImportMode::Merge,
-                });
-                m.import = Some(ImportDialog {
-                    path,
-                    inventory,
-                    mode: ImportMode::Merge,
-                    preview: Ok(ImportSummary::default()),
-                    skipped: Vec::new(),
-                });
-            }
-        }
-        Msg::ImportOpened(Err((path, e))) => {
-            say(m, now, format!("Cannot import {}: {e}", path.display()));
-        }
-        Msg::KeysOpen => {
-            if d.keys.is_none() {
-                d.keys = Some(KeysDraft::default());
-            }
-            if m.auth_keys.is_empty() {
-                fx.extend(load_keys(m, None));
-            }
-            if m.key_run.as_ref().is_some_and(|r| !r.running()) {
-                m.key_run = None;
-            }
-        }
-        Msg::KeysClose => {
-            d.keys = None;
-            if m.key_run.as_ref().is_some_and(|r| !r.running()) {
-                m.key_run = None;
-            }
-        }
-        Msg::KeysSelectAll(on) => {
-            if let Some(k) = &mut d.keys {
-                for i in k.listed(m) {
-                    let e = &m.hosts[i].entry;
-                    if let (Some(id), true) = (e.id, key_selectable(e)) {
-                        if on {
-                            k.selected.insert(id);
-                        } else {
-                            k.selected.remove(&id);
-                        }
-                    }
-                }
-            }
-        }
-        Msg::KeysToggle(id) => {
-            if let Some(k) = &mut d.keys
-                && m.hosts
-                    .iter()
-                    .any(|h| h.entry.id == Some(id) && key_selectable(&h.entry))
-                && !k.selected.remove(&id)
-            {
-                k.selected.insert(id);
-            }
-        }
-        Msg::KeysAsk(action) => {
-            if let Some(k) = &mut d.keys
-                && PublicKey::parse(&k.text).is_ok()
-                && !k.chosen(m).is_empty()
-                && !m.key_run.as_ref().is_some_and(KeyRun::running)
-            {
-                k.confirm = Some(action);
-                k.typed.clear();
-            }
-        }
-        Msg::AkLoad(aliases) => fx.extend(load_keys(m, aliases)),
-        Msg::AkListed { alias, result } => {
-            if m.hosts.iter().any(|h| h.entry.alias == alias) {
-                let v = match result {
-                    Ok(k) => crate::state::AkHost::Ready(k),
-                    Err(e) => crate::state::AkHost::Failed(e),
-                };
-                m.auth_keys.insert(alias, v);
-            }
-        }
-        Msg::AkTab(tab) => {
-            if let Some(k) = &mut d.keys {
-                k.tab = tab;
-            }
-            if tab == crate::state::KeysTab::MyKeys
-                && m.my_keys.keys.is_none()
-                && !m.my_keys.loading
-            {
-                fx.extend(my_keys(m, d, crate::mykeys::MkMsg::Load));
-            }
-        }
-        Msg::MyKeys(mk) => fx.extend(my_keys(m, d, mk)),
-        Msg::AkPrepare {
-            action,
-            line,
-            aliases,
-        } => {
-            let k = d.keys.get_or_insert_with(KeysDraft::default);
-            if k.confirm.is_none() && !m.key_run.as_ref().is_some_and(KeyRun::running) {
-                k.text = line;
-                k.selected = m
-                    .hosts
-                    .iter()
-                    .filter(|h| {
-                        aliases.iter().any(|a| *a == h.entry.alias) && key_selectable(&h.entry)
-                    })
-                    .filter_map(|h| h.entry.id)
-                    .collect();
-                k.tab = crate::state::KeysTab::AddRevoke;
-                k.typed.clear();
-                if PublicKey::parse(&k.text).is_ok() && !k.chosen(m).is_empty() {
-                    k.confirm = Some(action);
-                }
-            }
-        }
-        Msg::KeysConfirmCancel => {
-            if let Some(k) = &mut d.keys {
-                k.confirm = None;
-                k.typed.clear();
-            }
-        }
-        Msg::KeysRun => {
-            let Some(k) = &mut d.keys else { return fx };
-            let Some(action) = k.confirm else { return fx };
-            if k.typed.trim() != action.word() || m.key_run.as_ref().is_some_and(KeyRun::running) {
-                return fx;
-            }
-            let Ok(key) = PublicKey::parse(&k.text) else {
-                return fx;
-            };
-            let hosts: Vec<HostEntry> = k.chosen(m).into_iter().cloned().collect();
-            let group = match telepad_domain::authorized_keys::check_group(&k.group) {
-                Ok(g)
-                    if g.is_empty()
-                        || action != telepad_domain::authorized_keys::KeyAction::Add =>
-                {
-                    None
-                }
-                Ok(g) => Some(g),
-                Err(e) => {
-                    say(m, now, e);
-                    return fx;
-                }
-            };
-            k.confirm = None;
-            k.typed.clear();
-            if hosts.is_empty() {
-                return fx;
-            }
-            m.key_run = Some(KeyRun {
-                action,
-                fingerprint: key.fingerprint(),
-                comment: key.comment.clone(),
-                results: hosts.iter().map(|h| (h.alias.to_string(), None)).collect(),
-            });
-            fx.push(Effect::ApplyKey {
-                action,
-                key,
-                hosts,
-                group,
-            });
-        }
-        Msg::KeyResult { alias, outcome } => {
-            let was_running = m.key_run.as_ref().is_some_and(KeyRun::running);
-            if let Some(run) = &mut m.key_run
-                && let Some(slot) = run
-                    .results
-                    .iter_mut()
-                    .find(|(a, r)| *a == alias && r.is_none())
-            {
-                slot.1 = Some(outcome);
-                if !run.running() {
-                    let ok = run
-                        .results
-                        .iter()
-                        .filter(|(_, r)| r.as_ref().is_some_and(KeyOutcome::ok))
-                        .count();
-                    let total = run.results.len();
-                    let text = format!(
-                        "{}: {ok} of {total} host(s) done{}",
-                        run.action.title(),
-                        if ok < total {
-                            format!(", {} failed or refused", total - ok)
-                        } else {
-                            String::new()
-                        }
-                    );
-                    say(m, now, text);
-                }
-            }
-            // The run just finished: read the changed hosts again so the
-            // lists show the result.
-            let changed: Option<Vec<String>> = m
-                .key_run
-                .as_ref()
-                .filter(|r| was_running && !r.running())
-                .map(|r| r.results.iter().map(|(a, _)| a.clone()).collect());
-            if let Some(c) = changed {
-                fx.extend(load_keys(m, Some(c)));
-            }
-        }
-        Msg::PasteImport => d.paste = Some(PasteImport::default()),
-        Msg::PasteCancel => d.paste = None,
-        Msg::PasteFromClipboard => fx.push(Effect::ReadClipboard),
-        Msg::ClipboardRead(r) => match (&mut d.paste, r) {
-            (Some(p), Ok(text)) => {
-                if !p.text.trim().is_empty() && !p.text.ends_with('\n') {
-                    p.text.push('\n');
-                }
-                p.text.push_str(&text);
-            }
-            (Some(p), Err(e)) => p.problems = vec![format!("Cannot read the clipboard: {e}")],
-            (None, _) => {}
-        },
-        Msg::PasteApply => {
-            if let Some(p) = &d.paste {
-                fx.push(Effect::ReadPasted(p.text.clone()));
-            }
-        }
-        Msg::PasteRead {
-            inventory,
-            problems,
-        } => {
-            if let Some(p) = &mut d.paste {
-                if inventory.hosts.is_empty() {
-                    p.problems = problems;
-                    p.problems.insert(0, "No hosts found in the text".into());
-                } else {
-                    d.paste = None;
-                    fx.push(Effect::PreviewImport {
-                        inventory: inventory.clone(),
-                        mode: ImportMode::Merge,
-                    });
-                    m.import = Some(ImportDialog {
-                        path: "pasted text".into(),
-                        inventory,
-                        mode: ImportMode::Merge,
-                        preview: Ok(ImportSummary::default()),
-                        skipped: problems,
-                    });
-                }
-            }
-        }
-        Msg::ImportMode(mode) => {
-            if let Some(dlg) = &mut m.import
-                && dlg.mode != mode
-            {
-                dlg.mode = mode;
-                fx.push(Effect::PreviewImport {
-                    inventory: dlg.inventory.clone(),
-                    mode,
-                });
-            }
-        }
-        Msg::ImportPreviewed(r) => {
-            if let Some(dlg) = &mut m.import {
-                dlg.preview = r;
-            }
-        }
-        Msg::ImportApply => {
-            if let Some(dlg) = &m.import
-                && dlg.preview.is_ok()
-            {
-                fx.push(Effect::ApplyImport {
-                    inventory: dlg.inventory.clone(),
-                    mode: dlg.mode,
-                });
-            }
-        }
-        Msg::Imported(Ok(s)) => {
-            if let Some(dlg) = m.import.take() {
-                say(
-                    m,
-                    now,
-                    format!(
-                        "Imported {}: {} added, {} updated, {} unchanged, {} removed",
-                        dlg.path.display(),
-                        s.added,
-                        s.updated,
-                        s.unchanged,
-                        s.removed.len()
-                    ),
-                );
-            }
-            fx.push(Effect::LoadHosts);
-        }
-        Msg::Imported(Err(e)) => {
-            if let Some(dlg) = &mut m.import {
-                dlg.preview = Err(format!("Import failed, nothing changed: {e}"));
-            }
-        }
-        Msg::ImportCancel => m.import = None,
-        Msg::Export => fx.push(Effect::PickExportFile),
-        Msg::Exported(r) => {
-            let text = match r {
-                Ok((n, path)) => format!("Exported {n} hosts to {}", path.display()),
-                Err(e) => format!("Export failed: {e}"),
-            };
-            say(m, now, text);
-        }
-
-        Msg::UpdateWindow(open) => m.update.window = open,
-        Msg::UpdateCheck => start_check(m, now, true, &mut fx),
-        Msg::UpdateInstall => {
-            if m.update.can_install()
-                && let Some(c) = m.update.check.clone()
-            {
-                m.update.phase = UpdatePhase::Installing;
-                m.update.error = None;
-                fx.push(Effect::InstallUpdate(c));
-            }
-        }
-        Msg::UpdateLater => {
-            m.update.later = true;
-            m.update.window = false;
-        }
-        Msg::UpdateSaveSettings => {
-            let c = UpdateConfig {
-                repo: d.update_form.repo.trim().to_string(),
-                ..d.update_form.clone()
-            };
-            match c.validate() {
-                Ok(()) => fx.push(Effect::SaveUpdateConfig(c)),
-                Err(e) => d.update_form_error = Some(e),
-            }
-        }
-        Msg::UpdateSettingsSaved(Ok(c)) => {
-            d.update_form_error = None;
-            d.update_form = c.clone();
-            m.update.config = Some(c);
-            m.update.check = None;
-            say(m, now, "Update settings saved");
-            if m.update.enabled() {
-                start_check(m, now, true, &mut fx);
-            }
-        }
-        Msg::UpdateSettingsSaved(Err(e)) => d.update_form_error = Some(e),
-        Msg::Restart => fx.push(Effect::Relaunch),
-        Msg::OpenUrl(url) => fx.push(Effect::OpenUrl(url)),
-
-        Msg::Collected(u) => collected(m, u, now, &mut fx),
-        Msg::HostsLoaded {
-            hosts,
-            refused,
-            ssh_config_error,
-        } => {
-            if !refused.is_empty() {
-                say(
-                    m,
-                    now,
-                    format!(
-                        "Hosts left out, their name is not a valid alias: {}",
-                        refused.join(", ")
-                    ),
-                );
-            }
-            if let Some(e) = ssh_config_error {
-                say(m, now, e);
-            }
-            match hosts {
-                Ok(entries) => reconcile(m, entries, now, &mut fx),
-                Err(e) => say(m, now, format!("Cannot read hosts: {e}")),
-            }
-        }
-        Msg::HostSaved(Ok((id, alias))) => {
-            if let Some(settings) = d.editor.take().and_then(|ed| ed.rdp_pending) {
-                fx.push(Effect::SaveRdp {
-                    alias: alias.clone(),
-                    settings,
-                });
-            }
-            m.select_after_load = Some(id);
-            say(m, now, format!("Saved {alias}"));
-            fx.push(Effect::LoadHosts);
-        }
-        Msg::HostSaved(Err(e)) => {
-            if let Some(ed) = &mut d.editor {
-                ed.error = Some(e);
-            }
-        }
-        Msg::HostDeleted { id, alias, result } => match result {
-            Ok(()) => {
-                if selected_id(m) == Some(id) {
-                    m.selected = None;
-                }
-                say(m, now, format!("Deleted {alias}"));
-                fx.push(Effect::LoadHosts);
-            }
-            Err(e) => say(m, now, format!("Cannot delete {alias}: {e}")),
-        },
-        Msg::UpdateChecked(r) => {
-            m.update.phase = UpdatePhase::Idle;
-            let install_now = std::mem::take(&mut m.update.fatal_install);
-            match r {
-                Ok(c) => {
-                    m.update.error = None;
-                    if c.newer {
-                        say(m, now, format!("Update {} available", c.version));
-                    } else if m.update.manual {
-                        say(m, now, format!("Telepad {CURRENT_VERSION} is up to date"));
-                    }
-                    m.update.check = Some(c);
-                    // Automatic install: only a newer release with a download for
-                    // this OS, and not after the user chose "Later".
-                    let auto = m.update.config.as_ref().is_some_and(|c| c.auto_install);
-                    if (install_now || (auto && !m.update.later))
-                        && m.update.can_install()
-                        && let Some(c) = m.update.check.clone()
-                    {
-                        m.update.phase = UpdatePhase::Installing;
-                        fx.push(Effect::InstallUpdate(c));
-                    } else if install_now && let Some(c) = &m.update.check {
-                        m.update.error = Some(if !c.newer {
-                            format!(
-                                "Telepad {CURRENT_VERSION} is already the latest release ({}).",
-                                c.version
-                            )
-                        } else {
-                            format!(
-                                "Release {} has no {} download.",
-                                c.version,
-                                telepad_domain::update::asset_name(&c.version)
-                            )
-                        });
-                    }
-                }
-                Err(e) => {
-                    if m.update.manual {
-                        say(m, now, format!("Update check failed: {e}"));
-                    }
-                    m.update.error = Some(e);
-                }
-            }
-        }
-        Msg::UpdateInstalled(Ok(v)) => {
-            say(m, now, format!("Updated to {v} — restart to use it"));
-            m.update.phase = UpdatePhase::Installed(v);
-        }
-        Msg::UpdateInstalled(Err(e)) => {
-            m.update.phase = UpdatePhase::Idle;
-            say(m, now, format!("Update failed: {e}"));
-            m.update.error = Some(e);
-        }
-        Msg::Notice(text) => say(m, now, text),
+        msg @ (Msg::OpenRdp(..)
+        | Msg::RdpLoaded(..)
+        | Msg::EditorRdpImport
+        | Msg::RdpPicked(..)
+        | Msg::EditorRdpExport
+        | Msg::EditorRdpCredCheck
+        | Msg::EditorRdpCredSave
+        | Msg::EditorRdpCredForget
+        | Msg::RdpCredState { .. }
+        | Msg::RdpSaved(..)) => hosts::remote_desktop(m, d, &mut fx, now, msg),
+        msg @ (Msg::Import
+        | Msg::ImportSshConfig
+        | Msg::ImportOpened(..)
+        | Msg::PasteImport
+        | Msg::PasteCancel
+        | Msg::PasteFromClipboard
+        | Msg::ClipboardRead(..)
+        | Msg::PasteApply
+        | Msg::PasteRead { .. }
+        | Msg::ImportMode(..)
+        | Msg::ImportPreviewed(..)
+        | Msg::ImportApply
+        | Msg::Imported(..)
+        | Msg::ImportCancel
+        | Msg::Export
+        | Msg::Exported(..)) => import_export::import_export(m, d, &mut fx, now, msg),
+        msg @ (Msg::KeysOpen
+        | Msg::KeysClose
+        | Msg::KeysSelectAll(..)
+        | Msg::KeysToggle(..)
+        | Msg::KeysAsk(..)
+        | Msg::AkLoad(..)
+        | Msg::AkListed { .. }
+        | Msg::AkTab(..)
+        | Msg::MyKeys(..)
+        | Msg::AkPrepare { .. }
+        | Msg::KeysConfirmCancel
+        | Msg::KeysRun
+        | Msg::KeyResult { .. }) => keys::keys(m, d, &mut fx, now, msg),
         Msg::Db(dm) => {
             let hosts = &m.hosts;
             let entry = |alias: &str| host_of(hosts, alias);

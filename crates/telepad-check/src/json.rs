@@ -65,6 +65,12 @@ macro_rules! dto {
     };
 }
 
+impl Print<String> for model::BmcError {
+    fn print(self) -> String {
+        self.to_string()
+    }
+}
+
 impl Print<&'static str> for model::SensorKind {
     fn print(self) -> &'static str {
         match self {
@@ -573,7 +579,7 @@ mod tests {
             }],
             sensors_note: Some("sensors_note 124".into()),
             has_bmc: true,
-            bmc_error: Some("bmc_error 127".into()),
+            bmc_error: Some(model::BmcError::NoAccess("bmc_error 127".into())),
             docker: model::Docker {
                 unavailable: Some("unavailable 130".into()),
                 runtime: "runtime 131".into(),

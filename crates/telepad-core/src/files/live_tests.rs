@@ -586,7 +586,7 @@ fn sftp_editor_load_save_conflict_and_links() {
     let bin = sftp::join(&base, "x.bin");
     put(&mut c, &bin, b"\x7fELF\x00\x01", 0o644);
     let (b, _) = edit::read_remote(&mut c, &bin).unwrap();
-    assert!(text::decode(&b).unwrap_err().contains("Binary"));
+    assert_eq!(text::decode(&b).unwrap_err(), text::DecodeError::Binary);
     assert!(
         edit::read_remote(&mut c, &base)
             .unwrap_err()

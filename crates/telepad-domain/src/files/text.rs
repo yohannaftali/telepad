@@ -73,16 +73,28 @@ pub fn too_big(size: u64) -> String {
 /// Bytes of a file → text. A byte order mark names the encoding (UTF-8,
 /// UTF-16); otherwise UTF-8, and text that is not valid UTF-8 is read as
 /// [`GUESS`] (`guessed`). Binary files are refused with the reason.
-pub fn decode(bytes: &[u8]) -> Result<Doc, String> {
+pub fn decode(bytes: &[u8]) -> Result<Doc, DecodeError> {
     decode_with(bytes, None)
+}
+
+/// Why bytes are not shown as text (#317).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DecodeError {
+    #[error("{}", too_big(*.0))]
+    TooBig(u64),
+    #[error("Binary file: it cannot be edited here (download it instead)")]
+    Binary,
+    /// The bytes are not valid in the encoding; the text names it.
+    #[error("{0}")]
+    Charset(String),
 }
 
 /// Bytes of a file → text in a chosen encoding (Reopen with Encoding, #203),
 /// or detected as [`decode`] does when `charset` is `None`. A byte order mark
 /// of the chosen encoding is taken off and remembered.
-pub fn decode_with(bytes: &[u8], charset: Option<Charset>) -> Result<Doc, String> {
+pub fn decode_with(bytes: &[u8], charset: Option<Charset>) -> Result<Doc, DecodeError> {
     if bytes.len() as u64 > MAX_EDIT {
-        return Err(too_big(bytes.len() as u64));
+        return Err(DecodeError::TooBig(bytes.len() as u64));
     }
     let (cs, bom, body) = match (charset, Charset::sniff(bytes)) {
         (None, Some((c, n))) => (c, true, &bytes[n..]),
@@ -91,14 +103,16 @@ pub fn decode_with(bytes: &[u8], charset: Option<Charset>) -> Result<Doc, String
         (None, None) => (Charset::Utf8, false, bytes),
     };
     if !cs.wide() && body.iter().take(8192).any(|&b| b == 0) {
-        return Err("Binary file: it cannot be edited here (download it instead)".into());
+        return Err(DecodeError::Binary);
     }
     let (s, cs, guessed) = match cs.decode(body) {
         Ok(s) => (s, cs, false),
-        Err(_) if charset.is_none() && cs == Charset::Utf8 && !bom => {
-            (GUESS.decode(body)?, GUESS, true)
-        }
-        Err(e) => return Err(e),
+        Err(_) if charset.is_none() && cs == Charset::Utf8 && !bom => (
+            GUESS.decode(body).map_err(DecodeError::Charset)?,
+            GUESS,
+            true,
+        ),
+        Err(e) => return Err(DecodeError::Charset(e)),
     };
     let s = s.as_str();
     let crlf_n = s.matches("\r\n").count();
@@ -748,13 +762,9 @@ mod tests {
 
     #[test]
     fn binary_and_big_files_are_refused() {
-        assert!(
-            decode(b"PK\x03\x04\x00\x00")
-                .unwrap_err()
-                .contains("Binary")
-        );
+        assert_eq!(decode(b"PK\x03\x04\x00\x00"), Err(DecodeError::Binary));
         let big = vec![b'a'; MAX_EDIT as usize + 1];
-        assert!(decode(&big).unwrap_err().contains("10 MiB"));
+        assert!(decode(&big).unwrap_err().to_string().contains("10 MiB"));
     }
 
     #[test]
@@ -802,6 +812,7 @@ mod tests {
         assert!(
             decode_with(b"caf\xe9", Some(Charset::Utf8))
                 .unwrap_err()
+                .to_string()
                 .contains("UTF-8")
         );
         let d = decode_with(b"\xEF\xBB\xBFok", Some(Charset::Utf8)).unwrap();

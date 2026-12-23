@@ -156,13 +156,33 @@ fn agent(timeout: Duration) -> ureq::Agent {
         .into()
 }
 
-fn http_error(e: ureq::Error) -> String {
-    match e {
-        ureq::Error::StatusCode(404) => "no release published yet".into(),
-        ureq::Error::StatusCode(403 | 429) => "GitHub rate limit reached; try again later".into(),
-        ureq::Error::StatusCode(c) => format!("GitHub answered HTTP {c}"),
-        other => format!("cannot reach GitHub: {other}"),
+/// What GitHub's API answered instead of a release (#317).
+#[derive(Debug, thiserror::Error)]
+enum ApiError {
+    #[error("no release published yet")]
+    NoRelease,
+    /// Few unsigned-in requests per hour and address are allowed (#34).
+    #[error("GitHub rate limit reached; try again later")]
+    RateLimit,
+    #[error("GitHub answered HTTP {0}")]
+    Status(u16),
+    #[error("{0}")]
+    Other(String),
+}
+
+impl From<ureq::Error> for ApiError {
+    fn from(e: ureq::Error) -> Self {
+        match e {
+            ureq::Error::StatusCode(404) => Self::NoRelease,
+            ureq::Error::StatusCode(403 | 429) => Self::RateLimit,
+            ureq::Error::StatusCode(c) => Self::Status(c),
+            other => Self::Other(format!("cannot reach GitHub: {other}")),
+        }
     }
+}
+
+fn http_error(e: ureq::Error) -> String {
+    ApiError::from(e).to_string()
 }
 
 impl Updater {
@@ -175,13 +195,7 @@ impl Updater {
         self.config.validate()?;
         match self.check_web() {
             Ok(c) => Ok(c),
-            Err(web) => self.check_api().map_err(|api| {
-                if api.contains("rate limit") {
-                    web
-                } else {
-                    format!("{web} (API: {api})")
-                }
-            }),
+            Err(web) => self.check_api().map_err(|api| both_failed(web, &api)),
         }
     }
 
@@ -221,17 +235,25 @@ impl Updater {
         Ok(web_check(&self.config, &tag, has_download))
     }
 
-    fn check_api(&self) -> Result<Check, String> {
+    fn check_api(&self) -> Result<Check, ApiError> {
         let mut resp = agent(Duration::from_secs(30))
             .get(&self.config.api_url())
             .header("Accept", "application/vnd.github+json")
-            .call()
-            .map_err(http_error)?;
+            .call()?;
         let text = resp
             .body_mut()
             .read_to_string()
-            .map_err(|e| format!("reading GitHub answer: {e}"))?;
-        parse_release(&text, &self.config)
+            .map_err(|e| ApiError::Other(format!("reading GitHub answer: {e}")))?;
+        parse_release(&text, &self.config).map_err(ApiError::Other)
+    }
+}
+
+/// The message when github.com and the API both failed: the API's limit says
+/// nothing about the reason, so it is left out.
+fn both_failed(web: String, api: &ApiError) -> String {
+    match api {
+        ApiError::RateLimit => web,
+        _ => format!("{web} (API: {api})"),
     }
 }
 
@@ -419,6 +441,16 @@ pub fn relaunch() -> Result<(), String> {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn a_rate_limit_leaves_only_the_first_reason() {
+        let e = |code| ApiError::from(ureq::Error::StatusCode(code));
+        assert_eq!(both_failed("web".into(), &e(429)), "web");
+        assert_eq!(
+            both_failed("web".into(), &e(500)),
+            "web (API: GitHub answered HTTP 500)"
+        );
+    }
 
     #[test]
     fn ignores_downloads_from_other_hosts_or_repos() {
