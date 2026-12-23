@@ -42,10 +42,11 @@ outside libraries: [DEPENDENCIES.md](../DEPENDENCIES.md)
 | `src/security.rs`, `src/certs.rs` | Security and Certificates pages, and their sections of a host page |
 | `src/keys.rs`, `src/mykeys.rs` | Authorized keys page: by server, by key, Add / revoke with its typed word, all accounts, My keys with Generate and Convert |
 | `src/host_sync.rs`, `src/logins.rs`, `src/strategy.rs`, `src/config.rs` | Host Management, Log info with security events, Update Strategy, Config |
-| `src/text_editor.rs` | The editor (`Ed`, one per editor window, kept while the window is hidden): tabs, find bar, status bar, compare, its dialogs. `view(p, Kind, editable)` puts the same editor in any page; a new kind of text = a new `Kind` |
+| `src/text_editor.rs` | The editor (`Ed`, one per editor window, kept while the window is hidden): tabs, find bar, status bar, compare, Code / Preview / Side by side of Markdown (#327), its dialogs. `view(p, Kind, editable)` puts the same editor in any page; a new kind of text = a new `Kind` |
 | `src/keymap.rs`, `src/schemes.rs` | The six shortcut styles (`press` looks a key up before the text sees it) and the colour schemes |
 | `src/files.rs` | File windows: one `Fm` per window (focus of the two lists, prepared lists, pictures, sizes of its parts), keys, dragging, navigation, details and icons, row and View menus |
 | `src/file_list.rs` | What a pane shows, prepared once until something changes: rows, groups, icons of file kinds, lines of the icons view (no drawing) |
+| `src/markup.rs` | Draws a formatted text (#327): the blocks of `telepad-domain`'s `files/markup.rs`, only those on screen; `Paper` keeps its own scroll position (previews), `sheet` draws with a kept list (editor) |
 | `src/files_panel.rs`, `src/files_dialogs.rs`, `src/preview.rs` | The panel below (transfers, history, shelf, search, disk use), every dialog of a file window, previews and Quick Look (Markdown as text, nothing loaded from outside) |
 | `src/database.rs` | Database windows: login, tree, the five tabs, data grid with editing, queries (in the text editor, `Kind::Query`), SQL log |
 | `src/database_structure.rs`, `src/database_dialogs.rs` | The structure editor; every dialog (exact SQL before anything runs, export, import, dumps, SQL files) |

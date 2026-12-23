@@ -18,10 +18,11 @@ const NOT_IN_CODE: [&str; 11] = [
 ];
 
 /// The libraries the two crates may name; all of them only compute.
-const LIBRARIES: [&str; 10] = [
+const LIBRARIES: [&str; 11] = [
     "telepad-domain",
     "encoding_rs",
     "minisign-verify",
+    "pulldown-cmark",
     "regex",
     "semver",
     "serde",

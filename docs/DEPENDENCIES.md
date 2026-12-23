@@ -39,7 +39,7 @@ yourself with `cargo audit --deny unmaintained --deny unsound`.
 |---|---|---|
 | [gpui-kit](#gpui-kit) | gui | the window and every widget |
 | [async-channel](#async-channel) | gui | results of threads to the window |
-| [pulldown-cmark](#pulldown-cmark) | gui | Markdown in the file preview |
+| [pulldown-cmark](#pulldown-cmark) | domain | Markdown in the file preview and the editor |
 | [rfd](#rfd) | runtime | native open / save file dialogs |
 | [arboard](#arboard) | runtime | system clipboard |
 | [rusqlite](#rusqlite) | core | `telepad.db`, `preference.db`, `history.db`, `update.db` |
@@ -110,9 +110,9 @@ device exists; same version as GPUI's, so nothing is added to the build.
 ### pulldown-cmark
 
 - **What:** a CommonMark (Markdown) parser that gives a stream of events.
-- **Who:** `telepad-gui`, without its HTML feature.
-- **Where:** `preview.rs` (`markdown`).
-- **When:** a `.md` file is previewed in a file window (#252).
+- **Who:** `telepad-domain`, without its HTML feature.
+- **Where:** `files/markup.rs` (`markdown`).
+- **When:** a `.md` file is previewed in a file window (#252) or in the editor (#327).
 - **Why:** Telepad draws the text itself from the events, so a link is only shown with its
   address and a picture only by its text: nothing is opened or loaded.
 

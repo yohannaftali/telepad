@@ -2182,6 +2182,21 @@ full path). Opening a file that already has a tab switches to it.
   nginx files (`nginx.conf`, files under `/nginx/`), `.py`, `.js`, `.ts`, `.php`, `.sql`,
   `.md`, `.rs`), else from a `#!` first line (`#!/bin/sh`); the status bar's language menu
   changes it. Files over 2 MiB are shown without colours.
+- **Markdown** (#327): a `.md` file (or any tab whose language is set to Markdown) has three buttons beside its path:
+  - **Code** — the text, as every file opens;
+  - **Preview** — formatted: headings, emphasis, lists, task lists, quotes, code, tables. It shows the text of the
+    tab, changes not saved yet included, and is only for reading: arrow keys, PgUp / PgDn, Space, Home and End
+    scroll it. **Find**, **Replace**, **Go to line** and **Insert a file** go back to the code;
+  - **Side by side** — the code on the left, the preview on the right; the preview follows a moment after you stop
+    typing. Scrolling one half moves the other to the same place (**Sync scroll** switches that off); drag the line
+    between them to change their widths. In a window too narrow for both, only the code is shown and a line says so.
+
+  **Ctrl+Shift+V** goes to the preview and back in every shortcut style. Each tab keeps its view while it is open.
+  Links are shown with their address and never opened, pictures only by their text: nothing is loaded from the
+  internet. **Save** works in every view.
+
+  ![A Markdown file side by side: the code on the left, its preview on the right](images/editor-markdown.png)
+
 - **Tabs**: a tab with changes that are not saved shows **●**; **×** (or a middle click,
   or Ctrl+W) closes it. **Right-click** the text for Undo, Cut, Copy, Paste, Find and Go to line with
   their keys.
@@ -2269,6 +2284,7 @@ full path). Opening a file that already has a tab switches to it.
 | Set / unset mark (select by moving) | — | — | — | — | Ctrl+Space | Alt+A, Ctrl+6 |
 | Start of line | Home | Home | Home | Home | Ctrl+A | Ctrl+A |
 | End of line | End | End | End | End | Ctrl+E | Ctrl+E |
+| Preview / back to the code (Markdown) | Ctrl+Shift+V | Ctrl+Shift+V* | Ctrl+Shift+V* | Ctrl+Shift+V* | Ctrl+Shift+V* | Ctrl+Shift+V* |
 | Keyboard shortcuts (this list) | Ctrl+K Ctrl+S | F1* | F1* | F1* | Ctrl+H B | Ctrl+G |
 
 \* = that editor has no default for the command; Telepad's choice.

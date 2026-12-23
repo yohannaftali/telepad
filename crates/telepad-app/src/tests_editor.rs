@@ -900,3 +900,59 @@ fn insert_a_file_loads_it_for_the_cursor() {
     );
     assert_eq!(edraft(&mut s, id).texts[&tab], "a: 1\n");
 }
+
+/// Code, Preview and Side by side (#327): per tab, only for a language with
+/// a preview, and never a change of the text.
+#[test]
+fn a_markdown_tab_has_views_of_its_own() {
+    let (mut s, id) = window(Mode::Sftp);
+    let tab = |s: &mut State, name: &str, text: &str| {
+        let path = format!("/srv/app/{name}");
+        ed(
+            s,
+            id,
+            EdMsg::OpenPath {
+                side: Side::Remote,
+                path,
+            },
+        );
+        let tab = editor(s).active.unwrap();
+        let doc = Doc {
+            text: text.into(),
+            ..Default::default()
+        };
+        ed(
+            s,
+            id,
+            EdMsg::Loaded {
+                tab,
+                load: Load::Open,
+                result: Ok((doc, stamp(1, 1))),
+            },
+        );
+        tab
+    };
+    let (a, b, yml) = (
+        tab(&mut s, "a.md", "# A\n"),
+        tab(&mut s, "b.markdown", "# B\n"),
+        tab(&mut s, "c.yml", "a: 1\n"),
+    );
+    let view = |s: &State, t| editor(s).tab(t).unwrap().view;
+    assert_eq!(view(&s, a), EdView::Code, "a file opens as its text");
+    ed(&mut s, id, EdMsg::SetView(a, EdView::Split));
+    ed(&mut s, id, EdMsg::SetView(b, EdView::Preview));
+    ed(&mut s, id, EdMsg::SetView(yml, EdView::Preview));
+    ed(&mut s, id, EdMsg::Activate(b));
+    ed(&mut s, id, EdMsg::Activate(a));
+    assert_eq!(
+        [view(&s, a), view(&s, b), view(&s, yml)],
+        [EdView::Split, EdView::Preview, EdView::Code]
+    );
+    let fx = ed(&mut s, id, EdMsg::Save(a));
+    assert!(fx.is_empty(), "a view changes nothing in the file");
+    ed(&mut s, id, EdMsg::SetLang(a, Lang::Yaml));
+    assert_eq!(view(&s, a), EdView::Code);
+    ed(&mut s, id, EdMsg::SetLang(yml, Lang::Markdown));
+    ed(&mut s, id, EdMsg::SetView(yml, EdView::Preview));
+    assert_eq!(view(&s, yml), EdView::Preview);
+}

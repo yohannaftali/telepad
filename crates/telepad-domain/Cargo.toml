@@ -11,6 +11,8 @@ repository.workspace = true
 [dependencies]
 encoding_rs = "0.8.44"
 minisign-verify = "0.3.2"
+# Markdown (#252, #327): parsed only, drawn by Telepad.
+pulldown-cmark.workspace = true
 regex.workspace = true
 semver.workspace = true
 serde.workspace = true

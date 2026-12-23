@@ -35,11 +35,13 @@ pub enum Cmd {
     /// Set / unset the mark: moving the cursor selects (Emacs, nano).
     Mark,
     InsertFile,
+    /// Formatted view of the text, and back (#327).
+    Preview,
     Help,
 }
 
 impl Cmd {
-    pub const ALL: [Cmd; 23] = [
+    pub const ALL: [Cmd; 24] = [
         Cmd::Save,
         Cmd::SaveAs,
         Cmd::Open,
@@ -62,6 +64,7 @@ impl Cmd {
         Cmd::Mark,
         Cmd::LineStart,
         Cmd::LineEnd,
+        Cmd::Preview,
         Cmd::Help,
     ];
 
@@ -89,6 +92,7 @@ impl Cmd {
             Cmd::SelectAll => "Select all",
             Cmd::Mark => "Set / unset mark (select by moving)",
             Cmd::InsertFile => "Insert a file",
+            Cmd::Preview => "Preview / back to the code (Markdown)",
             Cmd::Help => "Keyboard shortcuts (this list)",
         }
     }
@@ -148,6 +152,7 @@ pub const PROFILES: [Profile; 6] = [
             (Cmd::SelectAll, &["Ctrl+A"]),
             (Cmd::LineStart, &["Home"]),
             (Cmd::LineEnd, &["End"]),
+            (Cmd::Preview, &["Ctrl+Shift+V"]),
             (Cmd::Help, &["Ctrl+K Ctrl+S"]),
         ],
     },
@@ -176,6 +181,7 @@ pub const PROFILES: [Profile; 6] = [
             (Cmd::SelectAll, &["Ctrl+A"]),
             (Cmd::LineStart, &["Home"]),
             (Cmd::LineEnd, &["End"]),
+            (Cmd::Preview, &["Ctrl+Shift+V*"]),
             (Cmd::Help, &["F1*"]),
         ],
     },
@@ -204,6 +210,7 @@ pub const PROFILES: [Profile; 6] = [
             (Cmd::SelectAll, &["Ctrl+A"]),
             (Cmd::LineStart, &["Home"]),
             (Cmd::LineEnd, &["End"]),
+            (Cmd::Preview, &["Ctrl+Shift+V*"]),
             (Cmd::Help, &["F1*"]),
         ],
     },
@@ -232,6 +239,7 @@ pub const PROFILES: [Profile; 6] = [
             (Cmd::SelectAll, &["Ctrl+A"]),
             (Cmd::LineStart, &["Home"]),
             (Cmd::LineEnd, &["End"]),
+            (Cmd::Preview, &["Ctrl+Shift+V*"]),
             (Cmd::Help, &["F1*"]),
         ],
     },
@@ -261,6 +269,7 @@ pub const PROFILES: [Profile; 6] = [
             (Cmd::Mark, &["Ctrl+Space"]),
             (Cmd::LineStart, &["Ctrl+A"]),
             (Cmd::LineEnd, &["Ctrl+E"]),
+            (Cmd::Preview, &["Ctrl+Shift+V*"]),
             (Cmd::Help, &["Ctrl+H B"]),
         ],
     },
@@ -290,6 +299,7 @@ pub const PROFILES: [Profile; 6] = [
             (Cmd::Mark, &["Alt+A", "Ctrl+Digit6"]),
             (Cmd::LineStart, &["Ctrl+A"]),
             (Cmd::LineEnd, &["Ctrl+E"]),
+            (Cmd::Preview, &["Ctrl+Shift+V*"]),
             (Cmd::Help, &["Ctrl+G"]),
         ],
     },

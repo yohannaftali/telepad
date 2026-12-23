@@ -9,6 +9,7 @@ pub mod checksum;
 pub mod compare;
 pub mod edit;
 pub mod error;
+pub mod markup;
 pub mod ops;
 pub mod places;
 pub mod preview;

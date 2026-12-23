@@ -922,6 +922,150 @@ fn a_compare_and_a_reload_show_the_right_text(cx: &mut TestAppContext) {
     assert_eq!(edited(&core, cx), "new\nx");
 }
 
+/// Markdown (#327): the preview shows what is typed, the keyboard follows
+/// the view, and Find goes back to the code.
+#[gpui_kit::test]
+fn a_markdown_file_has_code_preview_and_both(cx: &mut TestAppContext) {
+    use telepad_app::editor::EdView;
+    use telepad_app::files::FmMsg;
+    let (w, core, _) = editor(
+        &[("notes.txt", "x\n"), ("README.md", "# Title\n\ntext\n")],
+        cx,
+    );
+    let view = |cx: &TestAppContext| {
+        cx.read(|cx| {
+            let e = &core.read(cx).state.model.files[0].editor;
+            e.tab(e.active.expect("a tab")).expect("open").view
+        })
+    };
+    let shows = |label: &str, cx: &mut TestAppContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
+        cx.run_until_parked();
+        cx.update_window(w, |_, w, cx| {
+            w.render_frame(cx);
+            w.try_find_by_label(label).is_some()
+        })
+        .expect("open")
+    };
+    click(w, "View: Side by side", cx);
+    assert_eq!(view(cx), EdView::Split);
+    assert!(shows("Sync scroll", cx));
+    // The code half has the keyboard; its text is in the preview after a pause.
+    keys(w, &[TEXT_END], cx);
+    type_text(w, "more\n", cx);
+    assert!(edited(&core, cx).ends_with("text\nmore\n"));
+    assert!(shows("View: Side by side", cx));
+
+    click(w, "View: Preview", cx);
+    assert_eq!(view(cx), EdView::Preview);
+    let before = edited(&core, cx);
+    type_text(w, "zz", cx);
+    keys(
+        w,
+        &["ctrl-x", "delete", "ctrl-z", "down", "end", "home"],
+        cx,
+    );
+    assert_eq!(edited(&core, cx), before, "nothing reaches the hidden text");
+
+    // Find works on the text, so the text comes back; undo is still there.
+    keys(w, &["ctrl-f"], cx);
+    assert_eq!(view(cx), EdView::Code);
+    keys(w, &["escape", "ctrl-z"], cx);
+    assert_ne!(edited(&core, cx), before);
+
+    // The shortcut goes there and back, and does nothing on other files.
+    keys(w, &["ctrl-shift-v"], cx);
+    assert_eq!(view(cx), EdView::Preview);
+    keys(w, &["ctrl-shift-v"], cx);
+    assert_eq!(view(cx), EdView::Code);
+    let (id, other) = cx.read(|cx| {
+        let f = &core.read(cx).state.model.files[0];
+        (f.id, f.editor.tabs[0].id)
+    });
+    let msg = telepad_app::editor::EdMsg::Activate(other);
+    core.update(cx, |c, cx| {
+        c.send(Msg::Files(FmMsg::Editor { id, msg }), cx)
+    });
+    cx.run_until_parked();
+    assert!(!shows("View: Side by side", cx), "no switch on a text file");
+    keys(w, &["ctrl-shift-v"], cx);
+    assert_eq!(view(cx), EdView::Code);
+}
+
+/// Side by side: the half in use takes the other one to its place, unless
+/// that is switched off.
+#[gpui_kit::test]
+fn the_halves_scroll_together(cx: &mut TestAppContext) {
+    use crate::text_editor::{places, scroll_half};
+    let text: String = (0..400)
+        .map(|n| format!("## Part {n}\n\ntext of it\n\n"))
+        .collect();
+    let (w, core, id) = editor(&[("long.md", &text)], cx);
+    click(w, "View: Side by side", cx);
+    let draw = |cx: &mut TestAppContext| {
+        for _ in 0..4 {
+            cx.run_until_parked();
+            cx.update_window(w, |_, w, cx| w.render_frame(cx))
+                .expect("open");
+        }
+        cx.read(|cx| places(id, cx))
+    };
+    draw(cx);
+    cx.update(|cx| scroll_half(id, false, 400, cx));
+    let (code, sheet) = draw(cx);
+    assert!((code - 400.0).abs() < 1.0, "{code}");
+    assert!(
+        (sheet - code).abs() < 3.0,
+        "preview at {sheet}, code at {code}"
+    );
+    cx.update(|cx| scroll_half(id, true, 800, cx));
+    let (code, sheet) = draw(cx);
+    assert!((sheet - 800.0).abs() < 1.0, "{sheet}");
+    assert!(
+        (sheet - code).abs() < 3.0,
+        "preview at {sheet}, code at {code}"
+    );
+    core.update(cx, |c, cx| {
+        let d = c.state.drafts.files.get_mut(&id).expect("a draft");
+        d.editor.no_sync_scroll = true;
+        cx.notify();
+    });
+    cx.update(|cx| scroll_half(id, false, 40, cx));
+    let (code, sheet) = draw(cx);
+    assert!((code - 40.0).abs() < 1.0 && sheet > 700.0, "{code} {sheet}");
+}
+
+/// Typing in a 1 MB Markdown file, with and without its preview (#327).
+/// `cargo test --release -p telepad-gui typing_beside -- --ignored --nocapture`
+#[gpui_kit::test]
+#[ignore = "timing; run in release with --ignored --nocapture"]
+fn typing_beside_a_big_preview(cx: &mut TestAppContext) {
+    let part = "## Part\n\nSome *text* with `code` and a [link](https://example.org).\n\n\
+                - one\n- two\n\n```sh\necho hello\n```\n\n";
+    let text = part.repeat(1024 * 1024 / part.len());
+    let (w, _, _) = editor(&[("big.md", &text)], cx);
+    let time = |name: &str, cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        keys(w, &["down"], cx);
+        let mut times = Vec::new();
+        for _ in 0..12 {
+            let t = std::time::Instant::now();
+            cx.update_window(w, |_, w, cx| {
+                w.press("a", cx);
+                w.render_frame(cx);
+            })
+            .expect("open");
+            times.push(t.elapsed().as_secs_f64() * 1000.0);
+        }
+        times.sort_by(f64::total_cmp);
+        println!("PERF typing, {name}: {:.1} ms", times[times.len() / 2]);
+    };
+    time("code", cx);
+    click(w, "View: Side by side", cx);
+    time("side by side", cx);
+}
+
 /// A file window of a host: `docs`, `a.txt` and 60 numbered files on both
 /// sides.
 fn files(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Core>, u64) {

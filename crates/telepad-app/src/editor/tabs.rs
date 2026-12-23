@@ -120,6 +120,13 @@ pub(super) fn tabs(
                 e.active = Some(tab);
             }
         }
+        EdMsg::SetView(tab, view) => {
+            if let Some(t) = e.tab_mut(tab)
+                && has_preview(t.lang)
+            {
+                t.view = view;
+            }
+        }
         EdMsg::Close(tab) => {
             let Some(t) = e.tab(tab) else {
                 return false;
