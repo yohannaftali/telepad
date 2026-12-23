@@ -165,12 +165,6 @@ pub struct HostEntry {
 }
 
 /// This computer, until told which host.
-impl Default for HostEntry {
-    fn default() -> Self {
-        Self::local()
-    }
-}
-
 impl HostEntry {
     /// This computer (#129): never saved, never in the ssh config.
     pub fn local() -> Self {

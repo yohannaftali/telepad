@@ -61,6 +61,9 @@ pub struct ConfigPage {
     /// As read from the files (with the workspaces and the strategy as the
     /// app holds them).
     pub current: Option<TelepadConfig>,
+    /// Hosts in the database whose name is no alias: not in `current`, and
+    /// deleted by a Replace (#318).
+    pub unnamed: Vec<String>,
     pub loading: bool,
     /// "Exporting…", "Reading the zip…", "Applying…": buttons wait.
     pub busy: Option<&'static str>,
@@ -253,6 +256,8 @@ pub struct Read {
     pub config: TelepadConfig,
     /// `config` as the JSON document of the JSON tab.
     pub json: String,
+    /// [`ConfigPage::unnamed`].
+    pub unnamed: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

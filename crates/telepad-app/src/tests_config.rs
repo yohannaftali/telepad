@@ -81,6 +81,7 @@ fn opened() -> State {
             files: vec![],
             config: c,
             json: "{ }".into(),
+            unnamed: vec!["bad name".into()],
         })))),
         t,
     );
@@ -220,7 +221,8 @@ fn bad_json_is_refused_with_its_line_and_nothing_is_written() {
     assert_eq!(p.mode, ImportMode::Replace);
     assert_eq!(
         p.areas.iter().find(|a| a.area == "Hosts").unwrap().removed,
-        1
+        2,
+        "the host and the row whose name is no alias (#318)"
     );
     update(&mut s, Msg::Config(CfgMsg::RevertJson), Instant::now());
     assert!(!s.drafts.config.json_dirty());

@@ -1330,7 +1330,7 @@ PRAGMA user_version = {SCHEMA_VERSION};"
         inv: &Inventory,
         mode: ImportMode,
     ) -> Result<ImportSummary, StoreError> {
-        let existing = self.hosts()?;
+        let (existing, unnamed) = self.checked_hosts()?;
         let mut s = ImportSummary::default();
         for h in &inv.hosts {
             match existing.iter().find(|e| e.alias == h.alias) {
@@ -1343,7 +1343,9 @@ PRAGMA user_version = {SCHEMA_VERSION};"
             s.removed = existing
                 .iter()
                 .filter(|e| !inv.hosts.iter().any(|h| h.alias == e.alias))
-                .count();
+                .map(|e| e.alias.to_string())
+                .chain(unnamed)
+                .collect();
         }
         Ok(s)
     }
@@ -1876,7 +1878,7 @@ mod tests {
             ..Default::default()
         };
         let r = s.import(&only, ImportMode::Replace).unwrap();
-        assert_eq!(r.removed, 2);
+        assert_eq!(r.removed.len(), 2);
         assert_eq!(s.hosts().unwrap().len(), 1);
         assert_eq!(s.global().unwrap(), "");
     }
@@ -2020,10 +2022,9 @@ mod tests {
         };
         let s = mem();
         s.save_host(&crate::config::HostEntry {
-            alias: "web-01".parse().unwrap(),
             hostname: "192.0.2.10".into(),
             port: 22,
-            ..Default::default()
+            ..HostEntry::new("web-01".parse().unwrap())
         })
         .unwrap();
         s.save_accept(&Accept {
@@ -2078,10 +2079,9 @@ mod tests {
     fn certificate_options_and_settings_are_kept() {
         let s = mem();
         s.save_host(&crate::config::HostEntry {
-            alias: "mx-01".parse().unwrap(),
             hostname: "192.0.2.25".into(),
             port: 22,
-            ..Default::default()
+            ..HostEntry::new("mx-01".parse().unwrap())
         })
         .unwrap();
         let o = crate::certs::HostCertOpts::parse("8443", "portal.example.com", "/srv/certs/a.pem")
@@ -2342,6 +2342,15 @@ mod tests {
         let (hosts, refused) = s.checked_hosts().unwrap();
         assert_eq!((hosts.len(), refused.len()), (1, 1));
         assert!(!config::to_ssh_config(&s.inventory().unwrap()).contains("ProxyCommand y"));
+
+        // #318: Replace deletes that row, so the preview names it.
+        let same = s.inventory().unwrap();
+        let p = s.preview_import(&same, ImportMode::Merge).unwrap();
+        assert!(p.removed.is_empty());
+        let p = s.preview_import(&same, ImportMode::Replace).unwrap();
+        assert_eq!((p.unchanged, &p.removed), (1, &refused));
+        s.import(&same, ImportMode::Replace).unwrap();
+        assert!(s.checked_hosts().unwrap().1.is_empty());
     }
 
     #[test]

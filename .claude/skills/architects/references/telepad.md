@@ -26,7 +26,9 @@ Allowed dependencies: `telepad-gui -> telepad-runtime -> telepad-app -> telepad-
   Portainer API changes from a button).
 - Domain types derive `serde` (a compile-time trait, no format): `telepad-core` stores some of them as JSON.
   `telepad-check --json` has its own types (`telepad-check/src/json.rs`).
-- Errors are mostly `Result<_, String>`; branching on their text is known, #300.
+- Errors are mostly `Result<_, String>` (text for the user). Where code branches on an error it is a typed
+  variant (#300, done): `FileError`, `JobError`, `OpenError`, `SftpError`, `ReadError`. New branching on error
+  text is a finding.
 
 ## Patterns to check against
 
@@ -41,7 +43,8 @@ Allowed dependencies: `telepad-gui -> telepad-runtime -> telepad-app -> telepad-
   measures again only when `sig` changes (`docker.rs: Stacks`, `hosts.rs: Cards`).
 - **Tables** are `crate::table` (`Table::new` / `Table::controlled`).
 - **Secrets** are `telepad_core::secret::Secret` (redacted `Debug`, wiped on drop, #301); passwords and tokens
-  live only in the OS password store. Password-store calls on the UI thread are known, #299.
+  live only in the OS password store, called only through `telepad-runtime/src/vault.rs` on a worker thread
+  (#299, done). A password-store call on the UI thread is a finding.
 - **`unsafe`** exists only in `telepad-core/src/platform.rs` (Windows: Credential Manager, storage
   property), each block with a SAFETY comment.
 - **Remote script** (`telepad-core/src/script.sh`, `secread.sh`): POSIX `sh`, BusyBox-safe, every command

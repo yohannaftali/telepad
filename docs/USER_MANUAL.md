@@ -1505,7 +1505,9 @@ side (sidebar → **Host Management**): the **Import** menu and **Export…**.
   Either way a preview comes first:
   - **Merge — add new, update same alias, keep others**: new hosts are added at the
     end of the list in imported order; updated hosts keep their place.
-  - **Replace — hosts become exactly this list**, in the order of the import.
+  - **Replace — hosts become exactly this list**, in the order of the import. The preview
+    counts and names the hosts it deletes, also rows of `telepad.db` that Telepad does not
+    list because their name is not usable.
 
   An import is all or nothing: if any host is invalid, nothing changes. Global
   `Host *` / `Match` blocks are imported too.

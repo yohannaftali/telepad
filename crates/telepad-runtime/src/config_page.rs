@@ -73,13 +73,15 @@ impl Runtime {
                 paused,
             } => {
                 let ws = self.ws.as_ref()?;
-                let r = cb::collect(&ws.store, &paths, &workspaces, &strategy, &paused).map(|c| {
-                    Box::new(Read {
-                        files: cb::files(&paths),
-                        json: cb::to_json(&c),
-                        config: c,
-                    })
-                });
+                let r =
+                    cb::collect(&ws.store, &paths, &workspaces, &strategy, &paused).and_then(|c| {
+                        Ok(Box::new(Read {
+                            files: cb::files(&paths),
+                            json: cb::to_json(&c),
+                            config: c,
+                            unnamed: ws.store.checked_hosts().map_err(|e| e.to_string())?.1,
+                        }))
+                    });
                 msg(CfgMsg::Loaded(r))
             }
             CfgEffect::ReadJson { json, base } => msg(CfgMsg::JsonRead(

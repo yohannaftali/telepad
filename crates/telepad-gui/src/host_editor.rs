@@ -583,11 +583,8 @@ fn import(p: &P<'_>) -> Option<Dialog> {
                 "{} added · {} updated · {} unchanged",
                 v.added, v.updated, v.unchanged
             ))
-            .when(v.removed > 0, |d| {
-                d.child(p.danger(format!(
-                    "{} host(s) not in the file will be deleted",
-                    v.removed
-                )))
+            .when(!v.removed.is_empty(), |d| {
+                d.child(p.danger(removed_text(&v.removed)))
             }),
         Err(e) => d.child(p.danger(e.clone())),
     };
@@ -719,4 +716,46 @@ fn run_info(p: &P<'_>) -> Option<Dialog> {
                 .map(|(n, (path, text))| code(n + 1, path, text)),
         ),
     )
+}
+
+/// What a Replace deletes: how many hosts, and their names.
+fn removed_text(names: &[String]) -> String {
+    format!(
+        "{} host(s) not in the file will be deleted: {}",
+        names.len(),
+        name_list(names)
+    )
+}
+
+/// The first names of a list, and how many more there are.
+pub fn name_list(names: &[String]) -> String {
+    const SHOWN: usize = 10;
+    // A name that is no alias can hold anything, line breaks too.
+    let one = |n: &String| {
+        let mut c = n.chars().map(|c| if c.is_control() { ' ' } else { c });
+        let short: String = c.by_ref().take(40).collect();
+        match c.next() {
+            Some(_) => format!("{short}…"),
+            None => short,
+        }
+    };
+    let mut list: Vec<String> = names.iter().take(SHOWN).map(one).collect();
+    if names.len() > SHOWN {
+        list.push(format!("{} more", names.len() - SHOWN));
+    }
+    list.join(", ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::removed_text;
+
+    #[test]
+    fn the_hosts_a_replace_deletes_are_named() {
+        let t = removed_text(&["web-01".into(), "bad\nname".into()]);
+        assert!(t.ends_with("deleted: web-01, bad name"), "{t}");
+        let many: Vec<String> = (0..12).map(|i| format!("h{i}")).collect();
+        assert!(removed_text(&many).ends_with("h9, 2 more"));
+        assert!(removed_text(&["x".repeat(99)]).ends_with("x…"));
+    }
 }
