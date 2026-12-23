@@ -2,6 +2,11 @@
 
 Newest first.
 
+## [2026-12-23] — feat(local): uninstall a program from My Computer (#332)
+- A red bin per row and **Uninstall…** in the right-click menu start the program's own uninstaller after a question with the exact command (`programs::uninstall_command`, read from the registry at the click); MSI packages always by `/x {code}`, also `rundll32` and `winget uninstall`; anything else has a grey bin with the reason.
+- Started through the Windows shell (`platform::run_shown`), so Windows can ask for administrator rights; never a command prompt, never silent. The list is read again for up to 5 minutes, because many uninstallers end at once and go on as a copy. Logged in `history.db` (kind `computer`).
+- Verified: domain, app and window tests; read-only on a real Windows 11: 98 of 102 programs can be removed; by hand with a throwaway test program (question, running, removed, missing file) in light and dark at 200 %. Not verified: a real program, the administrator question answered No (tested in `update()` only), 100 %.
+
 ## [2026-12-23] — feat(local): Windows features on My Computer — see them and turn them on or off
 - Issue #333 created on GitHub
 - Scope: telepad-domain, telepad-core (local, platform), telepad-app, telepad-gui (host)

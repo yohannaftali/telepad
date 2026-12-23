@@ -21,6 +21,7 @@ mod files;
 mod history_log;
 mod hostsync;
 mod keys;
+mod local;
 mod portainer;
 mod schedule;
 mod security;
@@ -414,6 +415,7 @@ impl Runtime {
                 );
                 None
             }
+            Effect::Local(e) => self.run_local(e),
             Effect::OpenLocalTerminal => {
                 Some(Msg::Notice(match telepad_core::local::open_terminal() {
                     Ok(()) => "Opened a terminal on this computer".into(),

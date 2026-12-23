@@ -27,6 +27,7 @@ pub mod model;
 pub mod parse;
 pub mod portainer;
 pub mod prefs;
+pub mod programs;
 pub mod rdp;
 pub mod release_sign;
 pub mod seclog;

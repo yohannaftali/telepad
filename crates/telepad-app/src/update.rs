@@ -209,6 +209,11 @@ pub fn update(state: &mut State, msg: Msg, now: Instant) -> Vec<Effect> {
             );
         }
         Msg::Logins(lm) => fx.extend(logins(m, d, lm, now)),
+        Msg::Local(lm) => fx.extend(
+            crate::local::update(m, lm, now, &mut |m, t| say(m, now, t))
+                .into_iter()
+                .map(Effect::Local),
+        ),
         Msg::Security(sm) => fx.extend(crate::security::update(
             m,
             &mut d.security,

@@ -117,6 +117,8 @@ pub struct Model {
     /// When My Computer's slow facts were last read (#211: Windows Update,
     /// installed programs; at the Update Strategy's slow interval).
     pub local_slow: Option<Instant>,
+    /// What the user changes on this computer (#332).
+    pub local_work: crate::local::LocalWork,
     /// Groups and clusters (#144, #145) with descriptions, in display order.
     pub sets: BTreeMap<SetKind, Vec<HostSet>>,
     /// They have been read (restored `group:` / `cluster:` pages wait for it).

@@ -218,6 +218,21 @@ pub struct App {
     pub installed: Option<String>,
     /// As the program reports it (`EstimatedSize`).
     pub size_kb: Option<u64>,
+    /// Its registry key (#332).
+    pub key: String,
+    /// Why it cannot be removed from here.
+    pub blocked: Option<crate::programs::NoUninstall>,
+}
+
+impl App {
+    /// Name and version, once each.
+    pub fn title(&self) -> String {
+        if self.version.is_empty() || self.name.contains(&self.version) {
+            self.name.clone()
+        } else {
+            format!("{} {}", self.name, self.version)
+        }
+    }
 }
 
 /// What needs doing on a host: reboot, updates, OS release past end of support.

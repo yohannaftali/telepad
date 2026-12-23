@@ -40,6 +40,7 @@
 | `src/schedule.rs` | `update.db` (strategy, last known facts) and the ping rounds |
 | `src/history_log.rs`, `src/workspaces.rs` | The writer threads of `history.db` and `preference.db` |
 | `src/keys.rs`, `src/hostsync.rs`, `src/config_page.rs` | My keys and Log info; Host Management; Config page and host export |
+| `src/local.rs` | Changes of My Computer (#332): uninstallers, each on its own thread |
 | `src/vault.rs` | The OS password store (`Vault`, #299) |
 | `src/tests.rs` | Tests, the live ones with `Rig` |
 

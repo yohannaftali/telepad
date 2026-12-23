@@ -20,6 +20,7 @@ pub(super) fn reads(m: &mut Model, d: &mut Drafts, fx: &mut Vec<Effect>, now: In
                 automatic(m, busy, now, fx);
             }
             local_due(m, now, fx);
+            fx.extend(m.local_work.tick(now).map(Effect::Local));
         }
         Msg::LocalRefresh => collect_local(m, true, fx),
         Msg::LocalCollected {
@@ -38,6 +39,13 @@ pub(super) fn reads(m: &mut Model, d: &mut Drafts, fx: &mut Vec<Effect>, now: In
                 Ok(mut r) => {
                     if !slow && let Some(prev) = &l.report {
                         telepad_domain::local::keep_slow(&mut r, prev);
+                    }
+                    // The programs were read again while this read ran.
+                    let began = now.checked_sub(elapsed);
+                    if m.local_work.apps_read > began
+                        && let Some(prev) = &l.report
+                    {
+                        r.apps.clone_from(&prev.apps);
                     }
                     l.report = Some(*r);
                     l.error = None;

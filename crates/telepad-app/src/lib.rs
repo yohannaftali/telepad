@@ -17,6 +17,7 @@ pub mod editor;
 pub mod files;
 pub mod grid;
 pub mod hostsync;
+pub mod local;
 pub mod logins;
 mod msg;
 pub mod mykeys;

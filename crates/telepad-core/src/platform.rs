@@ -1223,3 +1223,116 @@ mod tests {
         assert!(!super::rdp_credential_saved(a));
     }
 }
+
+/// Starts a program with its own windows, as a double-click would, and waits
+/// for its end (#332): the exit code if Windows gives one. Windows itself asks
+/// for administrator rights when the program wants them. A name without a
+/// folder is a program of Windows itself.
+#[cfg(target_os = "windows")]
+pub fn run_shown(
+    program: &str,
+    args: &str,
+) -> Result<Option<i32>, telepad_domain::programs::RunError> {
+    use telepad_domain::programs::RunError;
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, ERROR_CANCELLED, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND,
+    };
+    use windows_sys::Win32::System::Com::{
+        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, INFINITE, WaitForSingleObject,
+    };
+    use windows_sys::Win32::UI::Shell::{
+        SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+        ShellExecuteExW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let path = std::path::Path::new(program);
+    let (var, folder) = match program {
+        "winget.exe" => ("LOCALAPPDATA", r"Microsoft\WindowsApps"),
+        _ => ("SystemRoot", "System32"),
+    };
+    let path = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        let root = std::env::var_os(var).ok_or(RunError::NotFound)?;
+        std::path::PathBuf::from(root).join(folder).join(path)
+    };
+    // `winget.exe` is an alias: a link that cannot be followed.
+    if path.symlink_metadata().is_err() {
+        return Err(RunError::NotFound);
+    }
+    let wide = |s: &std::ffi::OsStr| -> Vec<u16> {
+        use std::os::windows::ffi::OsStrExt;
+        s.encode_wide().chain([0]).collect()
+    };
+    let file = wide(path.as_os_str());
+    let folder = wide(path.parent().unwrap_or(&path).as_os_str());
+    let args = wide(args.as_ref());
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        lpFile: file.as_ptr(),
+        lpParameters: args.as_ptr(),
+        lpDirectory: folder.as_ptr(),
+        nShow: SW_SHOWNORMAL,
+        ..Default::default()
+    };
+    // SAFETY: the texts are NUL-terminated and outlive the call, `cbSize` is
+    // the size of `info`; COM is left only if this thread entered it.
+    let (started, error) = unsafe {
+        let com = CoInitializeEx(
+            std::ptr::null(),
+            (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+        );
+        let ok = ShellExecuteExW(&mut info) != 0;
+        let error = std::io::Error::last_os_error();
+        if com >= 0 {
+            CoUninitialize();
+        }
+        (ok, error)
+    };
+    if !started {
+        return Err(match error.raw_os_error().map(|c| c as u32) {
+            Some(ERROR_CANCELLED) => RunError::Refused,
+            Some(ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND) => RunError::NotFound,
+            _ => RunError::Other(error.to_string()),
+        });
+    }
+    if info.hProcess.is_null() {
+        return Ok(None);
+    }
+    let mut code = 0u32;
+    // SAFETY: `hProcess` is the valid handle this call got, closed once.
+    let known = unsafe {
+        WaitForSingleObject(info.hProcess, INFINITE);
+        let known = GetExitCodeProcess(info.hProcess, &mut code) != 0;
+        CloseHandle(info.hProcess);
+        known
+    };
+    Ok(known.then_some(code as i32))
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod run_shown_tests {
+    use super::run_shown;
+    use telepad_domain::programs::RunError;
+
+    #[test]
+    fn waits_for_the_program_and_gives_its_code() {
+        let gone = run_shown(r"C:\no such folder\un.exe", "/S");
+        assert_eq!(gone, Err(RunError::NotFound));
+        // `where` without an argument it knows ends with an error code.
+        assert_eq!(run_shown("where.exe", "/Q where.exe"), Ok(Some(0)));
+        assert_eq!(run_shown("where.exe", "/Q no-such-name-1"), Ok(Some(1)));
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn run_shown(_: &str, _: &str) -> Result<Option<i32>, telepad_domain::programs::RunError> {
+    Err(telepad_domain::programs::RunError::Other(
+        "only on Windows".into(),
+    ))
+}
