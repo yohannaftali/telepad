@@ -777,7 +777,7 @@ computer Telepad runs on. It needs no SSH and is not in the inventory, so it is 
 exported, imported or written into `telepad.ssh_config`. It shows the same sections as a
 [host](#host-detail): **System**, **Maintenance**, **Usage**, **Disks**, **Network**,
 **Ports in use** (right after Network here), **Sensors** and **Docker**; on Windows also
-**Installed applications**. A section this computer cannot fill says so.
+**Installed applications** and **Windows features**. A section this computer cannot fill says so.
 
 - It is read when the page opens and then at the **live** interval of the
   [Update Strategy](#update-strategy) while the page stays open (not while everything is
@@ -830,6 +830,29 @@ exported, imported or written into `telepad.ssh_config`. It shows the same secti
 
   Each removal is written to `history.db` (kind *computer*). Microsoft Store apps, files a program
   leaves behind and programs of other computers are not covered.
+- On Windows, **Windows features** lists the optional parts of Windows (Hyper-V, Windows Subsystem
+  for Linux, Telnet Client, …) with their **State**: *On*, *Off*, *Removed from disk* (off, and
+  its files are gone) or *Unknown*. They are read from WMI with the installed programs, without
+  administrator rights. A feature that is on and better off (SMB 1.0, Telnet and TFTP clients,
+  PowerShell 2.0) has a **Note** saying why; it is a hint, not an alarm.
+
+  Tick a box to turn a feature on, untick it to turn it off. Telepad first shows the exact command:
+
+  ![The question before a Windows feature is turned off](images/my-computer-feature.png)
+
+  - Only that command (`dism`, part of Windows) runs as administrator, and Windows asks you for it;
+    its progress is in a black window that closes by itself.
+  - Turning a feature on also turns on what it needs; turning one off also turns off what needs it.
+    Its files stay on the disk. A feature *Removed from disk* is downloaded by Windows.
+  - One change at a time. When it ends, the features are read again, and the line above the table
+    says what is true now, including other features that changed.
+  - *Restart Windows to finish the changes*: Telepad never restarts Windows.
+  - *… did not work*: the reason, or dism's error number and where its log is.
+
+  Every change is written to `history.db` (kind *computer*). **Open Windows Features…** opens
+  Windows' own dialog; the list is read again when you close it.
+
+  ![Windows features: the state of each, and a note where one is better off](images/my-computer-features.png)
 
   ![Installed applications, filtered to one developer: two can be removed, one cannot](images/my-computer-apps.png)
 - On Windows, **Sensors** shows an NVIDIA graphics card's temperature, fan and power

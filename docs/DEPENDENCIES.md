@@ -631,7 +631,7 @@ derivation (Argon2, bcrypt-pbkdf, scrypt) and big-number maths are very slow uno
   `WaitForSingleObject`, `GetExitCodeProcess`, `CoInitializeEx`).
 - **When:** saving, checking or removing a Remote Desktop password for a host (#108);
   reading drive names and temperatures for My Computer's Sensors (#196); starting a program's
-  own uninstaller (#332).
+  own uninstaller (#332), and `dism` as administrator for a Windows feature (#333).
 - **Why:** `mstsc` only reads credentials stored as `TERMSRV/<host>` domain passwords;
   `keyring` writes generic credentials, so we call the API directly. Drive temperatures are
   only published through `IOCTL_STORAGE_QUERY_PROPERTY`; no safe crate wraps it. Only the

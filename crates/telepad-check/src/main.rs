@@ -311,6 +311,14 @@ fn report(results: &[Collected], json: bool) -> ExitCode {
                     if let Some(apps) = &r.apps {
                         println!("   Apps    : {} installed applications", apps.len());
                     }
+                    if let Some(e) = &r.features_error {
+                        println!("   Features: not read: {e}");
+                    }
+                    for f in r.features.iter().flatten() {
+                        let note = f.risk().map(|w| format!(" - {w}")).unwrap_or_default();
+                        let (state, name) = (f.state.label(), f.name.as_str());
+                        println!("   Feature : {state:<17} {} ({name}){note}", f.title);
+                    }
                     match &r.docker.unavailable {
                         Some(why) => println!("   Docker  : {why}"),
                         None => {

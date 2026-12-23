@@ -7,6 +7,10 @@ pub fn keep_slow(new: &mut HostReport, prev: &HostReport) {
     if new.apps.is_none() {
         new.apps.clone_from(&prev.apps);
     }
+    if new.features.is_none() && new.features_error.is_none() {
+        new.features.clone_from(&prev.features);
+        new.features_error.clone_from(&prev.features_error);
+    }
     if new.os_id == "windows" && new.gpus.is_empty() {
         new.gpus.clone_from(&prev.gpus);
     }

@@ -47,6 +47,11 @@ pub(super) fn reads(m: &mut Model, d: &mut Drafts, fx: &mut Vec<Effect>, now: In
                     {
                         r.apps.clone_from(&prev.apps);
                     }
+                    if m.local_work.features.read > began
+                        && let Some(prev) = &l.report
+                    {
+                        r.features.clone_from(&prev.features);
+                    }
                     l.report = Some(*r);
                     l.error = None;
                 }

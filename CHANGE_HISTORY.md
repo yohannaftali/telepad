@@ -2,6 +2,15 @@
 
 Newest first.
 
+## [2026-12-23] — #328 and #332 tested, merged and closed
+- #328 with PR #330 (previews of files with Windows line endings fixed after CI found it), #332 with PR #334
+- All CI checks and five builds passed for both; what was not tested by hand is in the comment of each issue
+
+## [2026-12-23] — feat(local): Windows features on My Computer (#333)
+- A section lists every optional feature with its state, read from WMI without administrator rights on its own thread (20 s at most); a note where one is better off (SMB 1.0, Telnet and TFTP clients, PowerShell 2.0). `telepad-check --local` prints them, `--json` has `features`.
+- A box turns one feature on or off after a question with the exact `dism` command, which alone runs as administrator; then the features are read again and other changes are told. Never `/Remove`, never a restart. **Open Windows Features…** opens Windows' own dialog. Logged in `history.db` (kind `computer`).
+- Verified: domain, app and window tests; read-only on a real Windows 11: 135 features, those that are on match Windows; the list and the question by hand in the light theme at 200 %. Not verified: turning a feature on or off for real, Windows' own dialog, dark theme and 100 %.
+
 ## [2026-12-23] — feat(local): uninstall a program from My Computer (#332)
 - A red bin per row and **Uninstall…** in the right-click menu start the program's own uninstaller after a question with the exact command (`programs::uninstall_command`, read from the registry at the click); MSI packages always by `/x {code}`, also `rundll32` and `winget uninstall`; anything else has a grey bin with the reason.
 - Started through the Windows shell (`platform::run_shown`), so Windows can ask for administrator rights; never a command prompt, never silent. The list is read again for up to 5 minutes, because many uninstallers end at once and go on as a copy. Logged in `history.db` (kind `computer`).

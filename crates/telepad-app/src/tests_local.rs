@@ -491,3 +491,112 @@ fn what_cannot_be_uninstalled_says_why() {
     assert!(said(&s).ends_with("it is no longer installed"));
     assert!(s.model.local_work.ask.is_none());
 }
+
+/// My Computer with two features off and one unknown.
+fn with_features() -> (
+    State,
+    impl Fn(u32, u32) -> Vec<telepad_domain::features::Feature>,
+) {
+    use telepad_domain::features::Feature;
+    let all = |telnet, needed| {
+        vec![
+            Feature::new("TelnetClient", "Telnet Client", telnet).unwrap(),
+            Feature::new("Needed", "", needed).unwrap(),
+            Feature::new("Odd", "", 4).unwrap(),
+        ]
+    };
+    let mut s = state();
+    let mut r = report();
+    r.features = Some(all(2, 2));
+    s.model.local.report = Some(*r);
+    (s, all)
+}
+
+/// #333: asked, one at a time, read again, what else changed is told.
+#[test]
+fn a_feature_is_changed_after_asking() {
+    use crate::local::features::{FtEffect, FtMsg};
+    use crate::local::{LcEffect, LcMsg};
+    use telepad_domain::features::{ChangeError, Changed};
+    use telepad_domain::history::Outcome;
+    use telepad_domain::programs::RunError;
+    let (mut s, all) = with_features();
+    let t = Instant::now();
+    let go = |s: &mut State, m| update(s, Msg::Local(LcMsg::Feature(m)), t);
+    let toggle = |s: &mut State, name: &str| go(s, FtMsg::Toggle(name.into()));
+    let commands = |fx: &[Effect]| -> Vec<String> {
+        let of = |e: &Effect| match e {
+            Effect::Local(LcEffect::Feature(FtEffect::Change(c))) => Some(c.to_string()),
+            _ => None,
+        };
+        fx.iter().filter_map(of).collect()
+    };
+    for no in ["Odd", "NotListed", "TelnetClient /Remove"] {
+        assert!(toggle(&mut s, no).is_empty());
+        assert!(s.model.local_work.features.ask.is_none(), "{no}");
+    }
+    let run = |s: &mut State| {
+        assert!(toggle(s, "TelnetClient").is_empty(), "asked first");
+        go(s, FtMsg::Answer(true))
+    };
+    assert!(toggle(&mut s, "TelnetClient").is_empty());
+    assert!(go(&mut s, FtMsg::Answer(false)).is_empty());
+
+    let fx = run(&mut s);
+    assert!(commands(&fx)[0].contains("/Enable-Feature /FeatureName:TelnetClient /All"));
+    toggle(&mut s, "Needed");
+    assert!(s.model.local_work.features.ask.is_none(), "one at a time");
+    assert!(go(&mut s, FtMsg::DialogClosed(Ok(()))).is_empty());
+    let fx = go(&mut s, FtMsg::Ended(Ok(Changed::Done)));
+    assert!(matches!(
+        &fx[..],
+        [Effect::Local(LcEffect::Feature(FtEffect::Read))]
+    ));
+    let fx = go(&mut s, FtMsg::Read(Ok(all(1, 1))));
+    assert_eq!(
+        logged(&fx).0,
+        [(Outcome::Done, "Turn on Telnet Client".to_string())]
+    );
+    let note = |s: &State| s.model.local_work.features.note.clone().unwrap();
+    assert_eq!(
+        note(&s).text,
+        "Telnet Client is on. Also changed: Needed (On)"
+    );
+    assert!(note(&s).ok && !s.model.local_work.features.restart);
+
+    // Off, finished by a restart.
+    let fx = run(&mut s);
+    assert!(commands(&fx)[0].contains("/Disable-Feature"));
+    go(&mut s, FtMsg::Ended(Ok(Changed::Restart)));
+    go(&mut s, FtMsg::Read(Ok(all(1, 1))));
+    assert!(note(&s).ok && s.model.local_work.features.restart);
+
+    // Refused, failed, and done without an effect.
+    let refused = ChangeError::Run(RunError::Refused);
+    for (end, outcome, text) in [
+        (Err(refused), Outcome::Cancelled, "administrator rights"),
+        (Err(ChangeError::Failed(87)), Outcome::Failed, "error 87"),
+        (
+            Ok(Changed::Done),
+            Outcome::Failed,
+            "but Telnet Client is: On",
+        ),
+    ] {
+        run(&mut s);
+        go(&mut s, FtMsg::Ended(end));
+        let fx = go(&mut s, FtMsg::Read(Ok(all(1, 1))));
+        assert_eq!(logged(&fx).0[0].0, outcome);
+        assert!(
+            !note(&s).ok && note(&s).text.contains(text),
+            "{:?}",
+            note(&s)
+        );
+    }
+    // Not readable afterwards: said, and the old list stays.
+    run(&mut s);
+    go(&mut s, FtMsg::Ended(Ok(Changed::Done)));
+    go(&mut s, FtMsg::Read(Err("no answer".into())));
+    assert!(note(&s).text.contains("not checked: no answer"));
+    assert!(s.model.local.report.as_ref().unwrap().features.is_some());
+    assert!(s.model.local_work.features.running.is_none());
+}

@@ -64,6 +64,7 @@ home folder are parameters. `tests/boundary.rs` checks this for it and for `tele
 | `src/secread.sh`, `src/security/` | The security script and everything that evaluates its answer (see the rows of the same name below) |
 | `src/files/`, `src/db/` | File windows and database windows as values: listings, views, text, `markup` (#327: Markdown → `Block`s with source lines; `has_preview`; #328: `Look::math`, `Block::formula`, `latex` for `.tex`), syntax, charset, archive plans, compare; SQL quoting and splitting, DDL, engines and tables, plans of SQL files |
 | `src/portainer.rs`, `src/docker_actions.rs`, `src/authorized_keys.rs`, `src/local_keys.rs`, `src/rdp.rs`, `src/table_export.rs`, `src/update.rs` | Values, checks and scripts of these features |
+| `src/features.rs` | Windows' optional features (#333): `Feature` (`FeatureName`, `FeatureState`, `risk`), `FeatureChange`, `change_result` → `Changed` / `ChangeError`; `HostReport::features` / `features_error` |
 | `src/programs.rs` | Uninstalling a program of this computer (#332): `UNINSTALL_KEYS`, `uninstall_command` (`UninstallEntry` → `UninstallCommand` or `NoUninstall`), `RunError`; `model::App::key` / `blocked` |
 | `src/release_sign.rs`, `src/keys/*.pub` | Signed releases (#316): `signed_sha256` (minisign signature of `SHA256SUMS` by one of the two `RELEASE_KEYS` → hash of a file), `SignError` |
 | `src/shell.rs` | `shell_quote`, `base64` |
@@ -136,7 +137,7 @@ everything that is JSON or TOML text (`src/json.rs`: values kept as JSON in a da
 | `src/logins.rs` | Log info pages (#126): `LoginSession` (model), `LoginDraft` (sort asc / desc / newest first, per-column filters, page, typed rows per page, show this PC's logins), `rows` (key names from `authorized_keys` / own keys / My keys, `Who`), `filter_match` (wtbapp rules), `page_range`, `LgMsg` / `LgEffect` (handled in `update.rs` `logins`, restored as `logins:<alias>`) |
 | `src/tests_logins.rs` | Behaviour tests for #126 |
 | `src/tests_strategy.rs` | Behaviour tests for #122 (pause, Update Strategy page, ping rounds, last known facts) |
-| `src/local.rs` | Changes of My Computer (#332): `LocalWork` (`Model::local_work`: looking, `ask`, `running`, `ended` watched for 5 minutes), `LcMsg` / `LcEffect`, `update` |
+| `src/local.rs` | Changes of My Computer (#332): `LocalWork` (`Model::local_work`: looking, `ask`, `running`, `ended` watched for 5 minutes), `LcMsg` / `LcEffect`, `update`; `local/features.rs` (#333): `FeatureWork` (`ask`, `running`, `note`, `restart`), `FtMsg` / `FtEffect` |
 | `src/tests_local.rs` | Behaviour tests for #129 (My Computer page, local reads, local file and database windows) |
 | `src/sets.rs` | Groups (#144) and clusters (#145): `SetPage` ("Hosts - [name]", `""` = Ungrouped / No cluster), `members`, `stats`, `SetForm`, `AddHosts`, `StMsg::MoveTo` (drag and drop, #160), `SetPage::parent` / `back_target` / `StMsg::Back` (#169), `SetsDraft` (incl. Hosts page `hosts_columns`, Group and Cluster by default; no "By group" since #157), `StMsg` / `StEffect`, `update` (restored as `group:<name>` / `cluster:<name>`) |
 | `src/tests_sets.rs` | Behaviour tests for #144 / #145 (and #163 / #169: set links, Back) |
@@ -159,7 +160,7 @@ everything that is JSON or TOML text (`src/json.rs`: values kept as JSON in a da
 | `src/portainer.rs` | Portainer reads and changes, their log entries |
 | `src/security.rs` | Security jobs, helper terminals, Hunts, certificates |
 | `src/schedule.rs` | `update.db` (strategy, last known facts) and the ping rounds |
-| `src/local.rs` | Changes of My Computer (#332): one thread per uninstaller |
+| `src/local.rs` | Changes of My Computer (#332, #333): one thread per uninstaller / feature change |
 | `src/history_log.rs`, `src/workspaces.rs` | The writer threads of `history.db` and `preference.db` |
 | `src/keys.rs`, `src/hostsync.rs`, `src/config_page.rs` | My keys and Log info; Host Management; Config page and host export |
 | `src/tests.rs` | Live tests with `Rig` (`TELEPAD_TEST_SSH`, in CI's `files-live`), the vault test |
@@ -332,6 +333,9 @@ in `update()` with a test → run the effect in `telepad-runtime` → draw/emit 
   only after the user saw the exact command and clicked; the command is read from the registry at the click
   and made only by `programs::uninstall_command`; started by `platform::run_shown` (Windows shell, UAC may
   ask), never silent, never `cmd /c`, Telepad never elevated; logged in `history.db` (kind `computer`).
+  **Windows features** (owner request, #333): a box turns one feature on or off after the same kind of question;
+  only `features::FeatureChange` (`dism` with `/NoRestart`, never `/Remove`) runs as administrator; read again
+  afterwards; Telepad never restarts Windows.
 - Remote script: POSIX `sh`, BusyBox-safe, every command guarded, `LC_ALL=C`.
 - New metric = new section in `script.sh` + parser + fixture test (core) + view.
 - OS-specific code only in `telepad-core/src/platform.rs` behind `#[cfg(target_os = ...)]`.
@@ -583,7 +587,7 @@ the updater sets the execute bit on `telepad-check` (`platform::make_executable`
 | #318 | chore: #302 leftovers and outdated review notes | closed | 2026-12-23 |
 | #326 | feat(ui): open a new page maximized instead of at a small fixed size | open | 2026-12-23 |
 | #327 | feat(editor): Markdown files with Code, Preview and Side by side views | closed | 2026-12-23 |
-| #328 | feat(editor): LaTeX — colours for .tex files, formulas in the Markdown preview and a simplified preview | ready-for-review | 2026-12-23 |
+| #328 | feat(editor): LaTeX — colours for .tex files, formulas in the Markdown preview and a simplified preview | closed | 2026-12-23 |
 | #331 | fix(ui): windows of this computer do not reopen when the inventory has no hosts | open | 2026-12-23 |
-| #332 | feat(local): uninstall a program from My Computer's Installed applications | ready-for-review | 2026-12-23 |
-| #333 | feat(local): Windows features on My Computer — see them and turn them on or off | open | 2026-12-23 |
+| #332 | feat(local): uninstall a program from My Computer's Installed applications | closed | 2026-12-23 |
+| #333 | feat(local): Windows features on My Computer — see them and turn them on or off | ready-for-review | 2026-12-23 |

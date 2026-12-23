@@ -7,7 +7,7 @@
 //! or remove them. `tests/fixtures/report.json` holds a full example.
 
 use serde::Serialize;
-use telepad_core::{cluster, gpu, model, portainer, security};
+use telepad_core::{cluster, features, gpu, model, portainer, security};
 
 /// From a domain value to what is printed.
 trait Print<T> {
@@ -123,6 +123,8 @@ dto!(HostReport from model::HostReport {
     rdp_open: bool,
     security: Option<WindowsSecurity>,
     apps: Option<Vec<App>>,
+    features: Option<Vec<Feature>>,
+    features_error: Option<String>,
     gpus: Vec<Gpu>,
     gpu_live: Vec<Gpu>,
     sec_live: Option<LiveSec>,
@@ -255,6 +257,29 @@ impl Print<App> for model::App {
             publisher,
             installed,
             size_kb,
+        }
+    }
+}
+
+dto!(Feature from features::Feature {
+    name: String,
+    title: String,
+    state: &'static str,
+});
+
+impl Print<String> for features::FeatureName {
+    fn print(self) -> String {
+        self.as_str().to_string()
+    }
+}
+
+impl Print<&'static str> for features::FeatureState {
+    fn print(self) -> &'static str {
+        match self {
+            features::FeatureState::On => "on",
+            features::FeatureState::Off => "off",
+            features::FeatureState::Removed => "removed",
+            features::FeatureState::Unknown => "unknown",
         }
     }
 }
@@ -660,6 +685,10 @@ mod tests {
                 key: "key 196".into(),
                 blocked: None,
             }]),
+            features: Some(vec![
+                features::Feature::new("Name-196", "title 197", 1).unwrap(),
+            ]),
+            features_error: Some("features_error 197".into()),
             gpus: vec![gpu::Gpu {
                 name: "name 198".into(),
                 pci: "pci 199".into(),

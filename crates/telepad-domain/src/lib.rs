@@ -15,6 +15,7 @@ pub mod config_bundle;
 pub mod db;
 pub mod docker_actions;
 pub mod eol;
+pub mod features;
 pub mod files;
 pub mod gpu;
 pub mod history;

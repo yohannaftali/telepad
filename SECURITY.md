@@ -59,6 +59,10 @@ Only the latest release is supported.
   a program with a full path (or `msiexec`, `rundll32`, `winget uninstall` of Windows) and its
   arguments, and started through the Windows shell, never through a command prompt; Windows asks for
   administrator rights, Telepad never has them. Anything else is refused.
+- **Windows features** on My Computer (#333, this computer only) are turned on or off by one command,
+  `dism.exe` from the system folder with `/Online /Enable-Feature … /All /NoRestart` or
+  `/Disable-Feature … /NoRestart`, shown first and run as administrator only after Windows' own
+  question. The name comes from the list just read and may only hold letters, digits, `-`, `_`, `.`.
 - **Open files…** copies files only when the user clicks Upload / Download, presses F5 or
   drags files, over the host's normal SSH login (SFTP subsystem; `scp -O` or rsync over the
   same login as fallbacks; never `sudo`). An existing file is replaced only after the user

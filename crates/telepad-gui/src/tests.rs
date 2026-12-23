@@ -1094,6 +1094,39 @@ fn uninstall_asks_with_the_command(cx: &mut TestAppContext) {
     assert!(!sees("Uninstall Example Editor…", cx), "a spinner instead");
 }
 
+/// A box of Windows features asks with the exact command (#333).
+#[gpui_kit::test]
+fn a_feature_box_asks_first(cx: &mut TestAppContext) {
+    use telepad_core::features::Feature;
+    use telepad_core::model::HostReport;
+    let (w, core, _) = window_of(cx, size(px(1900.), px(1600.)));
+    let feature = |name, title, state| Feature::new(name, title, state).expect("a name");
+    let report = HostReport {
+        features: Some(vec![
+            feature("TelnetClient", "Telnet Client", 1),
+            feature("Odd", "Odd Feature", 4),
+        ]),
+        ..Default::default()
+    };
+    core.update(cx, |c, _| c.state.model.local.report = Some(report));
+    click(w, "My Computer", cx);
+    click(w, "Maximize", cx);
+    let running = |cx: &TestAppContext| {
+        let of =
+            |f: &telepad_app::local::features::FeatureWork| (f.ask.is_some(), f.running.is_some());
+        cx.read(|cx| of(&core.read(cx).state.model.local_work.features))
+    };
+    click(w, "Turn on Odd Feature…", cx);
+    assert_eq!(running(cx), (false, false), "its state is unknown");
+    click(w, "Turn off Telnet Client…", cx);
+    assert_eq!(running(cx), (true, false));
+    keys(w, &["escape"], cx);
+    assert_eq!(running(cx), (false, false));
+    click(w, "Turn off Telnet Client…", cx);
+    click(w, "Turn off", cx);
+    assert_eq!(running(cx), (false, true));
+}
+
 /// Side by side: the half in use takes the other one to its place, unless
 /// that is switched off.
 #[gpui_kit::test]

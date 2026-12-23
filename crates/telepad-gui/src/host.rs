@@ -13,10 +13,12 @@ use gpui_kit::*;
 use telepad_app::db::DbMsg;
 use telepad_app::files::FmMsg;
 use telepad_app::local::LcMsg;
+use telepad_app::local::features::FtMsg;
 use telepad_app::security::ScMsg;
 use telepad_app::{HostState, Msg, Seen};
 use telepad_core::config::Access;
 use telepad_core::db::detect::DbTarget;
+use telepad_core::features::{Feature, FeatureState};
 use telepad_core::model::{
     App, BmcError, HostReport, Security, Sensor, SensorKind, human_kb, human_uptime,
 };
@@ -463,6 +465,9 @@ fn body(p: &P<'_>, h: &HostState, r: &HostReport, host: Option<usize>) -> Vec<An
             vec![installed(p, apps, alias)],
         );
     }
+    if r.features.is_some() || r.features_error.is_some() {
+        add(icons::WINDOWS, "Windows features", features(p, r, alias));
+    }
     v.push(div().flex_none().h(px(20.)).into_any_element());
     v
 }
@@ -819,8 +824,166 @@ fn installed(p: &P<'_>, apps: &[App], alias: &str) -> AnyElement {
     .into_any_element()
 }
 
-/// Before a program's own uninstaller starts (#332).
+/// Windows' optional features (#333).
+fn features(p: &P<'_>, r: &HostReport, alias: &str) -> Vec<AnyElement> {
+    let work = &p.m.local_work.features;
+    let mut v = vec![
+        wrap()
+            .child(
+                p.button("windows-features", icons::WINDOWS, "Open Windows Features…")
+                    .tooltip("Windows' own dialog")
+                    .on_click(p.send(ft(FtMsg::OpenDialog))),
+            )
+            .when_some(work.running.as_ref(), |d, c| {
+                let to = if c.change.on { "on" } else { "off" };
+                d.child(Spinner::new())
+                    .child(format!("Turning {to} {}…", c.feature.title))
+            })
+            .into_any_element(),
+    ];
+    if let Some(n) = &work.note {
+        let text = if n.ok {
+            p.note(n.text.clone())
+        } else {
+            p.danger(n.text.clone())
+        };
+        v.push(text.into_any_element());
+    }
+    if work.restart {
+        let text = "Restart Windows to finish the changes; Telepad does not restart it";
+        v.push(p.warning(text).into_any_element());
+    }
+    if let Some(e) = &r.features_error {
+        let text = format!("The features could not be read: {e}. Refresh tries again");
+        v.push(p.danger(text).into_any_element());
+    }
+    let Some(all) = &r.features else { return v };
+    if all.is_empty() {
+        v.push(
+            p.note("Windows lists no optional features")
+                .into_any_element(),
+        );
+        return v;
+    }
+    let cells: Rc<[Feature]> = all.as_slice().into();
+    let table = Table::new(
+        p,
+        format!("features:{alias}"),
+        format!("Windows features of {alias}"),
+        vec![
+            Col::new("Feature").grow().beside(24.),
+            Col::new("State").keep(),
+            Col::new("Technical name").mono(),
+            Col::new("Note"),
+        ],
+        all.iter()
+            .map(|f| {
+                vec![
+                    f.title.clone(),
+                    f.state.label().to_string(),
+                    f.name.as_str().to_string(),
+                    f.risk().unwrap_or_default().to_string(),
+                ]
+            })
+            .collect(),
+    )
+    .cell(move |row, col, p| {
+        let f = cells.get(row)?;
+        match col {
+            0 => {
+                let name = f.name.as_str().to_string();
+                let core = p.core.clone();
+                let fixed = f.state == FeatureState::Unknown;
+                let on = f.state == FeatureState::On;
+                let to = if on { "off" } else { "on" };
+                let title = SharedString::from(f.title.clone());
+                let check = Checkbox::new(("feature", row))
+                    .accessibility_label(format!("Turn {to} {title}…"))
+                    .checked(on)
+                    .disabled(fixed || p.m.local_work.features.running.is_some())
+                    .on_click(move |_, _, cx| {
+                        let msg = ft(FtMsg::Toggle(name.clone()));
+                        core.update(cx, |c, cx| c.send(msg, cx));
+                    });
+                let text = div()
+                    .id(("feature-title", row))
+                    .min_w_0()
+                    .truncate()
+                    .child(title.clone())
+                    .tooltip(move |w, cx| Tooltip::new(title.clone()).build(w, cx));
+                Some(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .min_w_0()
+                        .child(check)
+                        .child(text)
+                        .into_any_element(),
+                )
+            }
+            3 => Some(p.warning(f.risk()?).truncate().into_any_element()),
+            _ => None,
+        }
+    });
+    v.push(table.into_any_element());
+    v
+}
+
+fn ft(m: FtMsg) -> Msg {
+    Msg::Local(LcMsg::Feature(m))
+}
+
+/// Questions before this computer is changed.
 pub fn dialogs(p: &P<'_>) -> Option<Dialog> {
+    uninstall(p).or_else(|| change_feature(p))
+}
+
+/// Before a Windows feature is turned on or off (#333).
+fn change_feature(p: &P<'_>) -> Option<Dialog> {
+    let c = p.m.local_work.features.ask.as_ref()?;
+    let no = || ft(FtMsg::Answer(false));
+    let (title, verb, act, what) = if c.change.on {
+        (
+            "Turn on a Windows feature",
+            "Turn on",
+            Act::Caution,
+            "This also turns on the features it needs.",
+        )
+    } else {
+        (
+            "Turn off a Windows feature",
+            "Turn off",
+            Act::Danger,
+            "Features that need it are turned off too, and programs that use it stop working. \
+             Its files stay on the disk, so it can be turned on again.",
+        )
+    };
+    let removed = c.feature.state == FeatureState::Removed;
+    Some(
+        Dialog::new(p, "feature", icons::WINDOWS, title, no())
+            .width(560.)
+            .child(format!("{verb} {}?", c.feature.title))
+            .child(p.note("Windows asks for administrator rights and runs only this:"))
+            .child(p.mono(c.change.to_string()))
+            .child(p.note(what))
+            .when(removed, |d| {
+                d.child(p.note("Its files are not on this disk: Windows downloads them."))
+            })
+            .child(p.note("It can take minutes. If a restart is needed, Telepad says so."))
+            .child(
+                wrap()
+                    .child(
+                        p.act("yes", act, icons::WINDOWS, verb)
+                            .on_click(p.send(ft(FtMsg::Answer(true)))),
+                    )
+                    .child(p.button("no", icons::X, "Cancel").on_click(p.send(no()))),
+            ),
+    )
+}
+
+/// Before a program's own uninstaller starts (#332).
+fn uninstall(p: &P<'_>) -> Option<Dialog> {
     let r = p.m.local_work.ask.as_ref()?;
     let no = || Msg::Local(LcMsg::Answer(false));
     let by = match r.app.publisher.as_str() {

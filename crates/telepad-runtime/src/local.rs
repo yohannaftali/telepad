@@ -1,9 +1,16 @@
-//! Changes of this computer from My Computer (#332).
+//! Changes of this computer from My Computer (#332, #333).
 
+use telepad_app::local::features::{FtEffect, FtMsg};
 use telepad_app::local::{LcEffect, LcMsg};
+use telepad_core::features::ChangeError;
+use telepad_core::local;
 use telepad_core::programs::{NoUninstall, RunError};
 
 use super::*;
+
+fn feature(m: FtMsg) -> Msg {
+    Msg::Local(LcMsg::Feature(m))
+}
 
 impl Runtime {
     pub(super) fn run_local(&mut self, e: LcEffect) -> Option<Msg> {
@@ -16,7 +23,7 @@ impl Runtime {
                         Msg::Local(LcMsg::Found { key: k, result })
                     },
                     move || {
-                        let result = telepad_core::local::uninstall_command(&key);
+                        let result = local::uninstall_command(&key);
                         Msg::Local(LcMsg::Found { key, result })
                     },
                 );
@@ -30,7 +37,7 @@ impl Runtime {
                         Msg::Local(LcMsg::Ended { key: k, result })
                     },
                     move || {
-                        let result = telepad_core::local::uninstall(&command);
+                        let result = local::uninstall(&command);
                         Msg::Local(LcMsg::Ended { key, result })
                     },
                 );
@@ -39,7 +46,29 @@ impl Runtime {
             LcEffect::ReadApps => {
                 self.background(
                     |e| Msg::Local(LcMsg::Apps(Err(e))),
-                    || Msg::Local(LcMsg::Apps(telepad_core::local::read_apps())),
+                    || Msg::Local(LcMsg::Apps(local::read_apps())),
+                );
+                None
+            }
+            LcEffect::Feature(FtEffect::Change(c)) => {
+                let failed = |e| Err(ChangeError::Run(RunError::Other(e)));
+                self.background(
+                    move |e| feature(FtMsg::Ended(failed(e))),
+                    move || feature(FtMsg::Ended(local::change_feature(&c))),
+                );
+                None
+            }
+            LcEffect::Feature(FtEffect::Read) => {
+                self.background(
+                    |e| feature(FtMsg::Read(Err(e))),
+                    || feature(FtMsg::Read(local::read_features())),
+                );
+                None
+            }
+            LcEffect::Feature(FtEffect::OpenDialog) => {
+                self.background(
+                    |e| feature(FtMsg::DialogClosed(Err(RunError::Other(e)))),
+                    || feature(FtMsg::DialogClosed(local::windows_features_dialog())),
                 );
                 None
             }
