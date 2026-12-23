@@ -50,7 +50,7 @@ and an effect enum, with an `update` that the main `update()` forwards to.
 | Workspace (inner windows) | `workspace.rs`: `Workspace`, `Group`, `Win` | `WsMsg`, `WkMsg` | `tests_workspace.rs`, `tests_leave.rs` |
 | My keys | `mykeys.rs`: `MyKeys` / `MyKeysDraft` | `MkMsg` / `MkEffect` | `tests_mykeys.rs` |
 | Log info | `logins.rs`: `LoginSession` / `LoginDraft` | `LgMsg` / `LgEffect` | `tests_logins.rs` |
-| Changes of My Computer (#332) | `local.rs`: `LocalWork` (asked, running, watched after its end) | `LcMsg` / `LcEffect` | `tests_local.rs` |
+| Changes of My Computer (#332) | `local.rs`: `LocalWork` (asked, running, watched after its end); `local/features.rs`: `FeatureWork` (#333, `FtMsg` / `FtEffect`) | `LcMsg` / `LcEffect` | `tests_local.rs` |
 | Groups and clusters | `sets.rs`: `SetPage`, `SetsDraft` | `StMsg` / `StEffect` | `tests_sets.rs` |
 | Portainers | `portainer.rs`: `PtRow`, `PtPage`, `StackEditor` / `PtDraft`, `EditorDraft` | `PtMsg` / `PtEffect` | `tests_portainer.rs` |
 | Security page (#235-#240) | `security.rs`: `SecModel` (settings, accepts, IOCs, options, rules, baselines, `HostSec` per host with job results, mail queue history, CPU streaks, log / hunt findings, `findings`, `seen`), `Hunt` / `SecDraft` (tab, filters, selected finding, `SettingsForm`, IOC form, hunt scope); `refresh` runs the rules and sets `HostState::security_flag`; `on_collected` (after each read; starts the daily jobs with the daily tier), `renamed`, `restore` | `ScMsg` / `ScEffect`, `Job` | `tests_security.rs` |
