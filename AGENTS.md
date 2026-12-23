@@ -577,3 +577,4 @@ the updater sets the execute bit on `telepad-check` (`platform::make_executable`
 | #326 | feat(ui): open a new page maximized instead of at a small fixed size | open | 2026-12-23 |
 | #327 | feat(editor): Markdown files with Code, Preview and Side by side views | closed | 2026-12-23 |
 | #328 | feat(editor): LaTeX — colours for .tex files, formulas in the Markdown preview and a simplified preview | ready-for-review | 2026-12-23 |
+| #331 | fix(ui): windows of this computer do not reopen when the inventory has no hosts | open | 2026-12-23 |

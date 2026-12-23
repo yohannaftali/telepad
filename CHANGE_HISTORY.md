@@ -2,6 +2,11 @@
 
 Newest first.
 
+## [2026-12-23] — fix(ui): windows of this computer do not reopen when the inventory has no hosts
+- Issue #331 created on GitHub
+- Scope: telepad-app (update)
+- Labels: bug
+
 ## [2026-12-23] — #327 tested, merged (#329) and closed
 - Checks and builds green on Windows, macOS and Linux; what was tried by hand is in the issue
 
