@@ -574,3 +574,4 @@ the updater sets the execute bit on `telepad-check` (`platform::make_executable`
 | #318 | chore: #302 leftovers and outdated review notes | closed | 2026-12-23 |
 | #326 | feat(ui): open a new page maximized instead of at a small fixed size | open | 2026-12-23 |
 | #327 | feat(editor): Markdown files with Code, Preview and Side by side views | open | 2026-12-23 |
+| #328 | feat(editor): LaTeX — colours for .tex files, formulas in the Markdown preview and a simplified preview | open | 2026-12-23 |

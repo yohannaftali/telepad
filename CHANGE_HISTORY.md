@@ -2,6 +2,11 @@
 
 Newest first.
 
+## [2026-12-23] — feat(editor): LaTeX — colours for .tex files, formulas in the Markdown preview and a simplified preview
+- Issue #328 created on GitHub (depends on #327)
+- Scope: telepad-domain (syntax), telepad-gui (editor, preview)
+- Labels: enhancement
+
 ## [2026-12-23] — feat(editor): Markdown files with Code, Preview and Side by side views
 - Issue #327 created on GitHub
 - Scope: telepad-app (editor), telepad-gui (text_editor, preview)
