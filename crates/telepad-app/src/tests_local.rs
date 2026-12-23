@@ -335,3 +335,159 @@ fn windows_security_problems_become_a_flag() {
     assert_eq!(f[0].severity, Severity::Danger);
     assert!(f[0].detail.contains("Firewall off for: Public"));
 }
+
+/// My Computer with one program that can be removed and one that cannot.
+fn with_apps() -> (State, Vec<telepad_domain::model::App>, Instant) {
+    use telepad_domain::model::App;
+    use telepad_domain::programs::NoUninstall;
+    let app = |name: &str, blocked| App {
+        name: name.into(),
+        version: "1.0".into(),
+        key: format!("key {name}"),
+        blocked,
+        ..Default::default()
+    };
+    let apps = vec![
+        app("Example Editor", None),
+        app("Fixed", Some(NoUninstall::NotRemovable)),
+    ];
+    let (mut s, t) = (state(), Instant::now());
+    local_read(&mut s, apps.clone(), Duration::ZERO, t);
+    (s, apps, t)
+}
+
+fn local_read(s: &mut State, apps: Vec<telepad_domain::model::App>, took: Duration, t: Instant) {
+    let mut r = report();
+    r.apps = Some(apps);
+    let msg = Msg::LocalCollected {
+        result: Ok(r),
+        elapsed: took,
+        slow: true,
+    };
+    update(s, msg, t);
+}
+
+/// The history entry, and whether the list is read again.
+fn logged(fx: &[Effect]) -> (Vec<(telepad_domain::history::Outcome, String)>, bool) {
+    use crate::local::LcEffect;
+    let log = fx.iter().filter_map(|e| match e {
+        Effect::Local(LcEffect::Log(l)) => Some((l.outcome, l.title.clone())),
+        _ => None,
+    });
+    let again = fx
+        .iter()
+        .any(|e| matches!(e, Effect::Local(LcEffect::ReadApps)));
+    (log.collect(), again)
+}
+
+/// #332: read anew, asked, started once, checked and logged.
+#[test]
+fn a_program_is_uninstalled_after_asking() {
+    use crate::local::{LcEffect, LcMsg};
+    use telepad_domain::history::Outcome;
+    use telepad_domain::programs::{RunError, UninstallEntry, uninstall_command};
+    let command = uninstall_command(&UninstallEntry {
+        command: Some(r"C:\Example\un.exe"),
+        ..Default::default()
+    });
+    let (mut s, apps, t) = with_apps();
+    let key = apps[0].key.clone();
+    let go = |s: &mut State, m| update(s, Msg::Local(m), t);
+    let start = |s: &mut State, go: &dyn Fn(&mut State, LcMsg) -> Vec<Effect>| {
+        let fx = go(s, LcMsg::Uninstall(key.clone()));
+        assert!(matches!(&fx[..], [Effect::Local(LcEffect::Look(k))] if *k == key));
+        let result = command.clone();
+        let fx = go(
+            s,
+            LcMsg::Found {
+                key: key.clone(),
+                result,
+            },
+        );
+        assert!(fx.is_empty(), "nothing starts before the answer");
+        assert!(s.model.local_work.ask.is_some());
+    };
+    let ended = |result| LcMsg::Ended {
+        key: key.clone(),
+        result,
+    };
+
+    start(&mut s, &go);
+    assert!(go(&mut s, LcMsg::Answer(false)).is_empty());
+    assert!(!s.model.local_work.removing(&key));
+
+    // Administrator rights refused.
+    start(&mut s, &go);
+    let fx = go(&mut s, LcMsg::Answer(true));
+    assert!(matches!(
+        &fx[..],
+        [Effect::Local(LcEffect::Uninstall { .. })]
+    ));
+    assert!(go(&mut s, LcMsg::Uninstall(key.clone())).is_empty(), "once");
+    let fx = go(&mut s, ended(Err(RunError::Refused)));
+    let title = "Uninstall Example Editor 1.0".to_string();
+    assert_eq!(
+        logged(&fx),
+        (vec![(Outcome::Cancelled, title.clone())], false)
+    );
+
+    // Ended at once, still there: it is looked for until it is gone.
+    let run = |s: &mut State| {
+        start(s, &go);
+        go(s, LcMsg::Answer(true));
+        assert_eq!(logged(&go(s, ended(Ok(Some(0))))), (vec![], true));
+        assert!(s.model.local_work.removing(&key), "until the list is read");
+        assert_eq!(
+            logged(&go(s, LcMsg::Apps(Ok(apps.clone())))),
+            (vec![], false)
+        );
+        assert!(!s.model.local_work.removing(&key), "it can be tried again");
+    };
+    run(&mut s);
+    let secs = |n| t + Duration::from_secs(n);
+    assert!(!logged(&tick(&mut s, secs(2))).1, "not yet");
+    assert!(logged(&tick(&mut s, secs(5))).1);
+    assert!(!logged(&tick(&mut s, secs(11))).1, "one read at a time");
+    let fx = go(&mut s, LcMsg::Apps(Ok(apps[1..].to_vec())));
+    assert_eq!(logged(&fx), (vec![(Outcome::Done, title.clone())], false));
+    let said = s.model.message.clone().unwrap().0;
+    assert_eq!(said, "Example Editor was removed");
+    assert!(!logged(&tick(&mut s, secs(60))).1);
+
+    // Cancelled in the uninstaller: given up after a while.
+    local_read(&mut s, apps.clone(), Duration::ZERO, t);
+    run(&mut s);
+    let fx = update(&mut s, Msg::Local(LcMsg::Apps(Ok(apps.clone()))), secs(300));
+    assert_eq!(logged(&fx), (vec![(Outcome::Failed, title)], false));
+    assert!(!logged(&tick(&mut s, secs(400))).1);
+    go(&mut s, LcMsg::Apps(Ok(apps[1..].to_vec())));
+
+    // A read of the whole computer that began before does not bring it back.
+    let shown = |s: &State| s.model.local.report.as_ref().unwrap().apps.clone();
+    let later = t + Duration::from_secs(3);
+    local_read(&mut s, apps.clone(), Duration::from_secs(5), later);
+    assert_eq!(shown(&s).unwrap().len(), 1);
+    local_read(&mut s, apps, Duration::from_secs(1), later);
+    assert_eq!(shown(&s).unwrap().len(), 2);
+}
+
+#[test]
+fn what_cannot_be_uninstalled_says_why() {
+    use crate::local::LcMsg;
+    use telepad_domain::programs::NoUninstall;
+    let (mut s, apps, t) = with_apps();
+    let go = |s: &mut State, m| update(s, Msg::Local(m), t);
+    assert!(go(&mut s, LcMsg::Uninstall(apps[1].key.clone())).is_empty());
+    let said = |s: &State| s.model.message.clone().unwrap().0;
+    assert!(said(&s).ends_with("it is marked as not removable"));
+    assert!(go(&mut s, LcMsg::Uninstall("nothing".into())).is_empty());
+    // Removed meanwhile, elsewhere.
+    go(&mut s, LcMsg::Uninstall(apps[0].key.clone()));
+    let found = LcMsg::Found {
+        key: apps[0].key.clone(),
+        result: Err(NoUninstall::Gone),
+    };
+    assert_eq!(logged(&go(&mut s, found)), (vec![], true));
+    assert!(said(&s).ends_with("it is no longer installed"));
+    assert!(s.model.local_work.ask.is_none());
+}

@@ -15,6 +15,8 @@ pub use telepad_domain::local::*;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use telepad_domain::programs::{NoUninstall, RunError, UninstallCommand};
+
 use crate::model::{HostReport, Listener};
 use crate::platform;
 
@@ -105,6 +107,34 @@ fn run(program: &str, args: &[&str]) -> Option<(bool, String)> {
     ))
 }
 
+/// The installed programs alone (#332).
+pub fn read_apps() -> Result<Vec<crate::model::App>, String> {
+    #[cfg(target_os = "windows")]
+    return security::read_apps(run).ok_or_else(|| "the registry does not answer".into());
+    #[cfg(not(target_os = "windows"))]
+    Err(ONLY_WINDOWS.into())
+}
+
+/// How the program of this registry key is removed, read now (#332).
+pub fn uninstall_command(key: &str) -> Result<UninstallCommand, NoUninstall> {
+    #[cfg(target_os = "windows")]
+    return security::read_uninstall(run, key);
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = key;
+        Err(NoUninstall::Missing)
+    }
+}
+
+/// Starts a program's own uninstaller and waits for its end (#332). Not for
+/// the UI thread.
+pub fn uninstall(c: &UninstallCommand) -> Result<Option<i32>, RunError> {
+    platform::run_shown(c.program(), c.args())
+}
+
+#[cfg(not(target_os = "windows"))]
+const ONLY_WINDOWS: &str = "only on Windows";
+
 #[cfg(target_os = "windows")]
 fn collect_impl(slow: bool) -> Result<HostReport, String> {
     use crate::model::{Disk, Memory, NetAddr};
@@ -190,7 +220,7 @@ fn collect_impl(slow: bool) -> Result<HostReport, String> {
     r.security = Some(security::read_security(run));
     if slow {
         (r.maintenance.updates, r.maintenance.last_update) = security::read_update(run);
-        r.apps = Some(security::read_apps(run));
+        r.apps = Some(security::read_apps(run).unwrap_or_default());
         r.gpus = sensors::adapters(run);
     }
     r.docker = docker();
@@ -596,5 +626,22 @@ bridge|
             [("127.0.0.1", 3306, ""), ("127.0.0.1", 15432, "shop-db")]
         );
         assert!(t.iter().all(|t| t.host == crate::config::LOCAL_ALIAS));
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod live {
+    /// Forms of this computer that are not understood, without names.
+    #[test]
+    #[ignore = "reads this computer's registry"]
+    fn installed_programs_of_this_computer() {
+        let apps = super::read_apps().unwrap();
+        let mut n = std::collections::BTreeMap::new();
+        for a in &apps {
+            let now = super::uninstall_command(&a.key);
+            assert_eq!(now.err(), a.blocked);
+            *n.entry(a.blocked.map(|b| b.to_string())).or_insert(0) += 1;
+        }
+        println!("{} programs: {n:?}", apps.len());
     }
 }

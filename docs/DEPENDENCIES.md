@@ -72,7 +72,7 @@ yourself with `cargo audit --deny unmaintained --deny unsound`.
 | [pgp](#pgp) | core | OpenPGP key import / export |
 | [sysinfo](#sysinfo) | core | Free space in the file windows; on Windows also the My Computer facts |
 | [wmi](#wmi) | core (Windows) | thermal zone check and, if it runs, LibreHardwareMonitor's sensors on My Computer |
-| [windows-sys](#windows-sys) | core (Windows) | Windows Credential Manager for RDP passwords |
+| [windows-sys](#windows-sys) | core (Windows) | Windows Credential Manager for RDP passwords, drive temperatures, starting uninstallers |
 | [winresource](#winresource) | gui (build, Windows) | icon and version info in `telepad.exe` |
 
 Not a library but just as important: Telepad uses the **system OpenSSH client** (`ssh`,
@@ -627,14 +627,19 @@ derivation (Argon2, bcrypt-pbkdf, scrypt) and big-number maths are very slow uno
 - **What:** Microsoft's raw Rust bindings to the Win32 API.
 - **Who:** `telepad-core`, **Windows only**.
 - **Where:** `platform.rs` (`CredWriteW`, `CredReadW`, `CredDeleteW`; `storage_property`:
-  `CreateFileW`, `DeviceIoControl`, `CloseHandle`).
+  `CreateFileW`, `DeviceIoControl`, `CloseHandle`; `run_shown`: `ShellExecuteExW`,
+  `WaitForSingleObject`, `GetExitCodeProcess`, `CoInitializeEx`).
 - **When:** saving, checking or removing a Remote Desktop password for a host (#108);
-  reading drive names and temperatures for My Computer's Sensors (#196).
+  reading drive names and temperatures for My Computer's Sensors (#196); starting a program's
+  own uninstaller (#332).
 - **Why:** `mstsc` only reads credentials stored as `TERMSRV/<host>` domain passwords;
   `keyring` writes generic credentials, so we call the API directly. Drive temperatures are
-  only published through `IOCTL_STORAGE_QUERY_PROPERTY`; no safe crate wraps it.
+  only published through `IOCTL_STORAGE_QUERY_PROPERTY`; no safe crate wraps it. Only the
+  Windows shell can ask for administrator rights for another program (`std::process` fails with
+  "requires elevation").
 - **How:** features `Win32_Foundation`, `Win32_Security_Credentials`, `Win32_Storage_FileSystem`,
-  `Win32_System_IO`, `Win32_System_Ioctl`. This is the **only `unsafe` code in Telepad**,
+  `Win32_System_IO`, `Win32_System_Ioctl`, `Win32_System_Com`, `Win32_System_Registry` (part of
+  `SHELLEXECUTEINFOW`), `Win32_System_Threading`, `Win32_UI_Shell`, `Win32_UI_WindowsAndMessaging`. This is the **only `unsafe` code in Telepad**,
   kept small and in `platform.rs`, each call commented. The password is written, its
   existence checked, or deleted — never read back. Drives are opened with no read or write
   access, queried, and the handle closed at once.

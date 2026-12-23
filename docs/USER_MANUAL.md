@@ -811,7 +811,27 @@ exported, imported or written into `telepad.ssh_config`. It shows the same secti
   listed twice is shown once. Like every table it sorts, filters and exports (right-click).
   A name with characters outside the console's code page may show `�`.
 
-  ![Installed applications, filtered to one developer](images/my-computer-apps.png)
+  The red bin at the end of a row (or right-click ▸ **Uninstall…**) removes a program with
+  **its own uninstaller**: Telepad reads the uninstall command from the registry again and shows
+  it with the program's name, version and developer; nothing starts before **Start uninstaller**
+  (**Cancel** and Esc leave everything as it is). The uninstaller opens its own windows, and
+  Windows asks for administrator rights if it needs them; Telepad itself never runs as
+  administrator, never uninstalls silently and cannot undo it.
+
+  ![The question before an uninstaller starts, with its exact command](images/my-computer-uninstall.png)
+
+  | You see | It means |
+  |---|---|
+  | a turning circle in the row | its uninstaller is running; the same program cannot be started twice |
+  | *… was removed* | it is gone from the list Windows keeps |
+  | *… is still installed; Telepad looks again for 5 minutes* | the uninstaller ended and the program is still listed: it goes on in the background, or you cancelled it |
+  | *… did not start: Windows was not given administrator rights* | you answered No to Windows' question |
+  | a grey bin | it cannot be removed from here; hover for the reason: no uninstaller, marked as not removable, or a command that is not a program (use Windows' **Installed apps**) |
+
+  Each removal is written to `history.db` (kind *computer*). Microsoft Store apps, files a program
+  leaves behind and programs of other computers are not covered.
+
+  ![Installed applications, filtered to one developer: two can be removed, one cannot](images/my-computer-apps.png)
 - On Windows, **Sensors** shows an NVIDIA graphics card's temperature, fan and power
   (`nvidia-smi`, part of the NVIDIA driver) and the board's thermal zone when it has one.
   CPU and board temperatures sit behind the hardware, where only a kernel driver can read

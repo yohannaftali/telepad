@@ -14,6 +14,8 @@ pub enum Kind {
     Portainer,
     /// A security approval, accept mark or hunt (#235-#240).
     Security,
+    /// A change of this computer from My Computer (#332).
+    Computer,
 }
 
 impl Kind {
@@ -24,6 +26,7 @@ impl Kind {
             Kind::Sql => "sql",
             Kind::Portainer => "portainer",
             Kind::Security => "security",
+            Kind::Computer => "computer",
         }
     }
     pub fn parse(s: &str) -> Kind {
@@ -32,6 +35,7 @@ impl Kind {
             "sql" => Kind::Sql,
             "portainer" => Kind::Portainer,
             "security" => Kind::Security,
+            "computer" => Kind::Computer,
             _ => Kind::Transfer,
         }
     }

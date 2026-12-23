@@ -24,7 +24,7 @@ pub mod table_export;
 pub mod update;
 
 pub use caught::{caught, panic_text};
-pub use telepad_domain::{certs, eol, gpu, macos, model, rdp, seclog, secret};
+pub use telepad_domain::{certs, eol, gpu, macos, model, programs, rdp, seclog, secret};
 
 use std::path::{Path, PathBuf};
 

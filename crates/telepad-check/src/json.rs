@@ -228,13 +228,36 @@ dto!(FirewallProfile from model::FirewallProfile {
     on: bool,
 });
 
-dto!(App from model::App {
+#[derive(Debug, Serialize)]
+pub struct App {
     name: String,
     version: String,
     publisher: String,
     installed: Option<String>,
     size_kb: Option<u64>,
-});
+}
+
+impl Print<App> for model::App {
+    fn print(self) -> App {
+        // How it is removed (#332) is only for the window.
+        let model::App {
+            name,
+            version,
+            publisher,
+            installed,
+            size_kb,
+            key: _,
+            blocked: _,
+        } = self;
+        App {
+            name,
+            version,
+            publisher,
+            installed,
+            size_kb,
+        }
+    }
+}
 
 dto!(Gpu from gpu::Gpu {
     name: String,
@@ -634,6 +657,8 @@ mod tests {
                 publisher: "publisher 191".into(),
                 installed: Some("installed 193".into()),
                 size_kb: Some(7195),
+                key: "key 196".into(),
+                blocked: None,
             }]),
             gpus: vec![gpu::Gpu {
                 name: "name 198".into(),

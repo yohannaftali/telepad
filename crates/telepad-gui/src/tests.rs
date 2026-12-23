@@ -1031,6 +1031,69 @@ fn formulas_are_drawn_in_the_preview(cx: &mut TestAppContext) {
     assert_eq!(counts(cx, w), (7, 1));
 }
 
+/// My Computer's programs: asked with the exact command, nothing before the
+/// answer, Escape says no (#332).
+#[gpui_kit::test]
+fn uninstall_asks_with_the_command(cx: &mut TestAppContext) {
+    use telepad_app::local::LcMsg;
+    use telepad_core::model::{App, HostReport};
+    use telepad_core::programs::{NoUninstall, UninstallEntry, uninstall_command};
+    // High enough for the whole page.
+    let (w, core, _) = window_of(cx, size(px(1900.), px(1600.)));
+    let app = |name: &str, blocked| App {
+        name: name.into(),
+        key: name.into(),
+        blocked,
+        ..Default::default()
+    };
+    let apps = vec![
+        app("Example Editor", None),
+        app("Fixed Tool", Some(NoUninstall::NotRemovable)),
+    ];
+    core.update(cx, |c, _| {
+        c.state.model.local.report = Some(HostReport {
+            apps: Some(apps),
+            ..Default::default()
+        });
+    });
+    click(w, "My Computer", cx);
+    click(w, "Maximize", cx);
+    let sees = |label: &str, cx: &mut TestAppContext| {
+        cx.update_window(w, |_, w, cx| {
+            w.render_frame(cx);
+            w.try_find_by_label(label).is_some()
+        })
+        .expect("open")
+    };
+    assert!(!sees("Uninstall Fixed Tool…", cx), "no button");
+    let ask = |cx: &mut TestAppContext| {
+        click(w, "Uninstall Example Editor…", cx);
+        let looking = cx.read(|cx| core.read(cx).state.model.local_work.looking.is_some());
+        assert!(looking, "the click arrived");
+        assert!(!sees("Start uninstaller", cx), "the command is read first");
+        let result = uninstall_command(&UninstallEntry {
+            command: Some(r"C:\Example Editor\un.exe /S"),
+            ..Default::default()
+        });
+        let key = "Example Editor".into();
+        let found = Msg::Local(LcMsg::Found { key, result });
+        core.update(cx, |c, cx| c.send(found, cx));
+        cx.run_until_parked();
+        assert!(sees("Start uninstaller", cx));
+    };
+    let running =
+        |cx: &TestAppContext| cx.read(|cx| core.read(cx).state.model.local_work.running.len());
+    ask(cx);
+    keys(w, &["enter"], cx);
+    assert_eq!(running(cx), 0, "Enter starts nothing");
+    keys(w, &["escape"], cx);
+    assert!(!sees("Start uninstaller", cx));
+    ask(cx);
+    click(w, "Start uninstaller", cx);
+    assert_eq!(running(cx), 1);
+    assert!(!sees("Uninstall Example Editor…", cx), "a spinner instead");
+}
+
 /// Side by side: the half in use takes the other one to its place, unless
 /// that is switched off.
 #[gpui_kit::test]

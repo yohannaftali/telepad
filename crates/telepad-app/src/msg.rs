@@ -82,6 +82,8 @@ pub enum Msg {
     },
     /// A shell of this computer in a new terminal window.
     LocalTerminal,
+    /// Changes of this computer (#332).
+    Local(crate::local::LcMsg),
 
     // ---- hosts (views)
     RefreshAll,
@@ -451,6 +453,8 @@ pub enum Effect {
     CollectLocal {
         slow: bool,
     },
+    /// Changes of this computer (#332).
+    Local(crate::local::LcEffect),
     /// Errors come back as [`Msg::Notice`].
     OpenLocalTerminal,
     /// Save dialog, then write the table on a thread (#153) →

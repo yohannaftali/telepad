@@ -4,6 +4,7 @@
 
 use std::rc::Rc;
 
+use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::Disableable;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::tooltip::Tooltip;
@@ -11,20 +12,22 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use telepad_app::db::DbMsg;
 use telepad_app::files::FmMsg;
+use telepad_app::local::LcMsg;
 use telepad_app::security::ScMsg;
 use telepad_app::{HostState, Msg, Seen};
 use telepad_core::config::Access;
 use telepad_core::db::detect::DbTarget;
 use telepad_core::model::{
-    BmcError, HostReport, Security, Sensor, SensorKind, human_kb, human_uptime,
+    App, BmcError, HostReport, Security, Sensor, SensorKind, human_kb, human_uptime,
 };
 
 use crate::hosts::{ago, bar, flag_chips, os_logo, status_dot};
 use crate::icons::{self, icon, label};
+use crate::menu::Item;
 use crate::table::{Col, Table};
 use crate::theme::pal;
 use crate::turn::{Fan, Spinner};
-use crate::ui::{Act, P, copies, facts, section, wrap};
+use crate::ui::{Act, Dialog, P, copies, facts, section, tool, wrap};
 use crate::{cluster, docker};
 
 fn seen(t: Option<Seen>) -> String {
@@ -740,10 +743,12 @@ fn graphics(p: &P<'_>, gpus: &[telepad_core::gpu::Gpu], alias: &str) -> Table {
 }
 
 /// Installed programs of My Computer (#211).
-fn installed(p: &P<'_>, apps: &[telepad_core::model::App], alias: &str) -> AnyElement {
+fn installed(p: &P<'_>, apps: &[App], alias: &str) -> AnyElement {
     if apps.is_empty() {
         return p.note("No installed applications found").into_any_element();
     }
+    let cells: Rc<[App]> = apps.into();
+    let menu = cells.clone();
     Table::new(
         p,
         format!("apps:{alias}"),
@@ -753,7 +758,8 @@ fn installed(p: &P<'_>, apps: &[telepad_core::model::App], alias: &str) -> AnyEl
             Col::new("Version").mono(),
             Col::new("Developer"),
             Col::new("Installed").tip("Date the program recorded when it was installed"),
-            Col::new("Size").tip("As the program reports it"),
+            Col::new("Size").keep().tip("As the program reports it"),
+            Col::action("", 36.),
         ],
         apps.iter()
             .map(|a| {
@@ -763,11 +769,83 @@ fn installed(p: &P<'_>, apps: &[telepad_core::model::App], alias: &str) -> AnyEl
                     a.publisher.clone(),
                     a.installed.clone().unwrap_or_default(),
                     a.size_kb.map(human_kb).unwrap_or_default(),
+                    String::new(),
                 ]
             })
             .collect(),
     )
+    .cell(move |row, col, p| {
+        let a = cells.get(row).filter(|_| col == 5)?;
+        let work = &p.m.local_work;
+        let of = |a: &Option<App>| a.as_ref().map(|a| a.key.clone());
+        let id = ("uninstall", row);
+        Some(if work.removing(&a.key) {
+            div()
+                .id(id)
+                .child(Spinner::new())
+                .tooltip(|w, cx| Tooltip::new("Its uninstaller is running").build(w, cx))
+                .into_any_element()
+        } else if let Some(why) = a.blocked {
+            let tip = format!("Cannot be uninstalled from here: {why}");
+            div()
+                .id(id)
+                .px_1()
+                .text_color(p.cx.theme().muted_foreground)
+                .opacity(0.5)
+                .child(icon(icons::TRASH))
+                .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                .into_any_element()
+        } else {
+            tool(id, icons::TRASH, format!("Uninstall {}…", a.name))
+                .text_color(pal(p.cx).danger)
+                .when(of(&work.looking).as_ref() == Some(&a.key), |d| {
+                    d.opacity(0.5)
+                })
+                .on_click(p.send(Msg::Local(LcMsg::Uninstall(a.key.clone()))))
+                .into_any_element()
+        })
+    })
+    .menu(move |row, _, p| {
+        let Some(a) = menu.get(row) else {
+            return Vec::new();
+        };
+        let msg = Msg::Local(LcMsg::Uninstall(a.key.clone()));
+        vec![
+            Item::new(p, icons::TRASH, "Uninstall…", msg)
+                .color(pal(p.cx).danger)
+                .enabled(a.blocked.is_none() && !p.m.local_work.removing(&a.key)),
+        ]
+    })
     .into_any_element()
+}
+
+/// Before a program's own uninstaller starts (#332).
+pub fn dialogs(p: &P<'_>) -> Option<Dialog> {
+    let r = p.m.local_work.ask.as_ref()?;
+    let no = || Msg::Local(LcMsg::Answer(false));
+    let by = match r.app.publisher.as_str() {
+        "" => String::new(),
+        by => format!(" by {by}"),
+    };
+    Some(
+        Dialog::new(p, "uninstall", icons::TRASH, "Uninstall a program", no())
+            .width(560.)
+            .child(format!("Uninstall {}{by}?", r.app.title()))
+            .child(p.note("This starts the program's own uninstaller:"))
+            .child(p.mono(r.command.to_string()))
+            .child(p.note(
+                "It opens its own windows, and Windows may ask for administrator rights. What it \
+                 removes is up to the program; Telepad cannot undo it.",
+            ))
+            .child(
+                wrap()
+                    .child(
+                        p.act("yes", Act::Danger, icons::TRASH, "Start uninstaller")
+                            .on_click(p.send(Msg::Local(LcMsg::Answer(true)))),
+                    )
+                    .child(p.button("no", icons::X, "Cancel").on_click(p.send(no()))),
+            ),
+    )
 }
 
 /// Rotations per second of a fan at `frac` of the fastest one.

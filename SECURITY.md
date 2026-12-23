@@ -54,6 +54,11 @@ Only the latest release is supported.
   the OS password store (Windows Credential Manager, macOS Keychain, Linux Secret
   Service); never in `telepad.db` or another file. Only the database user name is read
   from a container's environment, filtered on the host.
+- **Uninstall…** on My Computer (#332, this computer only) starts a program's own uninstaller after
+  the user saw the exact command. The command is read from the registry at the click, taken apart into
+  a program with a full path (or `msiexec`, `rundll32`, `winget uninstall` of Windows) and its
+  arguments, and started through the Windows shell, never through a command prompt; Windows asks for
+  administrator rights, Telepad never has them. Anything else is refused.
 - **Open files…** copies files only when the user clicks Upload / Download, presses F5 or
   drags files, over the host's normal SSH login (SFTP subsystem; `scp -O` or rsync over the
   same login as fallbacks; never `sudo`). An existing file is replaced only after the user

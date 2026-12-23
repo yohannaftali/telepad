@@ -7,6 +7,8 @@
 //! The parsers and mapping below are plain functions, tested on every
 //! platform; only the readers at the bottom are Windows-only.
 
+use telepad_domain::programs::{NoUninstall, UninstallCommand, UninstallEntry, uninstall_command};
+
 use crate::model::{Antivirus, App, FirewallProfile};
 
 /// Microsoft Defender's own status (`MSFT_MpComputerStatus`).
@@ -220,10 +222,14 @@ pub fn apps(keys: &[RegKey]) -> Vec<App> {
             continue;
         }
         let version = k.get("DisplayVersion").unwrap_or("").trim().to_string();
-        if out
-            .iter()
-            .any(|a| a.name.eq_ignore_ascii_case(name) && a.version == version)
+        let blocked = uninstall_of(k).err();
+        if let Some(same) = out
+            .iter_mut()
+            .find(|a| a.name.eq_ignore_ascii_case(name) && a.version == version)
         {
+            if same.blocked.is_some() && blocked.is_none() {
+                (same.key, same.blocked) = (k.path.clone(), None);
+            }
             continue;
         }
         out.push(App {
@@ -232,6 +238,8 @@ pub fn apps(keys: &[RegKey]) -> Vec<App> {
             publisher: k.get("Publisher").unwrap_or("").trim().to_string(),
             installed: k.get("InstallDate").and_then(install_date),
             size_kb: k.dword("EstimatedSize").filter(|&n| n > 0),
+            key: k.path.clone(),
+            blocked,
         });
     }
     out.sort_by(|a, b| {
@@ -241,6 +249,16 @@ pub fn apps(keys: &[RegKey]) -> Vec<App> {
             .then(a.version.cmp(&b.version))
     });
     out
+}
+
+/// How the program of this Uninstall key is removed (#332).
+fn uninstall_of(k: &RegKey) -> Result<UninstallCommand, NoUninstall> {
+    uninstall_command(&UninstallEntry {
+        key: &k.path,
+        command: k.get("UninstallString"),
+        msi: k.dword("WindowsInstaller") == Some(1),
+        fixed: k.dword("NoRemove") == Some(1),
+    })
 }
 
 /// `InstallDate` as `YYYY-MM-DD` (`yyyymmdd`; other forms are dropped).
@@ -285,7 +303,7 @@ if ($n -gt 0) {
 ";
 
 #[cfg(target_os = "windows")]
-pub use win::{read_apps, read_security, read_update};
+pub use win::{read_apps, read_security, read_uninstall, read_update};
 
 #[cfg(target_os = "windows")]
 mod win {
@@ -293,6 +311,9 @@ mod win {
 
     use super::{MpStatus, RegKey, ScProduct, parse_reg};
     use crate::model::{App, Security};
+    use telepad_domain::programs::{
+        NoUninstall, UNINSTALL_KEYS, UninstallCommand, is_uninstall_key,
+    };
 
     type Run = fn(&str, &[&str]) -> Option<(bool, String)>;
 
@@ -404,21 +425,35 @@ mod win {
     }
 
     /// Installed programs (64-bit, 32-bit and this user's Uninstall keys).
-    pub fn read_apps(run: Run) -> Vec<App> {
-        const KEYS: [&str; 3] = [
-            r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
-            r"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
-            r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
-        ];
-        let keys: Vec<RegKey> = KEYS
-            .iter()
-            .filter_map(|k| match run("reg", &["query", k, "/s"]) {
-                Some((true, out)) => Some(parse_reg(&out)),
-                _ => None,
-            })
-            .flatten()
-            .collect();
-        super::apps(&keys)
+    /// `None`: the registry could not be read.
+    pub fn read_apps(run: Run) -> Option<Vec<App>> {
+        let mut keys: Vec<RegKey> = Vec::new();
+        for (n, k) in UNINSTALL_KEYS.iter().enumerate() {
+            match run("reg", &["query", k, "/s"]) {
+                Some((true, out)) => {
+                    // Keys further below belong to the program.
+                    let own = |k: &RegKey| is_uninstall_key(&k.path);
+                    keys.extend(parse_reg(&out).into_iter().filter(own));
+                }
+                // Every Windows has the first; the others may be missing.
+                _ if n == 0 => return None,
+                _ => {}
+            }
+        }
+        Some(super::apps(&keys))
+    }
+
+    /// How a program is removed, read now (#332).
+    pub fn read_uninstall(run: Run, key: &str) -> Result<UninstallCommand, NoUninstall> {
+        if !is_uninstall_key(key) {
+            return Err(NoUninstall::Unreadable);
+        }
+        let Some((true, out)) = run("reg", &["query", key]) else {
+            return Err(NoUninstall::Gone);
+        };
+        let keys = parse_reg(&out);
+        let k = keys.iter().find(|k| k.path.eq_ignore_ascii_case(key));
+        super::uninstall_of(k.ok_or(NoUninstall::Gone)?)
     }
 
     /// Pending updates and the last install date from Windows Update's cache.
@@ -542,6 +577,7 @@ HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Exa
     Publisher    REG_SZ    Example Corp\r
     InstallDate    REG_SZ    20260315\r
     EstimatedSize    REG_DWORD    0x2800\r
+    UninstallString    REG_SZ    C:\\Example Editor\\un.exe /S\r
 \r
 HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{0000-HIDDEN}\r
     DisplayName    REG_SZ    Example Runtime Helper\r
@@ -580,6 +616,8 @@ HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\appt
                     publisher: String::new(),
                     installed: None,
                     size_kb: None,
+                    key: keys[5].path.clone(),
+                    blocked: Some(NoUninstall::Missing),
                 },
                 App {
                     name: "Example Editor".into(),
@@ -587,6 +625,8 @@ HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\appt
                     publisher: "Example Corp".into(),
                     installed: Some("2026-03-15".into()),
                     size_kb: Some(10_240),
+                    key: keys[0].path.clone(),
+                    blocked: None,
                 },
             ]
         );
