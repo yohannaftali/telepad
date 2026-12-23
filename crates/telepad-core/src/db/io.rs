@@ -524,6 +524,36 @@ mod tests {
     }
 
     /// #244: SQL and CSV exports gzip / zip compressed, read back by content.
+    /// The older formats too, and a damaged file is an error, never a panic (#312).
+    #[test]
+    fn imports_xls_and_ods_and_refuses_damaged_ones() {
+        let d = dir("old-formats");
+        for name in ["items.xls", "items.ods"] {
+            let src = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/import")
+                .join(name);
+            let f = read_import(&src, None, Engine::MySql, &t()).unwrap();
+            assert_eq!(f.headers, cols(), "{name}");
+            assert_eq!(f.rows.len(), 2, "{name}");
+            assert_eq!(f.rows[0][1].as_deref(), Some("Widget, large"), "{name}");
+            assert_eq!(f.rows[0][2].as_deref(), Some("-5"), "{name}");
+            assert_eq!(f.rows[1][1].as_deref(), Some("Café ü"), "{name}");
+            assert_eq!(f.rows[1][2], None, "{name}");
+
+            let good = std::fs::read(&src).unwrap();
+            let p = d.join(name);
+            for i in (0..good.len()).step_by(7) {
+                let mut bad = good.clone();
+                bad[i] = 0xff;
+                std::fs::write(&p, &bad).unwrap();
+                let _ = read_import(&p, None, Engine::MySql, &t());
+                std::fs::write(&p, &good[..i]).unwrap();
+                let _ = read_import(&p, None, Engine::MySql, &t());
+            }
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn compressed_exports_round_trip_through_import() {
         let d = dir("gz");

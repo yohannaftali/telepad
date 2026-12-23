@@ -1,0 +1,25 @@
+# `cargo audit --deny unmaintained --deny unsound` runs in CI (job `audit`).
+# Each entry below was looked at (#312) and says why it does not hold up a build.
+# Take an entry out as soon as an update removes the library or fixes it.
+[advisories]
+ignore = [
+    # rsa: timing of private key operations, seen over a network. Telepad only
+    # converts keys on this computer; ssh.exe does the logins. No fixed 0.9.
+    "RUSTSEC-2023-0071",
+    # crypto-bigint (elliptic curves of ssh-key and pgp): the same, timing while
+    # a key is converted here.
+    "RUSTSEC-2026-0387",
+    # curve25519-dalek: only its AVX-512 code, which 4.1 compiles on nightly
+    # Rust only. Telepad is built with stable.
+    "RUSTSEC-2026-0620",
+    # Unmaintained, no known flaw, not ours to replace:
+    # paste (gpui-component)
+    "RUSTSEC-2024-0436",
+    # ttf-parser (gpui; also Telepad's PDF exports)
+    "RUSTSEC-2026-0192",
+    # zvariant, zvariant_derive, zbus_names (Linux only: accessibility, dialogs,
+    # notifications and the Secret Service)
+    "RUSTSEC-2026-0370",
+    "RUSTSEC-2026-0371",
+    "RUSTSEC-2026-0372",
+]
