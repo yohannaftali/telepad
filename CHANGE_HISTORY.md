@@ -2,6 +2,35 @@
 
 Newest first.
 
+## [2026-12-23] — release 0.11.3
+- **Updates are signed** (#316): Telepad installs a release only with a valid signature. Installed versions can still update to this one.
+- **A host cannot stop Telepad with its output** (#312, #315): reads stop at 64 MiB, deeply nested JSON no longer ends the program, a crash in background work shows as an error.
+- **Config import** in the background and all or nothing (#313); **Cancel** stops rsync (#314); the **Replace** preview names every host it deletes (#318).
+- Inside: the long functions split, typed errors for the rest (#317).
+- No change to the schema of `telepad.db`, `preference.db`, `history.db`, `update.db`: 0.11.2 and 0.11.3 open the same files.
+
+## [2026-12-23] — feat(update): signed releases (#316, pull request #325)
+- Owner decision: one signer, the release key on their computer with a passphrase, a spare key offline. Public keys in `telepad-domain/src/keys/`.
+- `SHA256SUMS` + `SHA256SUMS.minisig` per release; `release_sign::signed_sha256` before the download. The workflow makes a draft, `scripts/sign-release.ps1` signs and publishes.
+- Verified: valid, missing, wrong, altered signature; the script against a made-up release with test keys. Not verified before the first signed release: a real update from one signed release to the next.
+
+## [2026-12-23] — refactor: long functions split, last typed errors (#317, pull request #324)
+- `update()` of `telepad-app` and `run*` of `telepad-runtime` list groups of messages; the arms moved unchanged into a file per group (longest function 280 lines, was 1,896). `SftpError::NotFound`, `DecodeError`, `ApiError`, `BmcError`.
+
+## [2026-12-23] — chore: #302 leftovers (#318, pull request #323)
+- The Replace import preview names every host it deletes, rows with an unusable name included; `HostEntry` has no `Default`; `Model::local` is a type of its own.
+
+## [2026-12-23] — fix(collector): limit host output, report crashed workers (#315, pull request #322)
+- 64 MiB per read (`ReadErrorKind::TooMuch`), 1 MiB per line of a file search; `caught` turns a panic of a worker into its error; dates and sums out of range no longer panic. `tests/damaged.rs`: 6,000 damaged fixtures through all parsers.
+
+## [2026-12-23] — fix(files): Cancel stops rsync (#314, pull request #321)
+- The process tree of a dry run or copy is stopped within a second. Verified live in CI (`files-live`) and on Windows; not tried by hand in the window.
+
+## [2026-12-23] — fix(config): import off the UI thread, in one transaction (#313, pull request #320)
+
+## [2026-12-23] — fix(security): serde_json, calamine, url updated; cargo audit in CI (#312, pull request #319)
+- The older JSON reader could overflow the stack on a long nested answer (about 1.7 MB) from a host or a Portainer and end the program.
+
 ## [2026-12-23] — issues from the architecture audit of 0.11.2
 - #312 fix(security): update serde_json and calamine, run cargo audit in CI (bug)
 - #313 fix(config): import settings and history off the UI thread, in one transaction (bug)
