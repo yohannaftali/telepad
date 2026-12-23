@@ -142,7 +142,9 @@ impl Runtime {
                                         }
                                     };
                                     let result = read.and_then(|(bytes, stamp)| {
-                                        text::decode_with(&bytes, charset).map(|doc| (doc, stamp))
+                                        text::decode_with(&bytes, charset)
+                                            .map(|doc| (doc, stamp))
+                                            .map_err(|e| e.to_string())
                                     });
                                     send(fm(FmMsg::Editor {
                                         id,

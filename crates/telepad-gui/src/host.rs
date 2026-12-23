@@ -15,7 +15,9 @@ use telepad_app::security::ScMsg;
 use telepad_app::{HostState, Msg, Seen};
 use telepad_core::config::Access;
 use telepad_core::db::detect::DbTarget;
-use telepad_core::model::{HostReport, Security, Sensor, SensorKind, human_kb, human_uptime};
+use telepad_core::model::{
+    BmcError, HostReport, Security, Sensor, SensorKind, human_kb, human_uptime,
+};
 
 use crate::hosts::{ago, bar, flag_chips, os_logo, status_dot};
 use crate::icons::{self, icon, label};
@@ -777,11 +779,12 @@ fn turns_per_sec(frac: f32) -> f32 {
 fn sensors(p: &P<'_>, r: &HostReport, host: Option<usize>, alias: &str) -> Vec<AnyElement> {
     let mut v = Vec::new();
     if let (Some(e), Some(i)) = (&r.bmc_error, host) {
-        let fix = if e.contains("not installed") {
-            "install it on this host: sudo apt install ipmitool"
-        } else {
-            "add the sudoers rule for 'ipmitool sdr type Fan' and 'ipmitool sdr type Temperature' \
+        let fix = match e {
+            BmcError::NoTool => "install it on this host: sudo apt install ipmitool",
+            BmcError::NoAccess(_) => {
+                "add the sudoers rule for 'ipmitool sdr type Fan' and 'ipmitool sdr type Temperature' \
              (see README)"
+            }
         };
         v.push(
             p.warning(format!("BMC found but not readable: {e} — {fix}"))

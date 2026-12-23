@@ -45,6 +45,7 @@ const ATTRS: u8 = 105;
 
 const FX_OK: u32 = 0;
 const FX_EOF: u32 = 1;
+const FX_NO_SUCH_FILE: u32 = 2;
 
 const ATTR_SIZE: u32 = 0x1;
 const ATTR_UIDGID: u32 = 0x2;
@@ -235,21 +236,21 @@ impl Reply {
         Reader { b: &self.body }
     }
     /// `Err(message)` for a STATUS that is not OK; `Ok(())` for OK.
-    fn status(&self) -> Result<u32, String> {
+    fn status(&self) -> Result<u32, SftpError> {
         let mut r = self.reader();
         let code = r.u32()?;
         let msg = r.string().unwrap_or_default();
-        if code == FX_OK || code == FX_EOF {
-            Ok(code)
-        } else {
-            Err(status_text(code, &msg))
+        match code {
+            FX_OK | FX_EOF => Ok(code),
+            FX_NO_SUCH_FILE => Err(SftpError::NotFound(status_text(code, &msg))),
+            _ => Err(SftpError::Other(status_text(code, &msg))),
         }
     }
 }
 
 fn status_text(code: u32, msg: &str) -> String {
     let what = match code {
-        2 => "No such file or folder",
+        FX_NO_SUCH_FILE => "No such file or folder",
         3 => "Permission denied",
         4 => "Failure",
         5 => "Bad message",
@@ -279,13 +280,15 @@ pub fn sftp_args(settings: &SshSettings, host: &HostEntry) -> Vec<String> {
     a
 }
 
-/// One SFTP session (one ssh process).
-/// Why [`Sftp::connect`] failed (#300): the fallback to `scp` is chosen by
-/// the variant, never by the message.
+/// What an SFTP call failed with (#300): the fallback to `scp`, and whether a
+/// file is there, are decided by the variant, never by the message.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SftpError {
     #[error("The host has no SFTP server (sftp-server / Subsystem sftp in sshd_config)")]
     NoServer,
+    /// Nothing at that path (#317).
+    #[error("{0}")]
+    NotFound(String),
     #[error("{0}")]
     Other(String),
 }
@@ -457,7 +460,7 @@ impl Sftp {
     fn expect_ok(&mut self, kind: u8, fill: impl FnOnce(&mut Vec<u8>)) -> Result<(), String> {
         let r = self.call(kind, fill)?;
         match r.kind {
-            STATUS => r.status().map(|_| ()),
+            STATUS => Ok(r.status().map(|_| ())?),
             k => Err(format!("unexpected SFTP reply {k}")),
         }
     }
@@ -470,17 +473,23 @@ impl Sftp {
         let r = self.call(kind, fill)?;
         match r.kind {
             HANDLE => Ok(r.reader().bytes()?.to_vec()),
-            STATUS => Err(r.status().err().unwrap_or_else(|| "no handle".into())),
+            STATUS => Err(r
+                .status()
+                .err()
+                .map_or_else(|| "no handle".into(), String::from)),
             k => Err(format!("unexpected SFTP reply {k}")),
         }
     }
 
-    fn expect_attrs(&mut self, kind: u8, path: &str) -> Result<Attrs, String> {
+    fn expect_attrs(&mut self, kind: u8, path: &str) -> Result<Attrs, SftpError> {
         let r = self.call(kind, |b| put_str(b, path.as_bytes()))?;
         match r.kind {
-            ATTRS => r.reader().attrs(),
-            STATUS => Err(r.status().err().unwrap_or_else(|| "no attributes".into())),
-            k => Err(format!("unexpected SFTP reply {k}")),
+            ATTRS => Ok(r.reader().attrs()?),
+            STATUS => Err(r
+                .status()
+                .err()
+                .unwrap_or_else(|| "no attributes".to_string().into())),
+            k => Err(format!("unexpected SFTP reply {k}").into()),
         }
     }
 
@@ -495,16 +504,19 @@ impl Sftp {
                 }
                 rd.string()
             }
-            STATUS => Err(r.status().err().unwrap_or_else(|| "no path".into())),
+            STATUS => Err(r
+                .status()
+                .err()
+                .map_or_else(|| "no path".into(), String::from)),
             k => Err(format!("unexpected SFTP reply {k}")),
         }
     }
 
     pub fn stat(&mut self, path: &str) -> Result<Attrs, String> {
-        self.expect_attrs(STAT, path)
+        Ok(self.expect_attrs(STAT, path)?)
     }
 
-    pub fn lstat(&mut self, path: &str) -> Result<Attrs, String> {
+    pub fn lstat(&mut self, path: &str) -> Result<Attrs, SftpError> {
         self.expect_attrs(LSTAT, path)
     }
 
@@ -558,7 +570,7 @@ impl Sftp {
                 }
                 STATUS => match r.status() {
                     Ok(_) => break Ok(()),
-                    Err(e) => break Err(e),
+                    Err(e) => break Err(e.to_string()),
                 },
                 k => break Err(format!("unexpected SFTP reply {k}")),
             }
@@ -901,6 +913,23 @@ mod tests {
 
     #[test]
     fn status_messages() {
+        let answer = |code: u32| {
+            let mut body = Vec::new();
+            put_u32(&mut body, code);
+            put_str(&mut body, b"made up");
+            let r = Reply {
+                kind: STATUS,
+                id: 1,
+                body,
+            };
+            r.status()
+        };
+        assert_eq!(answer(FX_EOF), Ok(FX_EOF));
+        assert!(matches!(
+            answer(FX_NO_SUCH_FILE),
+            Err(SftpError::NotFound(_))
+        ));
+        assert!(matches!(answer(3), Err(SftpError::Other(_))));
         assert_eq!(
             status_text(2, "No such file"),
             "No such file or folder: No such file"

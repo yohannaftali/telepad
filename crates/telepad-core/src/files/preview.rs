@@ -26,10 +26,10 @@ pub fn build(name: &str, bytes: &[u8], part: bool) -> Result<Shown, String> {
     match kind_of(name) {
         Kind::Text => {
             let d = text::decode(bytes).map_err(|e| {
-                if part && e.contains("encoding") {
+                if part && matches!(e, text::DecodeError::Charset(_)) {
                     format!("{e} (only the start was read)")
                 } else {
-                    e
+                    e.to_string()
                 }
             })?;
             let first = d.text.lines().next().unwrap_or("");
@@ -41,7 +41,7 @@ pub fn build(name: &str, bytes: &[u8], part: bool) -> Result<Shown, String> {
             })
         }
         Kind::Markdown => Ok(Shown::Markdown {
-            text: text::decode(bytes)?.text,
+            text: text::decode(bytes).map_err(|e| e.to_string())?.text,
             part,
         }),
         Kind::Image => image(bytes, SHOW),
@@ -272,6 +272,15 @@ pub fn tar_list(bytes: &[u8]) -> Result<Shown, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cut_text_says_that_only_its_start_was_read() {
+        // UTF-16 cut in the middle of a character.
+        let cut = b"\xFF\xFEh\0i";
+        let e = build("a.txt", cut, true).unwrap_err();
+        assert!(e.ends_with("(only the start was read)"), "{e}");
+        assert!(!build("a.txt", cut, false).unwrap_err().contains("start"));
+    }
 
     fn png(w: u32, h: u32) -> Vec<u8> {
         let img = image::RgbaImage::from_pixel(w, h, image::Rgba([10, 20, 30, 255]));

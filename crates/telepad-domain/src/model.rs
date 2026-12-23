@@ -1,5 +1,16 @@
 use serde::{Deserialize, Serialize};
 
+/// Why a BMC that is there gives no readings (#317: the note about it picks
+/// its advice by the variant).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error)]
+pub enum BmcError {
+    #[error("ipmitool not installed")]
+    NoTool,
+    /// What the script printed, e.g. that the sudo rule is missing.
+    #[error("{0}")]
+    NoAccess(String),
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct HostReport {
     pub hostname: String,
@@ -33,7 +44,7 @@ pub struct HostReport {
     /// A BMC (IPMI) device exists on this host.
     pub has_bmc: bool,
     /// Why BMC sensors could not be read (ipmitool missing, no sudo rule).
-    pub bmc_error: Option<String>,
+    pub bmc_error: Option<BmcError>,
     pub docker: Docker,
     pub listeners: Vec<Listener>,
     /// Result of an RDP reachability check, not of the SSH script.
