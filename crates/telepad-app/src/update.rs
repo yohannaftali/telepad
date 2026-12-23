@@ -2023,6 +2023,12 @@ pub fn leave_losses(state: &State, quit: bool) -> (Vec<(String, String)>, usize)
             }
         }
     }
+    if quit && m.config.applying.is_some() {
+        v.push((
+            "Config".into(),
+            "Import still being applied; its workspaces and Update Strategy are lost".into(),
+        ));
+    }
     if let Some(hs) = &m.host_sync {
         let n = hs.pending_count();
         if n > 0 {
@@ -3001,10 +3007,12 @@ fn config_msg(state: &mut State, msg: crate::config::CfgMsg, now: Instant) -> Ve
             }
             CfgMsg::PickImport => {
                 if m.config.busy.is_none() {
+                    m.config.busy = Some("Reading the zip…");
                     fx.push(Effect::Config(CfgEffect::PickImport));
                 }
             }
             CfgMsg::ImportRead(Ok(Some((path, b)))) => {
+                m.config.busy = None;
                 let b = *b;
                 config_pending(
                     m,
@@ -3015,8 +3023,11 @@ fn config_msg(state: &mut State, msg: crate::config::CfgMsg, now: Instant) -> Ve
                     ImportMode::Merge,
                 );
             }
-            CfgMsg::ImportRead(Ok(None)) => {}
-            CfgMsg::ImportRead(Err(e)) => m.config.error = Some(e),
+            CfgMsg::ImportRead(Ok(None)) => m.config.busy = None,
+            CfgMsg::ImportRead(Err(e)) => {
+                m.config.busy = None;
+                m.config.error = Some(e);
+            }
             CfgMsg::Mode(mode) => {
                 let cur = config_now(m);
                 if let Some(p) = &mut m.config.pending {

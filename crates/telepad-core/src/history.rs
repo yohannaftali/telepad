@@ -6,9 +6,10 @@
 
 pub use telepad_domain::history::*;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 
 use crate::store::StoreError;
 
@@ -123,28 +124,28 @@ impl History {
     /// like a password in SQL is masked again here, whoever built the entry.
     pub fn add(&self, e: &Entry, now: i64) -> Result<(), StoreError> {
         let opt = |v: Option<u64>| v.map(|v| v.min(i64::MAX as u64) as i64);
-        self.conn.execute(
+        let mut insert = self.conn.prepare_cached(
             "INSERT INTO entries (at, kind, host, target, title, detail, outcome, error, rows, bytes,
                  files, duration_ms, method, user, database)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
-            params![
-                e.at.unwrap_or(now),
-                e.kind.as_str(),
-                e.host,
-                e.target,
-                mask_secrets(&e.title),
-                mask_secrets(&e.detail),
-                e.outcome.as_str(),
-                e.error,
-                opt(e.rows),
-                opt(e.bytes),
-                opt(e.files),
-                opt(e.duration_ms),
-                e.method,
-                e.user,
-                e.database,
-            ],
         )?;
+        insert.execute(params![
+            e.at.unwrap_or(now),
+            e.kind.as_str(),
+            e.host,
+            e.target,
+            mask_secrets(&e.title),
+            mask_secrets(&e.detail),
+            e.outcome.as_str(),
+            e.error,
+            opt(e.rows),
+            opt(e.bytes),
+            opt(e.files),
+            opt(e.duration_ms),
+            e.method,
+            e.user,
+            e.database,
+        ])?;
         Ok(())
     }
 
@@ -162,22 +163,34 @@ impl History {
         self.select("?1 = ?1", "", limit)
     }
 
-    /// Whether an entry with the same time, kind, host, target and title is
-    /// already kept (an import adds each entry once, #226).
-    pub fn contains(&self, e: &Entry) -> Result<bool, StoreError> {
-        let n: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM entries WHERE at = ?1 AND kind = ?2 AND host = ?3
-                 AND target = ?4 AND title = ?5",
-            params![
-                e.at.unwrap_or(0),
-                e.kind.as_str(),
-                e.host,
-                e.target,
-                mask_secrets(&e.title)
-            ],
-            |r| r.get(0),
-        )?;
-        Ok(n > 0)
+    /// Add the entries of an import that are not kept yet, all or none, and
+    /// say how many were added. The same time, kind, host, target and title
+    /// is the same entry (#226). One transaction and one look at what is
+    /// there: 50 000 entries take seconds, not minutes (#313).
+    pub fn add_missing(&self, entries: &[Entry], now: i64) -> Result<usize, StoreError> {
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        let mut known: HashSet<(i64, String, String, String, String)> = tx
+            .prepare("SELECT at, kind, host, target, title FROM entries")?
+            .query_map([], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })?
+            .collect::<Result<_, _>>()?;
+        let mut added = 0;
+        for e in entries {
+            let key = (
+                e.at.unwrap_or(now),
+                e.kind.as_str().to_string(),
+                e.host.clone(),
+                e.target.clone(),
+                mask_secrets(&e.title),
+            );
+            if known.insert(key) {
+                self.add(e, now)?;
+                added += 1;
+            }
+        }
+        tx.commit()?;
+        Ok(added)
     }
 
     fn select(&self, cond: &str, key: &str, limit: usize) -> Result<Vec<Entry>, StoreError> {
@@ -322,6 +335,56 @@ mod tests {
             v.iter().map(|e| e.title.as_str()).collect::<Vec<_>>(),
             ["new"]
         );
+        drop(h);
+        let _ = std::fs::remove_file(&p);
+    }
+
+    /// #313: an import adds each entry once, and nothing when one fails.
+    #[test]
+    fn an_import_adds_what_is_missing_all_or_none() {
+        let p = temp("import");
+        let h = History::open(&p, 1).unwrap();
+        let entry = |i: i64| Entry {
+            at: Some(i),
+            ..transfer("web1", &format!("t{i}"))
+        };
+        h.add(&entry(1), 1).unwrap();
+        let new = [entry(1), entry(2), entry(3), entry(2)];
+        assert_eq!(h.add_missing(&new, 9).unwrap(), 2);
+        assert_eq!(h.add_missing(&new, 9).unwrap(), 0);
+        assert_eq!(h.all(10).unwrap().len(), 3);
+
+        h.conn
+            .execute_batch(
+                "CREATE TRIGGER full BEFORE INSERT ON entries WHEN NEW.title = 't5'
+                 BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+            )
+            .unwrap();
+        let e = h.add_missing(&[entry(4), entry(5)], 9).unwrap_err();
+        assert!(e.to_string().contains("disk full"), "{e}");
+        assert_eq!(h.all(10).unwrap().len(), 3, "t4 is taken back");
+        drop(h);
+        let _ = std::fs::remove_file(&p);
+    }
+
+    /// `cargo test --release -p telepad-core -- --ignored --nocapture largest_import`
+    #[test]
+    #[ignore = "measures time"]
+    fn largest_import() {
+        let p = temp("largest");
+        let h = History::open(&p, 1).unwrap();
+        let entries: Vec<Entry> = (0..KEEP_ROWS)
+            .map(|i| Entry {
+                at: Some(i),
+                detail: "x".repeat(200),
+                ..transfer("web1", &format!("UPDATE {i}"))
+            })
+            .collect();
+        for _ in 0..2 {
+            let t = std::time::Instant::now();
+            let n = h.add_missing(&entries, 1).unwrap();
+            eprintln!("{n} of {} added in {:?}", entries.len(), t.elapsed());
+        }
         drop(h);
         let _ = std::fs::remove_file(&p);
     }

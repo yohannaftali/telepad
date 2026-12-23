@@ -285,6 +285,34 @@ fn an_imported_zip_switches_mode_and_lists_what_to_do_by_hand() {
     );
 }
 
+/// #313: the zip is read and the import written while the window goes on.
+#[test]
+fn reading_and_applying_are_shown_and_run_once() {
+    let mut s = opened();
+    let t = Instant::now();
+    let pick = |s: &mut State| cfg_fx(&update(s, Msg::Config(CfgMsg::PickImport), t)).len();
+    assert_eq!(pick(&mut s), 1);
+    assert_eq!(s.model.config.busy, Some("Reading the zip…"));
+    assert_eq!(pick(&mut s), 0, "one at a time");
+    update(&mut s, Msg::Config(CfgMsg::ImportRead(Ok(None))), t);
+    assert!(s.model.config.busy.is_none(), "dialog cancelled");
+    pick(&mut s);
+    let bad = CfgMsg::ImportRead(Err("not a zip".into()));
+    update(&mut s, Msg::Config(bad), t);
+    assert!(s.model.config.busy.is_none());
+    assert_eq!(s.model.config.error.as_deref(), Some("not a zip"));
+
+    s.drafts.config.form.overview_cards = true;
+    update(&mut s, Msg::Config(CfgMsg::SaveForm), t);
+    update(&mut s, Msg::Config(CfgMsg::Apply), t);
+    let config = |quit| {
+        let (items, _) = crate::leave_losses(&s, quit);
+        items.iter().any(|(w, _)| w == "Config")
+    };
+    assert!(config(true), "closing now is asked about");
+    assert!(!config(false), "a workspace switch does not stop it");
+}
+
 #[test]
 fn a_failed_apply_returns_to_the_preview() {
     let mut s = opened();

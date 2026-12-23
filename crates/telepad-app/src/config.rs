@@ -62,7 +62,7 @@ pub struct ConfigPage {
     /// app holds them).
     pub current: Option<TelepadConfig>,
     pub loading: bool,
-    /// "Exporting…", "Applying…": buttons wait.
+    /// "Exporting…", "Reading the zip…", "Applying…": buttons wait.
     pub busy: Option<&'static str>,
     pub error: Option<String>,
     pub pending: Option<Pending>,
