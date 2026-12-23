@@ -143,6 +143,8 @@ struct Drag {
     /// Escape: no snapping until the mouse is released.
     no_snap: bool,
     unsnap: Option<Rect>,
+    /// It was maximized when the drag began.
+    maximized: bool,
 }
 
 pub struct Desk {
@@ -289,17 +291,21 @@ impl Desk {
     fn place(&self, g: &Group, all: &[Group]) -> Rect {
         let area = self.size();
         match &self.drag {
-            _ if g.maximized => [1.0, 1.0, area[0] - 2.0, area[1] - 2.0],
             Some(d) if d.group == g.id && d.moved => d.live,
-            _ => {
-                let n = all
-                    .iter()
-                    .filter(|o| !o.minimized)
-                    .position(|o| o.id == g.id);
-                let first = || cascade(n.unwrap_or(0), g.active_win(), area);
-                fit(g.rect.unwrap_or_else(first), area)
-            }
+            _ if g.maximized => [1.0, 1.0, area[0] - 2.0, area[1] - 2.0],
+            _ => self.normal(g, all),
         }
+    }
+
+    /// Where a window is when it is not maximized: what Restore gives.
+    fn normal(&self, g: &Group, all: &[Group]) -> Rect {
+        let area = self.size();
+        let n = all
+            .iter()
+            .filter(|o| !o.minimized)
+            .position(|o| o.id == g.id);
+        let first = || cascade(n.unwrap_or(0), g.active_win(), area);
+        fit(g.rect.unwrap_or_else(first), area)
     }
 
     /// The maximize button, its snap layouts and the way between them: the
@@ -325,7 +331,12 @@ impl Desk {
         [d.x.into(), d.y.into()]
     }
 
-    fn start(&mut self, g: &Group, rect: Rect, how: How, e: &MouseDownEvent) {
+    fn start(&mut self, g: &Group, rect: Rect, how: How, e: &MouseDownEvent, cx: &App) {
+        // Dragged by its title a maximized window gets its normal size back,
+        // like one dragged out of a snap zone (#326).
+        let normal = g
+            .maximized
+            .then(|| self.normal(g, &self.core.read(cx).state.model.ws.groups));
         self.drag = Some(Drag {
             group: g.id,
             win: g.active_win(),
@@ -336,7 +347,8 @@ impl Desk {
             moved: false,
             zone: None,
             no_snap: false,
-            unsnap: g.unsnap,
+            unsnap: g.unsnap.or(normal),
+            maximized: g.maximized,
         });
         self.flyout = None;
     }
@@ -380,6 +392,7 @@ impl Desk {
             return;
         }
         let msg = match d.zone {
+            Some(z) if z == ZONE_MAX && d.maximized => return,
             Some(z) if z == ZONE_MAX => WsMsg::ToggleMaximize(d.win),
             Some(z) => WsMsg::Snap {
                 win: d.win,
@@ -569,8 +582,8 @@ impl Desk {
                     if e.click_count == 2 {
                         s.drag = None;
                         s.send(Msg::Ws(WsMsg::ToggleMaximize(active)), cx);
-                    } else if !maximized {
-                        s.start(&grabbed, rect, How::Move, e);
+                    } else {
+                        s.start(&grabbed, rect, How::Move, e, cx);
                         cx.notify();
                     }
                 }),
@@ -738,7 +751,7 @@ impl Desk {
             d.absolute().cursor(cursor).on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |s, e: &MouseDownEvent, _, cx| {
-                    s.start(&g, rect, how, e);
+                    s.start(&g, rect, how, e, cx);
                     cx.notify();
                 }),
             )
@@ -834,7 +847,7 @@ impl Render for Desk {
             Some(self.tiles(
                 [(r[0] + r[2] - w).max(0.0), r[1] + TITLE_H + 6.0],
                 None,
-                Some((g, r)),
+                Some((g, self.normal(g, &groups))),
                 cx,
             ))
         });

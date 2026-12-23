@@ -38,6 +38,10 @@ fn hosts() -> Msg {
 
 /// Started with `own` as the `<own>` layout and one custom workspace "b".
 fn started(own: &str) -> (State, Vec<Effect>) {
+    started_with(own, hosts())
+}
+
+fn started_with(own: &str, hosts: Msg) -> (State, Vec<Effect>) {
     let mut s = State::default();
     let t = Instant::now();
     let mut fx = update(
@@ -57,7 +61,7 @@ fn started(own: &str) -> (State, Vec<Effect>) {
         },
         t,
     );
-    fx.extend(update(&mut s, hosts(), t));
+    fx.extend(update(&mut s, hosts, t));
     (s, fx)
 }
 
@@ -197,6 +201,58 @@ fn file_and_editor_windows_come_back_with_their_folders_and_files() {
     let g = &s.model.ws.groups[s.model.ws.group_of(Win::Editor(id)).unwrap()];
     assert_eq!(g.rect, Some([30.0, 40.0, 700.0, 400.0]));
     assert!(g.minimized);
+}
+
+fn read(hosts: Result<Vec<HostEntry>, String>) -> Msg {
+    Msg::HostsLoaded {
+        refused: vec![],
+        hosts,
+        ssh_config_error: None,
+    }
+}
+
+/// #331: windows of this computer need no host.
+#[test]
+fn windows_of_this_computer_come_back_without_hosts() {
+    let saved = "10,20,900,500|0|0|files:This computer|files:This computer,/home/me/src,/tmp\n\
+                 30,40,700,400|0|0|editor:This computer|editor:This computer,L/home/me/notes.txt\n\
+                 |0|0|db:x|db:x,mysql,This computer,,127.0.0.1,3306,shop,\n\
+                 1,2,800,600|0|0|files:web1|files:web1,/home/me,/srv/www";
+    let (mut s, _) = started_with(saved, read(Ok(vec![])));
+    let local = telepad_domain::config::LOCAL_ALIAS;
+    let aliases = |s: &State| -> Vec<String> {
+        let all = s.model.files.iter();
+        all.map(|f| f.host.alias.to_string()).collect()
+    };
+    assert_eq!(aliases(&s), [local]);
+    assert_eq!(s.model.db.len(), 1, "its databases too");
+    let g = |s: &State, w: Win| s.model.ws.groups[s.model.ws.group_of(w).unwrap()].rect;
+    let id = s.model.files[0].id;
+    assert_eq!(g(&s, Win::Files(id)), Some([10.0, 20.0, 900.0, 500.0]));
+    let fx = files_fx(&connected(&mut s, local));
+    assert!(fx.iter().any(|e| matches!(
+        e, FmEffect::Load { side: Side::Local, path, .. } if path == "/home/me/notes.txt")));
+    assert_eq!(g(&s, Win::Editor(id)), Some([30.0, 40.0, 700.0, 400.0]));
+    // The host's window waits for its host, without a note.
+    assert_eq!(s.model.ws.pending_of("files:").len(), 1);
+    update(&mut s, hosts(), Instant::now());
+    assert_eq!(aliases(&s), [local, "web1"]);
+}
+
+/// #331: a failed read is not an empty inventory: nothing is dropped, and
+/// the saved layout keeps the windows of hosts.
+#[test]
+fn a_failed_read_of_the_hosts_leaves_the_layout_alone() {
+    let saved = "|0|0|host:web1|host:web1\n\
+                 |0|0|files:web1|files:web1,/home/me,/srv/www\n\
+                 |0|0|files:This computer|files:This computer,/home/me,/tmp";
+    let (mut s, _) = started_with(saved, read(Err("locked".into())));
+    assert!(s.model.files.is_empty());
+    assert_eq!(s.model.ws.pending.len(), 3);
+    assert_eq!(s.model.wss.own, saved);
+    update(&mut s, hosts(), Instant::now());
+    assert_eq!(s.model.files.len(), 2);
+    assert!(s.model.ws.is_open(Win::Host));
 }
 
 #[test]

@@ -243,7 +243,7 @@ systems and NAS devices work and missing tools only hide that section.
 ## Using Telepad
 
 Telepad is one window. The **sidebar** on the left opens pages; each page opens as a window
-**inside** Telepad that you can move (drag its title), resize (drag its right or bottom
+**inside** Telepad, maximized at first, that you can move (drag its title), resize (drag its right or bottom
 edge), minimize (**−**, it waits in a strip at the bottom), maximize (corners out, or
 double-click the title) and close (**×**). Put two pages in one window as tabs with the
 **⧉** button; the **▯** button folds the sidebar to icons.

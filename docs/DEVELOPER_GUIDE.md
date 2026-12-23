@@ -267,8 +267,8 @@ Telepad is one OS window with pages as windows inside it (WinBox style). The mod
   `Win::PtStack(id)`, `Win::Files(id)`, … Opening a page that is open already raises it.
 - **`Group`** is one inner window: its `tabs: Vec<Win>`, the `active` tab, `rect`,
   `minimized`, `maximized`, a `raise` counter, and `unsnap` (the size before a snap layout).
-- **`Workspace`** keeps the groups and their order, and offers `open` (which also raises a
-  window that is open already), `close`, `update(WsMsg)` (move, resize, minimize, maximize, tabs, snap), `save` / `restore` of a
+- **`Workspace`** keeps the groups and their order, and offers `open` (a new window starts
+  maximized (#326); one that is open already is raised as it is), `close`, `update(WsMsg)` (move, resize, minimize, maximize, tabs, snap), `save` / `restore` of a
   layout string, and `sync` (closes windows whose session is gone).
 - `Desk` (`desk.rs`) draws each group as a positioned element with its own title bar, handles
   dragging and resizing, and paints the snap preview and the snap-layout picker above them. What a
