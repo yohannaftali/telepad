@@ -749,7 +749,7 @@ impl Runtime {
                 dest,
                 opts,
             } => {
-                let (ssh, cancel, host) = self.transfer_setup(id, tid)?;
+                let (ssh, cancel, host) = self.new_attempt(id, tid)?;
                 self.background(move || {
                     let result = open_remote(&ssh, &host)
                         .map_err(|e| FileError::after(&cancel, e))
@@ -868,7 +868,7 @@ impl Runtime {
                 to,
                 job,
             } => {
-                let (ssh, cancel, _) = self.transfer_setup(id, tid)?;
+                let (ssh, cancel, _) = self.new_attempt(id, tid)?;
                 self.background(move || {
                     let result = open_remote(&ssh, &from)
                         .and_then(|mut a| {
@@ -1018,12 +1018,13 @@ impl Runtime {
                 dry_run,
                 opts,
             } => {
-                let (ssh, _cancel, host) = self.transfer_setup(id, tid)?;
+                let (ssh, cancel, host) = self.new_attempt(id, tid)?;
                 self.background(move || {
                     let upload = direction == transfer::Direction::Upload;
-                    let result = crsync::run(&crsync::args(
-                        &ssh, &host, upload, &sources, &dest, dry_run, &opts,
-                    ));
+                    let result = crsync::run(
+                        &crsync::args(&ssh, &host, upload, &sources, &dest, dry_run, &opts),
+                        &cancel,
+                    );
                     if dry_run {
                         fm(FmMsg::RsyncPreviewed {
                             id,
@@ -1034,9 +1035,7 @@ impl Runtime {
                         fm(FmMsg::Finished {
                             id,
                             transfer: tid,
-                            result: result
-                                .map(|changed| (changed.len(), 0, 0))
-                                .map_err(FileError::Other),
+                            result: result.map(|changed| (changed.len(), 0, 0)),
                         })
                     }
                 });
@@ -1209,6 +1208,21 @@ impl Runtime {
     }
 
     /// ssh settings, a cancel flag and the host for one transfer.
+    /// [`Self::transfer_setup`] with a new cancel flag: a Retry starts without
+    /// the Cancel of the attempt before it.
+    pub(crate) fn new_attempt(
+        &mut self,
+        id: FmId,
+        tid: u64,
+    ) -> Option<(
+        SshSettings,
+        Arc<AtomicBool>,
+        telepad_core::config::HostEntry,
+    )> {
+        self.files.get_mut(&id)?.cancels.remove(&tid);
+        self.transfer_setup(id, tid)
+    }
+
     pub(crate) fn transfer_setup(
         &mut self,
         id: FmId,

@@ -1756,7 +1756,8 @@ new files get the permissions the host's umask gives them; Telepad never runs `s
 only folders the login user may write to can be changed.
 
 **rsync**: with **Use rsync** ticked, Upload / Download first run `rsync --dry-run` and list
-what would change (*rsync would change N path(s)*); **Run rsync** then copies them. rsync
+what would change (*rsync would change N path(s)*); **Run rsync** then copies them. **Cancel**
+stops rsync at any time; what it copied whole stays, and **Retry** goes on from there. rsync
 copies only what differs and never deletes anything on the other side.
 
 ### Managing files

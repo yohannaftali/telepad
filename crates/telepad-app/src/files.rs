@@ -1936,7 +1936,7 @@ pub enum FmMsg {
     RsyncPreviewed {
         id: FmId,
         transfer: u64,
-        result: Result<Vec<String>, String>,
+        result: Result<Vec<String>, FileError>,
     },
     /// Run an rsync transfer after its preview.
     RsyncRun {
@@ -4135,7 +4135,8 @@ pub fn update(
             if let Some(t) = s.transfer_mut(transfer) {
                 t.state = match result {
                     Ok(list) => TState::Previewed(list),
-                    Err(e) => TState::Failed(e),
+                    Err(FileError::Cancelled) => TState::Cancelled,
+                    Err(e) => TState::Failed(e.to_string()),
                 };
             }
         }

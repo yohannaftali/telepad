@@ -457,6 +457,60 @@ pub fn hide_console(cmd: &mut Command) {
     let _ = cmd;
 }
 
+/// Stop a child process and what it started, and wait for its end.
+#[cfg(target_os = "windows")]
+pub fn stop_process(child: &mut std::process::Child) {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+    let own = Pid::from_u32(child.id());
+    let Ok(mut sys) = System::new() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return;
+    };
+    let what = ProcessRefreshKind::nothing();
+    sys.refresh_processes_specifics(ProcessesToUpdate::Some(&[own]), true, what);
+    let mut tree = vec![(own, sys.process(own).map_or(u64::MAX, |p| p.start_time()))];
+    let _ = child.kill();
+    let _ = child.wait();
+    // Its children still name it as their parent, and its id is not given out
+    // again while `child` is open. (`taskkill /T` takes seconds on a busy PC.)
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, what);
+    let mut i = 0;
+    while let Some(&(parent, since)) = tree.get(i) {
+        for (pid, p) in sys.processes() {
+            // An id is used again: a real child is not older than its parent.
+            let known = tree.iter().any(|(t, _)| t == pid);
+            if p.parent() == Some(parent) && p.start_time() >= since && !known {
+                tree.push((*pid, p.start_time()));
+                p.kill();
+            }
+        }
+        i += 1;
+    }
+}
+
+/// Stop a child process and what it started, and wait for its end: asked
+/// first (SIGTERM: rsync ends its helpers and removes its temporary files),
+/// then killed.
+#[cfg(not(target_os = "windows"))]
+pub fn stop_process(child: &mut std::process::Child) {
+    let asked = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    for _ in 0..if asked { 25 } else { 0 } {
+        if !matches!(child.try_wait(), Ok(None)) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 pub fn command_line(program: &std::path::Path, args: &[String]) -> String {
     std::iter::once(program.display().to_string())
         .chain(args.iter().cloned())
