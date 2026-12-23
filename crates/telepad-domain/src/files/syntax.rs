@@ -22,6 +22,8 @@ pub enum Lang {
     Php,
     Sql,
     Markdown,
+    /// `.tex`, `.sty`, `.cls` and `.bib` (#328).
+    Latex,
     Rust,
 }
 
@@ -43,6 +45,7 @@ impl Lang {
             Lang::Php => "PHP",
             Lang::Sql => "SQL",
             Lang::Markdown => "Markdown",
+            Lang::Latex => "LaTeX",
             Lang::Rust => "Rust",
         }
     }
@@ -76,6 +79,7 @@ impl Lang {
             "php" => Lang::Php,
             "sql" => Lang::Sql,
             "md" | "markdown" => Lang::Markdown,
+            "tex" | "sty" | "cls" | "bib" => Lang::Latex,
             "rs" => Lang::Rust,
             _ => Lang::Plain,
         };
@@ -106,7 +110,7 @@ impl Lang {
     }
 
     /// Every language the editor colours (for the language menu).
-    pub const ALL: [Lang; 16] = [
+    pub const ALL: [Lang; 17] = [
         Lang::Plain,
         Lang::Shell,
         Lang::Yaml,
@@ -122,6 +126,7 @@ impl Lang {
         Lang::Php,
         Lang::Sql,
         Lang::Markdown,
+        Lang::Latex,
         Lang::Rust,
     ];
 }
@@ -468,7 +473,7 @@ fn spec(lang: Lang) -> Spec {
         vars: false,
     };
     match lang {
-        Lang::Plain | Lang::Markdown => Spec { quotes: &[], ..s },
+        Lang::Plain | Lang::Markdown | Lang::Latex => Spec { quotes: &[], ..s },
         Lang::Shell | Lang::Dockerfile | Lang::Env => Spec {
             line: &["#"],
             quotes: &['"', '\'', '`'],
@@ -558,6 +563,8 @@ enum Carry {
     Triple(char),
     /// Inside a Markdown ``` fence.
     Fence,
+    /// Inside `$$ … $$` or `\[ … \]` of LaTeX.
+    Math,
 }
 
 struct Out {
@@ -595,6 +602,71 @@ pub fn highlight(lang: Lang, text: &str) -> Vec<(Range<usize>, Tok)> {
         start += line.len();
     }
     out.spans
+}
+
+/// Comments, commands, formulas, and the entries and fields of a `.bib` file.
+fn latex_line(line: &str, base: usize, mut carry: Carry, out: &mut Out) -> Carry {
+    const HEADS: &[&str] = &[
+        "part",
+        "chapter",
+        "section",
+        "subsection",
+        "subsubsection",
+        "paragraph",
+        "title",
+    ];
+    // `@article{key,` and `author = {…}`.
+    let t = line.trim_start();
+    let lead = line.len() - t.len();
+    let word = t.trim_start_matches('@');
+    let word = word.len() - word.trim_start_matches(ident_char).len();
+    let mut i = 0;
+    if carry == Carry::None && word > 0 {
+        let end = lead + word + usize::from(t.starts_with('@'));
+        let after = line[end..].trim_start();
+        if t.starts_with('@') && after.starts_with('{') {
+            out.push(base..base + end, Tok::Keyword);
+            i = end;
+        } else if after.starts_with('=') && after[1..].trim_start().starts_with(['{', '"']) {
+            out.push(base..base + end, Tok::Key);
+            i = end;
+        }
+    }
+    let mut inline = false;
+    while let Some(c) = line[i..].chars().next() {
+        let rest = &line[i..];
+        let in_math = inline || carry == Carry::Math;
+        let (len, tok) = if c == '%' {
+            (rest.trim_end_matches(['\n', '\r']).len(), Tok::Comment)
+        } else if rest.starts_with("$$") || rest.starts_with("\\[") || rest.starts_with("\\]") {
+            let on = !rest.starts_with("\\]") && carry != Carry::Math;
+            carry = if on { Carry::Math } else { Carry::None };
+            (2, Tok::Str)
+        } else if c == '$' {
+            inline = !inline;
+            (1, Tok::Str)
+        } else if let Some(cmd) = rest.strip_prefix('\\') {
+            let name = cmd.len()
+                - cmd
+                    .trim_start_matches(|c: char| c.is_ascii_alphabetic())
+                    .len();
+            if name == 0 {
+                // `\%`, `\$`, `\\`: one character, never a comment or formula.
+                let one = cmd.chars().next().map_or(0, char::len_utf8);
+                (1 + one, if in_math { Tok::Str } else { Tok::Plain })
+            } else if HEADS.contains(&&cmd[..name]) {
+                (1 + name, Tok::Heading)
+            } else {
+                (1 + name, Tok::Keyword)
+            }
+        } else {
+            let run = rest.find(['%', '$', '\\']).unwrap_or(rest.len());
+            (run, if in_math { Tok::Str } else { Tok::Plain })
+        };
+        out.push(base + i..base + i + len, tok);
+        i += len;
+    }
+    carry
 }
 
 /// The key / section / directive at the start of a line: (end byte, kind).
@@ -668,6 +740,9 @@ fn line_spans(
     out: &mut Out,
 ) -> Carry {
     let n = line.len();
+    if lang == Lang::Latex {
+        return latex_line(line, base, carry, out);
+    }
     if lang == Lang::Markdown {
         let t = line.trim_start();
         if t.starts_with("```") || t.starts_with("~~~") {
@@ -734,7 +809,7 @@ fn line_spans(
                 }
             }
         }
-        Carry::Fence | Carry::None => {}
+        Carry::Fence | Carry::Math | Carry::None => {}
     }
     if i == 0
         && let Some((end, tok)) = line_head(lang, line)
@@ -906,6 +981,10 @@ mod tests {
             ("a.php", Lang::Php),
             ("a.sql", Lang::Sql),
             ("README.md", Lang::Markdown),
+            ("paper.tex", Lang::Latex),
+            ("Refs.BIB", Lang::Latex),
+            ("house.sty", Lang::Latex),
+            ("house.cls", Lang::Latex),
             ("main.rs", Lang::Rust),
             ("notes.txt", Lang::Plain),
         ] {
@@ -1024,6 +1103,20 @@ mod tests {
         );
         assert!(has(&v, "SELECT", Tok::Keyword) && has(&v, "where", Tok::Keyword));
         assert!(has(&v, "'web'", Tok::Str));
+        let v = toks(
+            Lang::Latex,
+            "\\section{A} 5\\% $x^2$ % note\n\\[ a\nb \\] c\n@book{k,\n  title = {T}\n",
+        );
+        for (t, s) in [
+            (Tok::Heading, "\\section"),
+            (Tok::Str, "$x^2$"),
+            (Tok::Comment, "% note"),
+            (Tok::Keyword, "@book"),
+            (Tok::Key, "  title"),
+        ] {
+            assert!(has(&v, s, t), "{s}: {v:?}");
+        }
+        assert!(v.iter().any(|x| x.1 == Tok::Str && x.0.contains("a\nb")));
         let v = toks(Lang::Markdown, "# Title\ntext `code`\n```\nx = 1\n```\n");
         assert!(has(&v, "# Title\n", Tok::Heading));
         assert!(has(&v, "`code`", Tok::Str));

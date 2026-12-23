@@ -993,6 +993,44 @@ fn a_markdown_file_has_code_preview_and_both(cx: &mut TestAppContext) {
     assert_eq!(view(cx), EdView::Code);
 }
 
+/// Formulas of Markdown and LaTeX become pictures, a wrong one stays text;
+/// a `.tex` file has the three views too (#328).
+#[gpui_kit::test]
+fn formulas_are_drawn_in_the_preview(cx: &mut TestAppContext) {
+    let md = "# Of $Q$\n\nCosts $5 and $x^2$, or $\\nosuch{1}$.\n\n$$\n\\frac{1}{2}\n$$\n\n\
+              | $y$ | b |\n|---|---|\n| c | $z$ |\n";
+    let tex = "\\section{A}\nWith $w$ and\n\\[ v \\]\n";
+    let counts = |cx: &mut TestAppContext, w: AnyWindowHandle| {
+        for _ in 0..3 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(300));
+            cx.run_until_parked();
+            cx.update_window(w, |_, w, cx| w.render_frame(cx))
+                .expect("open");
+        }
+        cx.read(crate::formula::counts)
+    };
+    let (w, core, _) = editor(&[("other.tex", tex), ("a.md", md)], cx);
+    assert_eq!(counts(cx, w), (0, 0), "the code asks for none");
+    click(w, "View: Side by side", cx);
+    assert_eq!(counts(cx, w), (5, 1));
+
+    let (id, other) = cx.read(|cx| {
+        let f = &core.read(cx).state.model.files[0];
+        (f.id, f.editor.tabs[0].id)
+    });
+    let msg = telepad_app::editor::EdMsg::Activate(other);
+    core.update(cx, |c, cx| {
+        c.send(
+            Msg::Files(telepad_app::files::FmMsg::Editor { id, msg }),
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    click(w, "View: Preview", cx);
+    assert_eq!(counts(cx, w), (7, 1));
+}
+
 /// Side by side: the half in use takes the other one to its place, unless
 /// that is switched off.
 #[gpui_kit::test]
@@ -1044,7 +1082,18 @@ fn typing_beside_a_big_preview(cx: &mut TestAppContext) {
     let part = "## Part\n\nSome *text* with `code` and a [link](https://example.org).\n\n\
                 - one\n- two\n\n```sh\necho hello\n```\n\n";
     let text = part.repeat(1024 * 1024 / part.len());
-    let (w, _, _) = editor(&[("big.md", &text)], cx);
+    // 200 different formulas, 20 of them on the first page (#328).
+    let math: String = (0..200)
+        .map(|n| format!("Value $x_{{{n}}}^2 + \\frac{{{n}}}{{y}}$ and more.\n\n"))
+        .collect();
+    for (name, text) in [("big.md", text), ("math.md", math)] {
+        println!("PERF {name}");
+        typing_beside(name, &text, cx);
+    }
+}
+
+fn typing_beside(name: &str, text: &str, cx: &mut TestAppContext) {
+    let (w, _, _) = editor(&[(name, text)], cx);
     let time = |name: &str, cx: &mut TestAppContext| {
         cx.run_until_parked();
         keys(w, &["down"], cx);

@@ -26,6 +26,7 @@ mod file_list;
 mod files;
 mod files_dialogs;
 mod files_panel;
+mod formula;
 mod host;
 mod host_editor;
 mod host_sync;

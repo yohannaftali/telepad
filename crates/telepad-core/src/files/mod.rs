@@ -17,6 +17,7 @@ pub mod checksum;
 pub mod compare;
 pub mod edit;
 pub mod fallback;
+pub mod formula;
 pub mod ops;
 pub mod preview;
 pub mod rsync;

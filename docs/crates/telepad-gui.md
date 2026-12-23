@@ -47,6 +47,7 @@ outside libraries: [DEPENDENCIES.md](../DEPENDENCIES.md)
 | `src/files.rs` | File windows: one `Fm` per window (focus of the two lists, prepared lists, pictures, sizes of its parts), keys, dragging, navigation, details and icons, row and View menus |
 | `src/file_list.rs` | What a pane shows, prepared once until something changes: rows, groups, icons of file kinds, lines of the icons view (no drawing) |
 | `src/markup.rs` | Draws a formatted text (#327): the blocks of `telepad-domain`'s `files/markup.rs`, only those on screen; `Paper` keeps its own scroll position (previews), `sheet` draws with a kept list (editor) |
+| `src/formula.rs` | Pictures of formulas (#328): the global `Formulas`, filled by background threads; `of` answers what is drawn so far and asks for the rest |
 | `src/files_panel.rs`, `src/files_dialogs.rs`, `src/preview.rs` | The panel below (transfers, history, shelf, search, disk use), every dialog of a file window, previews and Quick Look (Markdown as text, nothing loaded from outside) |
 | `src/database.rs` | Database windows: login, tree, the five tabs, data grid with editing, queries (in the text editor, `Kind::Query`), SQL log |
 | `src/database_structure.rs`, `src/database_dialogs.rs` | The structure editor; every dialog (exact SQL before anything runs, export, import, dumps, SQL files) |

@@ -1,4 +1,5 @@
-//! Formatted view of a text (#252, #327): Markdown as blocks to draw, each
+//! Formatted view of a text (#252, #327, #328): Markdown (here) and LaTeX
+//! ([`super::latex`]) as blocks to draw, each
 //! with the line it comes from. Links are shown with their address and never
 //! opened, pictures by their text only: nothing is loaded from outside.
 
@@ -22,6 +23,8 @@ pub struct Look {
     pub link: bool,
     pub weak: bool,
     pub struck: bool,
+    /// The text is a formula in TeX, without its `$`.
+    pub math: bool,
 }
 
 /// A row of a table.
@@ -34,6 +37,9 @@ pub struct Row {
     pub head: bool,
     pub last: bool,
 }
+
+/// Longer formulas are shown as text.
+pub const FORMULA_MAX: usize = 4_000;
 
 /// A paragraph, heading, list item or (a piece of) a block of code.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -48,6 +54,8 @@ pub struct Block {
     pub goes_on: bool,
     pub rule: bool,
     pub row: Option<Row>,
+    /// The whole text is a formula in TeX on a line of its own.
+    pub formula: bool,
     pub depth: usize,
     /// Where it starts in the source (0 = the first line).
     pub line: usize,
@@ -59,15 +67,30 @@ impl Block {
         self.text == other.text
             && self.runs == other.runs
             && self.row == other.row
-            && (self.heading, self.code, self.rule, self.depth)
-                == (other.heading, other.code, other.rule, other.depth)
+            && (self.heading, self.code, self.rule, self.depth, self.formula)
+                == (
+                    other.heading,
+                    other.code,
+                    other.rule,
+                    other.depth,
+                    other.formula,
+                )
             && (self.from_before, self.goes_on) == (other.from_before, other.goes_on)
     }
 }
 
 /// Texts of this language have a formatted view.
 pub fn has_preview(lang: Lang) -> bool {
-    lang == Lang::Markdown
+    matches!(lang, Lang::Markdown | Lang::Latex)
+}
+
+/// The formatted view of a text; none for a language without one.
+pub fn blocks(lang: Lang, text: &str) -> Vec<Block> {
+    match lang {
+        Lang::Markdown => markdown(text),
+        Lang::Latex => super::latex::latex(text),
+        _ => Vec::new(),
+    }
 }
 
 /// How many blocks at the start and at the end two texts have in common.
@@ -110,33 +133,35 @@ pub fn line_at(blocks: &[Block], i: usize, part: f32, lines: usize) -> f64 {
 }
 
 /// Collects blocks; knows on which line a place in the source is.
-struct Build {
-    out: Vec<Block>,
-    b: Block,
+pub(super) struct Build {
+    pub out: Vec<Block>,
+    pub b: Block,
     /// Where each line starts.
     starts: Vec<usize>,
     /// Cells of the row being read, and where the table starts in `out`.
     cells: Vec<Range<usize>>,
-    table: usize,
+    cell_from: usize,
+    pub table: usize,
 }
 
 impl Build {
-    fn new(text: &str) -> Build {
+    pub fn new(text: &str) -> Build {
         let ends = text.match_indices('\n').map(|(i, _)| i + 1);
         Build {
             out: Vec::new(),
             b: Block::default(),
             starts: std::iter::once(0).chain(ends).collect(),
             cells: Vec::new(),
+            cell_from: 0,
             table: 0,
         }
     }
 
-    fn line(&self, at: usize) -> usize {
+    pub fn line(&self, at: usize) -> usize {
         self.starts.partition_point(|s| *s <= at).saturating_sub(1)
     }
 
-    fn push(&mut self, text: &str, look: Look, at: usize) {
+    pub fn push(&mut self, text: &str, look: Look, at: usize) {
         if self.b.text.is_empty() {
             self.b.line = self.line(at);
         }
@@ -146,13 +171,27 @@ impl Build {
     }
 
     /// The end of a table cell. A tab keeps the texts apart when copied.
-    fn cell(&mut self) {
-        let from = self.cells.last().map_or(0, |c| c.end + 1);
-        self.cells.push(from..self.b.text.len());
+    pub fn cell(&mut self) {
+        let from = self.cell_from;
+        let end = from + self.b.text[from..].trim_end().len();
+        self.cells.push(from..end);
         self.b.text.push('\t');
+        self.cell_from = self.b.text.len();
+        for (r, _) in &mut self.b.runs {
+            if r.start >= from {
+                *r = r.start.min(end)..r.end.min(end);
+            }
+        }
     }
 
-    fn row(&mut self, head: bool, depth: usize) {
+    /// Forgets the row being read.
+    pub fn no_row(&mut self) {
+        (self.b, self.cell_from) = (Block::default(), 0);
+        self.cells.clear();
+    }
+
+    pub fn row(&mut self, head: bool, depth: usize) {
+        self.cell_from = 0;
         let row = Row {
             cells: std::mem::take(&mut self.cells),
             widths: Arc::default(),
@@ -169,7 +208,7 @@ impl Build {
     }
 
     /// The end of a table: its rows learn the widths of its columns.
-    fn table(&mut self) {
+    pub fn table(&mut self) {
         let from = self.table.min(self.out.len());
         let rows = &mut self.out[from..];
         let mut widths: Vec<usize> = Vec::new();
@@ -192,7 +231,7 @@ impl Build {
     }
 
     /// The end of a block: what was collected becomes one.
-    fn flush(&mut self, code: bool, depth: usize) {
+    pub fn flush(&mut self, code: bool, depth: usize) {
         let mut done = std::mem::take(&mut self.b);
         if done.text.trim().is_empty() {
             return;
@@ -208,6 +247,22 @@ impl Build {
         } else {
             self.out.push(done);
         }
+    }
+
+    /// A formula on a line of its own.
+    pub fn formula(&mut self, tex: &str, at: usize, depth: usize) {
+        let tex = tex.trim();
+        if tex.is_empty() {
+            return;
+        }
+        let line = self.line(at);
+        self.out.push(Block {
+            text: tex.into(),
+            formula: true,
+            line,
+            depth,
+            ..Default::default()
+        });
     }
 
     fn code(&mut self, done: Block) {
@@ -228,13 +283,17 @@ impl Build {
 
 /// Markdown as blocks: headings, emphasis, code, lists, tables and quotes.
 pub fn markdown(text: &str) -> Vec<Block> {
-    let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    let opts = Options::ENABLE_TABLES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_MATH;
     let mut o = Build::new(text);
     let mut look = Look::default();
     let mut links: Vec<String> = Vec::new();
     let mut lists: Vec<Option<u64>> = Vec::new();
     let mut quote = 0usize;
     let mut code = false;
+    let mut table = false;
     let weak = Look {
         weak: true,
         ..Default::default()
@@ -299,11 +358,15 @@ pub fn markdown(text: &str) -> Vec<Block> {
             Event::Start(Tag::Table(_)) => {
                 o.flush(false, depth);
                 o.table = o.out.len();
+                table = true;
             }
             Event::End(TagEnd::TableCell) => o.cell(),
             Event::End(TagEnd::TableHead) => o.row(true, depth),
             Event::End(TagEnd::TableRow) => o.row(false, depth),
-            Event::End(TagEnd::Table) => o.table(),
+            Event::End(TagEnd::Table) => {
+                o.table();
+                table = false;
+            }
             Event::Start(Tag::Link { dest_url, .. }) => links.push(dest_url.to_string()),
             Event::End(TagEnd::Link) => {
                 if let Some(url) = links.pop() {
@@ -315,6 +378,22 @@ pub fn markdown(text: &str) -> Vec<Block> {
             }
             Event::End(TagEnd::Image) => o.push("]", weak, at),
             Event::Text(t) => o.push(&t, if code { Look::default() } else { now }, at),
+            // "$5/$10" are prices: a formula does not end before a digit.
+            Event::InlineMath(t)
+                if t.len() > FORMULA_MAX
+                    || text[place.end..].starts_with(|c: char| c.is_ascii_digit()) =>
+            {
+                o.push(&format!("${t}$"), now, at)
+            }
+            Event::InlineMath(t) => o.push(&t, Look { math: true, ..now }, at),
+            // In a table or a heading it stays where it is.
+            Event::DisplayMath(t) if table || o.b.heading > 0 => {
+                o.push(&t, Look { math: true, ..now }, at)
+            }
+            Event::DisplayMath(t) => {
+                o.flush(false, depth);
+                o.formula(&t, at, depth);
+            }
             Event::Code(t) => o.push(&t, Look { code: true, ..now }, at),
             Event::SoftBreak => o.push(" ", now, at),
             Event::HardBreak => o.push("\n", now, at),
@@ -411,6 +490,29 @@ mod tests {
                 .iter()
                 .any(|(r, l)| l.struck && &b[3].text[r.clone()] == "gone")
         );
+    }
+
+    #[test]
+    fn formulas_are_not_prices() {
+        let b =
+            markdown("Is $a^2$ or $5 and $10, $5/$10?\n\n$$\n\\frac{1}{2}\n$$\n\n| $x$ |\n|---|\n");
+        let math = |b: &Block| -> Vec<String> {
+            let r = b.runs.iter().filter(|r| r.1.math);
+            r.map(|r| b.text[r.0.clone()].to_string()).collect()
+        };
+        assert_eq!(math(&b[0]), ["a^2"]);
+        assert!(
+            b[0].text.ends_with("or $5 and $10, $5/$10?"),
+            "{}",
+            b[0].text
+        );
+        assert_eq!(
+            (b[1].text.as_str(), b[1].formula, b[1].line),
+            ("\\frac{1}{2}", true, 2)
+        );
+        assert_eq!(math(&b[2]), ["x"]);
+        let long = format!("${}$", "x".repeat(FORMULA_MAX + 1));
+        assert!(math(&markdown(&long)[0]).is_empty());
     }
 
     /// Raw HTML does not swallow the paragraph after it.

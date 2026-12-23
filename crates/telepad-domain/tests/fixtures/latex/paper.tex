@@ -1,0 +1,54 @@
+\documentclass[11pt]{article}
+\usepackage{amsmath} % formulas
+\title{Stock of a warehouse}
+\author{A. Author \and B. Author}
+\begin{document}
+\maketitle
+
+\begin{abstract}
+How much to keep --- and why.
+\end{abstract}
+
+\section{Model}
+The stock $Q$ covers the \emph{demand}
+\footnote{see \ref{eq:q}} at 95\% service.
+
+\begin{equation}
+  Q = \sqrt{\frac{2DS}{H}} \label{eq:q}
+\end{equation}
+\begin{align}
+  a &= b \\
+  c &= d
+\end{align}
+
+\begin{itemize}
+  \item first
+  \item second
+  \begin{enumerate}
+    \item deep
+  \end{enumerate}
+\end{itemize}
+
+\begin{table}[h]
+  \centering
+  \begin{tabular}{lr}
+    \hline
+    Part & Cost \\
+    \hline
+    Bolt & 0.10 \\
+    \hline
+  \end{tabular}
+  \caption{Two parts}
+\end{table}
+
+\begin{verbatim}
+SELECT 1; % kept
+\end{verbatim}
+
+Uses \mymacro{x} and \includegraphics[width=3cm]{plan.pdf}, \input{other.tex}.
+
+\begin{tikzpicture}
+  \draw (0,0) -- (1,1);
+\end{tikzpicture}
+\end{document}
+Nothing after the end is shown.

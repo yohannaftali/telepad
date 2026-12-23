@@ -24,6 +24,7 @@ Copy-Item LICENSE-MIT, LICENSE-APACHE (Join-Path $stage 'licenses')
 Copy-Item crates/telepad-gui/assets/fonts/LICENSE-Phosphor.txt (Join-Path $stage 'licenses/Phosphor-MIT.txt')
 Copy-Item crates/telepad-gui/assets/fonts/LICENSE-Hack.txt (Join-Path $stage 'licenses/Hack.txt')
 Copy-Item crates/telepad-gui/assets/fonts/LICENSE-Ubuntu.txt (Join-Path $stage 'licenses/Ubuntu-font.txt')
+Copy-Item crates/telepad-gui/assets/fonts/LICENSE-STIXTwoMath.txt (Join-Path $stage 'licenses/STIX-Two-Math-OFL.txt')
 Copy-Item crates/telepad-gui/assets/os/ATTRIBUTION.md (Join-Path $stage 'licenses/OS-logos.md')
 
 @'

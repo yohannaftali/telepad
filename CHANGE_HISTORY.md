@@ -2,6 +2,11 @@
 
 Newest first.
 
+## [2026-12-23] — feat(editor): formulas in the Markdown preview, LaTeX colours and a simplified LaTeX preview (#328)
+- Formulas are drawn by `latex-rust` 3.0.3 (pure Rust, STIX Two Math built in) on background threads; mistakes stay as source with the reason; prices stay text.
+- `.tex` / `.sty` / `.cls` / `.bib` have colours; `.tex` has Code, Preview and Side by side. Nothing is run, no file named in the text is opened.
+- Verified: domain, core and headless window tests incl. unfinished, random and hostile text; the real window on Windows at 200 % in light and dark. Typing beside 200 formulas 10.8 ms (Code 15.7 ms, release). Not verified by hand: 100 %, macOS, Linux.
+
 ## [2026-12-23] — feat(editor): Markdown files with Code, Preview and Side by side (#327)
 - Three views per tab, linked scrolling, a dragged divider, Ctrl+Shift+V; the preview includes unsaved text and is made off the window's thread.
 - The Markdown reader moved from `telepad-gui` to `telepad-domain` (`files/markup.rs`); the file preview uses the same blocks and draws only those on screen. Raw HTML no longer swallows the paragraph after it; tables have columns, struck-through text is struck.

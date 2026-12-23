@@ -47,6 +47,7 @@ cp LICENSE-MIT LICENSE-APACHE "$stage/licenses/"
 cp crates/telepad-gui/assets/fonts/LICENSE-Phosphor.txt "$stage/licenses/Phosphor-MIT.txt"
 cp crates/telepad-gui/assets/fonts/LICENSE-Hack.txt "$stage/licenses/Hack.txt"
 cp crates/telepad-gui/assets/fonts/LICENSE-Ubuntu.txt "$stage/licenses/Ubuntu-font.txt"
+cp crates/telepad-gui/assets/fonts/LICENSE-STIXTwoMath.txt "$stage/licenses/STIX-Two-Math-OFL.txt"
 cp crates/telepad-gui/assets/os/ATTRIBUTION.md "$stage/licenses/OS-logos.md"
 
 cat >"$stage/config.example" <<'EOF'
