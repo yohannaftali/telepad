@@ -2,6 +2,12 @@
 
 Newest first.
 
+## [2026-12-23] — feat(ui): new pages open maximized (#326); fix(ui): windows of this computer reopen without hosts (#331)
+- #326: `Workspace::open` starts a new window maximized; one that is open, or comes back with a workspace, keeps its size, place and state. Restore gives the page's normal size
+- With it: a maximized window can be dragged by its title (it gets its normal size back under the mouse), snapped from its Maximize button it remembers that size, and closing a page leads back to the one used before, never to a minimized one
+- #331: file, editor and database windows of This computer reopen with an empty inventory; windows of hosts wait. A failed read of the hosts no longer drops the saved Host window
+- Files: `workspace.rs`, `update.rs` (telepad-app), `desk.rs` (telepad-gui), manual, developer guide
+
 ## [2026-12-23] — #333 tested, merged and closed
 - PR #335. For real on Windows 11: Telnet Client turned on and off again; nothing else changed. Dark theme looked at too
 - Not tested by hand: answering No to Windows' question, a feature that needs a restart or a download, Windows' own dialog, 100 %

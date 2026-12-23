@@ -101,7 +101,6 @@ pub(crate) fn click(w: AnyWindowHandle, label: &str, cx: &mut TestAppContext) {
 fn a_header_click_sorts_the_hosts(cx: &mut TestAppContext) {
     let (w, core, _) = window(cx);
     click(w, "Hosts", cx);
-    click(w, "Maximize", cx);
     assert_eq!(rows(w, cx), ["web-01", "db-01", "files-01"]);
     click(w, "Sort by CPU", cx);
     assert_eq!(
@@ -198,7 +197,6 @@ fn a_down_host_says_why_in_a_narrow_window(cx: &mut TestAppContext) {
         cx.notify();
     });
     click(w, "Hosts", cx);
-    click(w, "Maximize", cx);
     let cell =
         "host key changed: host key mismatch — check known_hosts · last known: Ubuntu 24.04 LTS";
     cx.update_window(w, |_, w, cx| {
@@ -229,7 +227,6 @@ fn a_down_host_says_why_in_a_narrow_window(cx: &mut TestAppContext) {
 fn a_right_click_opens_the_hosts_menu(cx: &mut TestAppContext) {
     let (w, core, _) = window(cx);
     click(w, "Hosts", cx);
-    click(w, "Maximize", cx);
     click(w, "Sort by CPU", cx);
     press(w, "db-01", MouseButton::Right, cx);
     click(w, "Pause updates", cx);
@@ -277,6 +274,7 @@ fn group(core: &Entity<Core>, cx: &TestAppContext) -> telepad_app::workspace::Gr
 fn a_window_is_moved_and_snapped_by_its_title(cx: &mut TestAppContext) {
     let (w, core, _) = window(cx);
     click(w, "Hosts", cx);
+    click(w, "Restore", cx);
     drag(w, "Minimize", (150.0, 200.0), cx);
     let moved = group(&core, cx).rect.expect("placed by hand");
     assert_eq!(moved[..2], [162.0, 212.0]);
@@ -288,14 +286,50 @@ fn a_window_is_moved_and_snapped_by_its_title(cx: &mut TestAppContext) {
     assert_eq!(g.unsnap.map(|u| u[2]), Some(moved[2]));
 }
 
+/// A new page fills the workspace, also when that changes; dragged by its
+/// title it gets its normal size back under the mouse (#326).
+#[gpui_kit::test]
+fn a_new_page_is_maximized_until_dragged(cx: &mut TestAppContext) {
+    let (w, core, _) = window(cx);
+    click(w, "Hosts", cx);
+    let right_gap = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        let area = cx.read(|cx| core.read(cx).state.drafts.ws_area);
+        let (close, wide) = cx
+            .update_window(w, |_, w, cx| {
+                w.render_frame(cx);
+                w.render_frame(cx);
+                let close = w.find_by_label("Close").bounds().right();
+                (f32::from(close), f32::from(w.viewport_size().width))
+            })
+            .expect("open");
+        assert!(area[0] > 300.0 && area[0] < wide, "{area:?}");
+        wide - close
+    };
+    assert!(right_gap(cx) < 40.0, "up to the right edge");
+    core.update(cx, |c, cx| {
+        let fold = telepad_app::workspace::WsMsg::SetSidebarCollapsed(true);
+        c.send(Msg::Ws(fold), cx);
+    });
+    assert!(right_gap(cx) < 40.0, "after the sidebar changed");
+    let area = cx.read(|cx| core.read(cx).state.drafts.ws_area);
+    drag(w, "Minimize", (-60.0, 150.0), cx);
+    let g = group(&core, cx);
+    let r = g.rect.expect("placed by hand");
+    assert!(!g.maximized && g.unsnap.is_none(), "{g:?}");
+    assert!(r[2] < area[0] - 10.0 && r[1] > 100.0, "{r:?} in {area:?}");
+    assert!(r[0] >= 0.0 && r[1] + 40.0 < area[1], "title bar in reach");
+}
+
 #[gpui_kit::test]
 fn windows_minimize_to_the_strip_and_close(cx: &mut TestAppContext) {
     let (w, core, _) = window(cx);
     click(w, "Hosts", cx);
-    click(w, "Maximize", cx);
-    assert!(group(&core, cx).maximized);
+    assert!(group(&core, cx).maximized, "a new page (#326)");
     click(w, "Restore", cx);
     assert!(!group(&core, cx).maximized);
+    click(w, "Maximize", cx);
+    assert!(group(&core, cx).maximized);
     click(w, "Minimize", cx);
     assert!(group(&core, cx).minimized);
     cx.update_window(w, |_, w, cx| w.render_frame(cx))
@@ -388,7 +422,6 @@ fn a_field_and_its_draft_stay_the_same(cx: &mut TestAppContext) {
 fn hosts_page(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Core>) {
     let (w, core, _) = window(cx);
     click(w, "Hosts", cx);
-    click(w, "Maximize", cx);
     (w, core)
 }
 
@@ -623,7 +656,6 @@ fn a_key_run_needs_the_typed_word(cx: &mut TestAppContext) {
         AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f alice@example.com";
     let (w, core, _) = window(cx);
     click(w, "Authorized keys", cx);
-    click(w, "Maximize", cx);
     click(w, "Add / revoke", cx);
     core.update(cx, |c, cx| {
         let k = c.state.drafts.keys.as_mut().expect("open");
@@ -725,7 +757,6 @@ fn a_portainer_stack_is_deleted_only_by_name(cx: &mut TestAppContext) {
         result: Box::new(Ok((snapshot, None))),
     };
     send(read, cx);
-    click(w, "Maximize", cx);
     click(w, "Delete", cx);
     let runs = |cx: &TestAppContext| {
         cx.read(|cx| {
@@ -1057,7 +1088,6 @@ fn uninstall_asks_with_the_command(cx: &mut TestAppContext) {
         });
     });
     click(w, "My Computer", cx);
-    click(w, "Maximize", cx);
     let sees = |label: &str, cx: &mut TestAppContext| {
         cx.update_window(w, |_, w, cx| {
             w.render_frame(cx);
@@ -1110,7 +1140,6 @@ fn a_feature_box_asks_first(cx: &mut TestAppContext) {
     };
     core.update(cx, |c, _| c.state.model.local.report = Some(report));
     click(w, "My Computer", cx);
-    click(w, "Maximize", cx);
     let running = |cx: &TestAppContext| {
         let of =
             |f: &telepad_app::local::features::FeatureWork| (f.ask.is_some(), f.running.is_some());
@@ -1248,7 +1277,6 @@ fn files(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Core>, u64) {
         let result = Ok((path.to_string(), entries.clone()));
         send(FmMsg::Listed { id, side, result }, cx);
     }
-    click(w, "Maximize", cx);
     core.update(cx, |c, _| c.effects.clear());
     cx.update_window(w, |_, w, cx| w.render_frame(cx))
         .expect("open");
@@ -1608,7 +1636,6 @@ fn items_window(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Core>, u64)
         },
         cx,
     );
-    click(w, "Maximize", cx);
     core.update(cx, |c, _| c.effects.clear());
     (w, core, id)
 }

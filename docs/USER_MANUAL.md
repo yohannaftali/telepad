@@ -71,10 +71,12 @@ Pages            | +-[Hosts]-[Docker / Podman]---------- _ □ × ⧉ + |
 | **Workspace** | The open windows. Minimized windows wait in a strip at its bottom |
 | **Status bar** (bottom) | Path of the database in use (hover: the generated ssh config), the Telepad version, and short messages |
 
-**Windows inside Telepad.** A page button opens its page in a window, or brings the window
-back to the front if it is already open. Each window has a title bar:
+**Windows inside Telepad.** A page opens **maximized**: it fills the workspace and follows when
+the Telepad window or the sidebar changes size. A page that is already open comes to the front
+with the size and place it has. The sidebar, the window picker and **×** lead back to the pages
+behind it. Each window has a title bar:
 
-- **Move**: drag the title bar. **Resize**: drag the right edge, the bottom edge or the
+- **Move**: drag the title bar (a maximized window gets its normal size back). **Resize**: drag the right edge, the bottom edge or the
   bottom-right corner. Windows stay inside the workspace.
 - **Snap layouts** (#168, like Windows 11): while you drag a window by its title bar,
   - move the pointer to the **left** or **right edge** of the workspace: it fills that half;
@@ -120,7 +122,7 @@ back to the front if it is already open. Each window has a title bar:
   windows with their database / schema, each with place, size, tabs, minimized /
   maximized — and opens them again on the next start and when you switch back to the
   workspace (see [What comes back](#what-comes-back)). The first start shows the Hosts
-  page, maximized.
+  page.
 
 ### Workspaces
 
@@ -202,6 +204,7 @@ status bar says so.
 
 A host that was deleted from the inventory is left out (note in the status bar); one that
 cannot be reached opens its windows with the usual connect error and **Retry**.
+Windows of this computer come back even when the inventory has no hosts.
 Passwords, file contents and keys are never written to `preference.db`.
 
 Workspaces are kept in **`preference.db`** next to `telepad.db` (another file with

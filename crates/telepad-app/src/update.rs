@@ -42,7 +42,8 @@ pub fn update(state: &mut State, msg: Msg, now: Instant) -> Vec<Effect> {
         model: m,
         drafts: d,
     } = state;
-    let hosts_changed = matches!(msg, Msg::HostsLoaded { .. });
+    // A failed read changes nothing, and saved windows keep waiting (#331).
+    let hosts_changed = matches!(msg, Msg::HostsLoaded { hosts: Ok(_), .. });
     let raise = raise_target(&msg);
     let collected_host = matches!(msg, Msg::Collected(collector::Update::Done { .. }));
     match msg {
@@ -753,13 +754,11 @@ fn place_pending_host(m: &mut Model) {
 }
 
 /// File and editor windows of a restored layout (#99): connect them again
-/// with their folders and files; a host that is gone is left out.
+/// with their folders and files; a host that is gone is left out. This
+/// computer's need no host (#331).
 fn start_pending_files(m: &mut Model, d: &mut crate::Drafts, now: Instant) -> Vec<Effect> {
     use crate::files::{FmMsg, Side};
     let mut fx = Vec::new();
-    if m.hosts.is_empty() {
-        return fx;
-    }
     let files = m.ws.pending_of("files:");
     let editors = m.ws.pending_of("editor:");
     let mut aliases: Vec<String> = files.iter().map(|(_, a, _)| a.clone()).collect();
@@ -772,6 +771,9 @@ fn start_pending_files(m: &mut Model, d: &mut crate::Drafts, now: Instant) -> Ve
     for alias in aliases {
         let file_key = format!("files:{}", crate::workspace::esc(&alias));
         let edit_key = format!("editor:{}", crate::workspace::esc(&alias));
+        if m.hosts.is_empty() && alias != telepad_domain::config::LOCAL_ALIAS {
+            continue;
+        }
         if host_of(&m.hosts, &alias).is_none() {
             m.ws.drop_pending(&file_key);
             m.ws.drop_pending(&edit_key);
@@ -862,9 +864,6 @@ fn start_pending_files(m: &mut Model, d: &mut crate::Drafts, now: Instant) -> Ve
 fn start_pending_dbs(m: &mut Model, d: &mut crate::Drafts, now: Instant) -> Vec<Effect> {
     use telepad_domain::db::{DbTarget, Engine};
     let mut fx = Vec::new();
-    if m.hosts.is_empty() {
-        return fx;
-    }
     let mut notes = Vec::new();
     for (key, _, data) in m.ws.pending_of("db:") {
         let [engine, host, container, address, port, database, schema] = data.as_slice() else {
@@ -889,6 +888,9 @@ fn start_pending_dbs(m: &mut Model, d: &mut crate::Drafts, now: Instant) -> Vec<
         // This computer's databases (#129) are opened as saved: the window
         // shows the connect error when the server is gone.
         let local = host == telepad_domain::config::LOCAL_ALIAS;
+        if m.hosts.is_empty() && !local {
+            continue;
+        }
         let found = m.hosts.iter().find(|h| h.entry.alias == *host);
         let Some(h) = found.or(local.then_some(&m.local)) else {
             m.ws.drop_pending(&key);

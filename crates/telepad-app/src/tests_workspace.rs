@@ -227,7 +227,7 @@ fn layout_is_saved_and_restored() {
     // Live sessions (files) are not written.
     assert_eq!(
         text,
-        "0,0,700,500|0|0|docker|overview;docker\n|1|0|keys|keys"
+        "0,0,700,500|0|0|docker|overview;docker\n|1|1|keys|keys"
     );
     let mut back = Workspace::default();
     back.restore(&text);
@@ -605,11 +605,86 @@ fn asking_for_an_open_page_restores_and_raises_it() {
     update(&mut s, Msg::Select(Some(0)), now);
     assert!(!hidden(&s, Win::Host));
     // A maximized window stays maximized when raised.
-    ws(&mut s, WsMsg::ToggleMaximize(Win::Files(id)));
     ws(&mut s, WsMsg::Open(Win::Overview));
     update(&mut s, Msg::Files(FmMsg::Open("web1".into())), now);
     let g = &s.model.ws.groups[s.model.ws.group_of(Win::Files(id)).unwrap()];
     assert!(g.maximized && !g.minimized);
+}
+
+fn group_with(s: &State, win: Win) -> crate::workspace::Group {
+    s.model.ws.groups[s.model.ws.group_of(win).expect("open")].clone()
+}
+
+#[test]
+fn a_new_page_opens_maximized() {
+    // #326: pages, and the windows of sessions.
+    let (mut s, _) = started("5,6,700,500|0|0|overview|overview");
+    let now = Instant::now();
+    assert!(!group_with(&s, Win::Overview).maximized, "as it was saved");
+    ws(&mut s, WsMsg::Open(Win::Docker));
+    update(&mut s, Msg::Select(Some(0)), now);
+    update(
+        &mut s,
+        Msg::Files(crate::files::FmMsg::Open("web1".into())),
+        now,
+    );
+    update(&mut s, Msg::KeysOpen, now);
+    let files = Win::Files(s.model.files[0].id);
+    for win in [Win::Docker, Win::Host, files, Win::Keys] {
+        let g = group_with(&s, win);
+        assert!(g.maximized && !g.minimized && g.rect.is_none(), "{win:?}");
+    }
+    // Already open: size, place and state stay, also from the strip.
+    let free = [30.0, 40.0, 600.0, 400.0];
+    ws(
+        &mut s,
+        WsMsg::Geometry {
+            win: Win::Docker,
+            rect: free,
+        },
+    );
+    ws(&mut s, WsMsg::Minimize(Win::Docker));
+    ws(&mut s, WsMsg::Open(Win::Docker));
+    let g = group_with(&s, Win::Docker);
+    assert_eq!(
+        (g.rect, g.maximized, g.minimized),
+        (Some(free), false, false)
+    );
+    // Closed and opened again: a new page.
+    ws(&mut s, WsMsg::Close(Win::Docker));
+    ws(&mut s, WsMsg::Open(Win::Docker));
+    assert!(group_with(&s, Win::Docker).maximized);
+}
+
+#[test]
+fn closing_a_page_leads_back_to_the_one_before() {
+    // #326: maximized pages cover each other, so the focus decides what shows.
+    let (mut s, _) = started("");
+    ws(&mut s, WsMsg::Open(Win::Docker));
+    ws(&mut s, WsMsg::Open(Win::Kube));
+    ws(&mut s, WsMsg::Minimize(Win::Kube));
+    ws(&mut s, WsMsg::Open(Win::Overview));
+    ws(&mut s, WsMsg::Open(Win::Swarm));
+    ws(&mut s, WsMsg::Close(Win::Swarm));
+    assert_eq!(s.model.ws.focused, Some(Win::Overview));
+    ws(&mut s, WsMsg::Close(Win::Overview));
+    assert_eq!(
+        s.model.ws.focused,
+        Some(Win::Docker),
+        "not the minimized one"
+    );
+}
+
+#[test]
+fn own_window_keeps_the_size_it_came_from() {
+    let mut w = Workspace::default();
+    w.restore("10,20,600,400|0|1|docker|overview;docker");
+    w.update(WsMsg::Detach(Win::Docker));
+    let g = &w.groups[w.group_of(Win::Docker).unwrap()];
+    assert_eq!(
+        (g.rect, g.maximized),
+        (Some([42.0, 52.0, 600.0, 400.0]), false)
+    );
 }
 
 #[test]

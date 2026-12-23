@@ -199,7 +199,8 @@ pub enum WsMsg {
     },
     /// Take a tab out into its own window.
     Detach(Win),
-    /// The window holding `win` was moved or resized.
+    /// The window holding `win` was moved or resized; a maximized one
+    /// dragged by its title is no longer maximized (#326).
     Geometry {
         win: Win,
         rect: Rect,
@@ -266,12 +267,16 @@ impl Workspace {
         self.groups.len() - 1
     }
 
-    /// Open `win`, or bring its window back and to the front with it as the
-    /// shown tab.
+    /// Open `win` maximized (#326), or bring its window back as it was and
+    /// to the front with it as the shown tab.
     pub fn open(&mut self, win: Win) {
         let gi = match self.group_of(win) {
             Some(gi) => gi,
-            None => self.new_group(vec![win], None),
+            None => {
+                let gi = self.new_group(vec![win], None);
+                self.groups[gi].maximized = true;
+                gi
+            }
         };
         let raise = self.bump();
         let g = &mut self.groups[gi];
@@ -293,7 +298,7 @@ impl Workspace {
             g.active -= 1;
         }
         if self.focused == Some(win) {
-            self.focused = self.groups.last().map(Group::active_win);
+            self.focus_front();
         }
     }
 
@@ -466,10 +471,11 @@ impl Workspace {
                     return false;
                 };
                 let g = &mut self.groups[gi];
-                if g.rect == Some(rect) {
+                if g.rect == Some(rect) && !g.maximized {
                     return false;
                 }
                 g.rect = Some(rect);
+                g.maximized = false;
                 // Moved or resized by hand: no longer in its zone.
                 g.unsnap = None;
             }
