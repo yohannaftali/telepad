@@ -141,8 +141,9 @@ fn image(bytes: &[u8], most: u32) -> Result<Shown, String> {
     })
 }
 
-fn svg(bytes: &[u8], most: u32) -> Result<Shown, String> {
-    use resvg::{tiny_skia, usvg};
+/// An SVG read with nothing from outside.
+pub(super) fn svg_tree(bytes: &[u8]) -> Result<resvg::usvg::Tree, String> {
+    use resvg::usvg;
     let opt = usvg::Options {
         // Nothing from outside: no files, no links; pictures inside the
         // file itself (data URLs) only. No fonts are loaded either.
@@ -153,25 +154,40 @@ fn svg(bytes: &[u8], most: u32) -> Result<Shown, String> {
         },
         ..Default::default()
     };
-    let tree = usvg::Tree::from_data(bytes, &opt).map_err(|e| format!("a broken SVG file: {e}"))?;
+    usvg::Tree::from_data(bytes, &opt).map_err(|e| format!("a broken SVG file: {e}"))
+}
+
+/// Its pixels (RGBA), `scale` times as large.
+pub(super) fn svg_pixels(
+    tree: &resvg::usvg::Tree,
+    (w, h): (u32, u32),
+    scale: (f32, f32),
+) -> Result<Vec<u8>, String> {
+    use resvg::tiny_skia;
+    let mut pix = tiny_skia::Pixmap::new(w, h).ok_or("no room for the picture")?;
+    let t = tiny_skia::Transform::from_scale(scale.0, scale.1);
+    resvg::render(tree, t, &mut pix.as_mut());
+    // tiny-skia keeps premultiplied colours.
+    let straight = pix.pixels().iter().flat_map(|p| {
+        let c = p.demultiply();
+        [c.red(), c.green(), c.blue(), c.alpha()]
+    });
+    Ok(straight.collect())
+}
+
+fn svg(bytes: &[u8], most: u32) -> Result<Shown, String> {
+    let tree = svg_tree(bytes)?;
     let size = tree.size();
     let (w, h) = (size.width().ceil() as u32, size.height().ceil() as u32);
     if u64::from(w) * u64::from(h) > MAX_PIXELS || w == 0 || h == 0 {
         return Err(format!("{w} × {h} is not a size Telepad shows"));
     }
     let (sw, sh) = fit(w, h, most);
-    let mut pix = tiny_skia::Pixmap::new(sw, sh).ok_or("no room for the picture")?;
-    let t = tiny_skia::Transform::from_scale(sw as f32 / w as f32, sh as f32 / h as f32);
-    resvg::render(&tree, t, &mut pix.as_mut());
-    // tiny-skia keeps premultiplied colours.
-    let rgba = pix
-        .pixels()
-        .iter()
-        .flat_map(|p| {
-            let c = p.demultiply();
-            [c.red(), c.green(), c.blue(), c.alpha()]
-        })
-        .collect();
+    let rgba = svg_pixels(
+        &tree,
+        (sw, sh),
+        (sw as f32 / w as f32, sh as f32 / h as f32),
+    )?;
     Ok(Shown::Image {
         width: sw,
         height: sh,

@@ -403,6 +403,8 @@ queries of a database window.
 | Read / save with the `Stamp` check, `.telepad-part` + rename | `crates/telepad-core/src/files/edit.rs` |
 | Drawing: tabs, find bar, status bar, compare, dialogs | `crates/telepad-gui/src/text_editor.rs` (`Ed`) |
 | Formatted view of a text: Markdown → `Block`s with their source line | `crates/telepad-domain/src/files/markup.rs`; drawn by `crates/telepad-gui/src/markup.rs` |
+| LaTeX → the same `Block`s | `crates/telepad-domain/src/files/latex.rs` |
+| Formula → picture; cache of the window | `crates/telepad-core/src/files/formula.rs`; `crates/telepad-gui/src/formula.rs` |
 | Colour schemes, shortcut styles | `crates/telepad-gui/src/schemes.rs`, `keymap.rs` |
 
 **How the text is drawn.** The text area is gpui-kit's `EditorState` (cursor, selection, undo,
@@ -426,6 +428,15 @@ rests (`Ed::read_sheet`), and only the blocks that changed are measured again (`
 translate, `Ed::sheet_drawn` looks after each drawing which half moved, and only the half in use (mouse
 over it, or typing) takes the other one along, so they never chase each other. The file preview (#252)
 draws the same blocks, made by its worker thread.
+
+**Formulas and LaTeX** (#328). A run with `Look::math` or a block with `formula` holds TeX source.
+`telepad_core::files::formula::draw` makes pixels of it (`latex-rust` → SVG → `resvg`) within limits on length
+(`FORMULA_MAX`) and size; `formula::known` maps environments the library lacks. The window keeps the pictures in the
+global `Formulas`, by text, colour and size in screen pixels, so a theme or scale change draws them anew. A block on
+screen asks with `formula::of`; missing ones are drawn on background threads and the page is drawn again.
+`Ed::read_sheet` draws the first 300 before the preview changes. A line with formulas is a wrapping row of words and
+pictures set on one baseline (`markup::flow`). `latex.rs` is a reader, not TeX: one pass, arguments looked for at most
+2,000 bytes ahead, unknown commands kept as source, no file opened.
 
 **Indentation** (#182) is `EdTab::indent` (detected on load with `Indent::detect`).
 `EdMsg::SetIndent` changes what Tab inserts; `EdMsg::ConvertIndent { tab, to, sel }` rewrites

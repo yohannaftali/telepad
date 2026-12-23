@@ -45,6 +45,7 @@ yourself with `cargo audit --deny unmaintained --deny unsound`.
 | [rusqlite](#rusqlite) | core | `telepad.db`, `preference.db`, `history.db`, `update.db` |
 | [serde / serde_json](#serde-and-serde_json) | core, check | JSON import / export, `--json`, Portainer API, saved facts |
 | [image / resvg](#image-and-resvg) | core | pictures in the file preview |
+| [latex-rust](#latex-rust) | core | formulas in the Markdown and LaTeX preview |
 | [trash](#trash) | core | Recycle Bin / Trash of this computer |
 | [toml](#toml) | core | application rules of the Security page (#240) |
 | [thiserror](#thiserror) | domain, core | typed error enums |
@@ -179,6 +180,18 @@ device exists; same version as GPUI's, so nothing is added to the build.
 - **How:** feature `derive`. Remote JSON (Portainer, Docker) is read into small structs with
   only the fields we need, so unknown fields are ignored and secrets such as stack `Env`
   values are never even parsed.
+
+### latex-rust
+
+- **What:** reads a formula in LaTeX notation and lays it out as SVG, in pure Rust, with the font STIX Two Math built in
+  (SIL Open Font License; its text is in `licenses/` of every package).
+- **Who:** `telepad-core`.
+- **Where:** `files/formula.rs` (`draw`), drawn to pixels by `resvg`.
+- **When:** a formula of a `.md` or `.tex` preview is shown (#328); always on a background thread.
+- **Why:** no LaTeX installation, browser or JavaScript. Compared with `ratex-svg` 0.1.16 (KaTeX fonts, knows
+  `\newcommand`): the same formulas, speed and program size, but about 12 new crates instead of about 60. Both came
+  through 1.4 million random inputs without a crash.
+- **How:** Telepad caps the length and the picture size, and maps environments the library lacks (`align*`, `eqnarray`, …).
 
 ### image and resvg
 

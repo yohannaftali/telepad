@@ -62,6 +62,7 @@ fn damage(text: &str, r: &mut Random) -> String {
 
 fn parse_everything(t: &str) {
     let _ = telepad_core::files::markup::markdown(t);
+    let _ = telepad_core::files::latex::latex(t);
     let report = telepad_core::parse::parse_report(t);
     let _ = (report.cpu_text(), report.graphics());
     let settings = d::security::Settings::default();

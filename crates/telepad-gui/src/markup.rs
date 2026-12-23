@@ -2,15 +2,18 @@
 //! `telepad_core::files::markup`, only those on screen. Used by the preview
 //! of the file windows and by the editor.
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::scroll::ScrollableElement;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use telepad_core::files::markup::{Block, Look, Row, unchanged};
 
 use crate::core::Core;
+use crate::formula::{self, Formula, Picture};
 use crate::ui::P;
 
 pub type Blocks = Arc<Vec<Block>>;
@@ -39,9 +42,14 @@ pub fn sheet(core: &Entity<Core>, list: &ListState, blocks: &Blocks, cx: &App) -
             .child("Nothing to show: the file has no text yet.");
     }
     let (core, blocks) = (core.clone(), blocks.clone());
-    let items = gpui_kit::list(list.clone(), move |n, _, cx| match blocks.get(n) {
-        Some(b) => draw(&P::new(&core, cx), b).into_any_element(),
-        None => div().into_any_element(),
+    let items = gpui_kit::list(list.clone(), move |n, window, cx| {
+        let Some(b) = blocks.get(n) else {
+            return div().into_any_element();
+        };
+        let parts = Parts::of(b, window, cx);
+        draw(&P::new(&core, cx), b, &parts)
+            .id(("block", n))
+            .into_any_element()
     });
     page.child(items.size_full()).vertical_scrollbar(list)
 }
@@ -87,12 +95,166 @@ fn style(p: &P<'_>, l: &Look) -> HighlightStyle {
     }
 }
 
+/// Size of a block's text.
+pub fn size_of(b: &Block) -> f32 {
+    match b.heading {
+        1 => 22.0,
+        2 => 19.0,
+        3 => 17.0,
+        4..=6 => 15.0,
+        _ if b.code => 12.5,
+        _ if b.formula => 16.0,
+        _ => 14.0,
+    }
+}
+
+/// What a block needs besides its text.
+struct Parts {
+    formulas: Vec<Formula>,
+    /// From the bottom of a line of text up to where the letters stand.
+    below: f32,
+}
+
+/// Height of a line of text with formulas in it.
+const LINE: f32 = 1.6;
+
+impl Parts {
+    fn of(b: &Block, window: &mut Window, cx: &mut App) -> Parts {
+        let formulas = formula::of(b, window, cx);
+        let size = px(size_of(b));
+        let text = window.text_system();
+        let font = text.resolve_font(&window.text_style().font());
+        // Some systems give the part below the line as a negative number.
+        let (up, down) = (text.ascent(font, size), text.descent(font, size).abs());
+        let below = (size * LINE - up - down) / 2.0 + down;
+        Parts {
+            formulas,
+            below: below.into(),
+        }
+    }
+}
+
+/// A part of a block's text; with formulas, word by word around them.
+fn flow(p: &P<'_>, b: &Block, part: &Range<usize>, x: &Parts) -> AnyElement {
+    let here = |r: &Range<usize>| r.start.max(part.start)..r.end.min(part.end);
+    let runs = b.runs.iter().map(|(r, l)| (here(r), l));
+    if !b.runs.iter().any(|(_, l)| l.math) {
+        let runs: Vec<_> = runs
+            .filter(|(r, l)| !r.is_empty() && **l != Look::default())
+            .map(|(r, l)| (r.start - part.start..r.end - part.start, style(p, l)))
+            .collect();
+        let text = b.text[part.clone()].to_string();
+        return StyledText::new(text)
+            .with_highlights(runs)
+            .into_any_element();
+    }
+    // A formula that goes deep below its line pushes the whole line up.
+    let deep = |f: &Formula| match f {
+        Formula::Ready(f) => f.below,
+        _ => 0.0,
+    };
+    let deepest = x.formulas.iter().map(deep).fold(x.below, f32::max);
+    let raise = deepest - x.below;
+    let mut formulas = x.formulas.iter();
+    let height = px(size_of(b) * LINE);
+    // What has no space between it stays on one line: "($x$),".
+    let new = || div().flex().items_end().max_w_full();
+    let mut joined = new();
+    let mut line = div()
+        .w_full()
+        .flex()
+        .flex_wrap()
+        .items_end()
+        .line_height(height)
+        // As high as a line of text, also with a small formula only.
+        .child(div().w_0().h(height).mb(px(raise)));
+    for (n, (r, l)) in runs.enumerate() {
+        let drawn = if l.math { formulas.next() } else { None };
+        if r.is_empty() {
+            continue;
+        }
+        let text = &b.text[r.clone()];
+        match drawn {
+            Some(Formula::Ready(f)) => {
+                joined = joined.child(shape(n, text, f).max_w_full().mb(px(deepest - f.below)));
+            }
+            Some(f) => joined = joined.child(source(p, ("formula", n), text, f).mb(px(raise))),
+            None => {
+                for word in text.split_inclusive([' ', '\n']) {
+                    let end = word.ends_with('\n');
+                    let space = word.ends_with([' ', '\n']);
+                    let word = word.trim_end_matches('\n').to_string();
+                    let run = (0..word.len(), style(p, l));
+                    let word = StyledText::new(word).with_highlights([run]);
+                    joined = joined.child(div().min_w_0().mb(px(raise)).child(word));
+                    if space {
+                        line = line.child(std::mem::replace(&mut joined, new()));
+                    }
+                    if end {
+                        line = line.child(div().w_full());
+                    }
+                }
+            }
+        }
+    }
+    line.child(joined).into_any_element()
+}
+
+/// The picture of a formula; its name is the source.
+fn shape(n: usize, tex: &str, f: &Picture) -> Stateful<Div> {
+    div()
+        .id(("picture", n))
+        .role(Role::Image)
+        .aria_label(tex.to_string())
+        .flex_none()
+        .w(px(f.width))
+        .h(px(f.height))
+        .child(
+            img(ImageSource::Render(f.image.clone()))
+                .size_full()
+                .object_fit(ObjectFit::Contain),
+        )
+}
+
+/// A formula not drawn (yet): its source, and why.
+fn source(p: &P<'_>, id: impl Into<ElementId>, tex: &str, f: &Formula) -> Stateful<Div> {
+    let t = p.cx.theme();
+    div()
+        .id(id)
+        .min_w_0()
+        .font_family(t.mono_font_family.clone())
+        .text_color(t.muted_foreground)
+        .child(tex.to_string())
+        .when_some(
+            match f {
+                Formula::Failed(why) => Some(why.clone()),
+                _ => None,
+            },
+            |d, why| {
+                d.bg(t.secondary).tooltip(move |w, cx| {
+                    Tooltip::new(format!("This formula cannot be drawn: {why}")).build(w, cx)
+                })
+            },
+        )
+}
+
+/// A formula on its own line; one wider than the page scrolls.
+fn own_line(p: &P<'_>, b: &Block, x: &Parts) -> Stateful<Div> {
+    let d = div().id("own-line").w_full().px_4().py_1();
+    match x.formulas.first() {
+        Some(Formula::Ready(f)) => d.flex().overflow_x_scroll().child(shape(0, &b.text, f)),
+        Some(f) => d.child(source(p, "source", &b.text, f).text_size(px(12.5))),
+        None => d,
+    }
+}
+
 /// A table row: the columns share the width by their longest texts, at most
 /// what these need.
-fn row(p: &P<'_>, b: &Block, r: &Row) -> Div {
+fn row(p: &P<'_>, b: &Block, r: &Row, x: &Parts) -> Div {
     let t = p.cx.theme();
     let wide = |n: usize| r.widths.get(n).map_or(4, |w| (*w).clamp(4, 60)) as f32;
     let need: f32 = (0..r.cells.len()).map(|n| wide(n) * 8.5 + 17.0).sum();
+    let mut from = 0;
     div()
         .w_full()
         .max_w(px(need))
@@ -105,23 +267,32 @@ fn row(p: &P<'_>, b: &Block, r: &Row) -> Div {
                 .font_weight(FontWeight::SEMIBOLD)
         })
         .children(r.cells.iter().enumerate().map(|(n, c)| {
-            let runs: Vec<_> = b
-                .runs
-                .iter()
-                .filter(|(k, l)| k.start >= c.start && k.end <= c.end && *l != Look::default())
-                .map(|(k, l)| (k.start - c.start..k.end - c.start, style(p, l)))
-                .collect();
+            // Its own formulas only.
+            let inside = |(k, l): &&(Range<usize>, Look)| l.math && k.start < c.end;
+            let to = b.runs.iter().filter(inside).count().max(from);
+            let formulas = x.formulas.get(from..to).unwrap_or_default().to_vec();
+            from = to;
+            let own = Parts { formulas, ..*x };
+            let runs = b.runs.iter();
+            let cell = Block {
+                runs: runs
+                    .filter(|(k, _)| k.start >= c.start && k.end <= c.end)
+                    .cloned()
+                    .collect(),
+                text: b.text.clone(),
+                ..Default::default()
+            };
             div()
                 .flex_basis(px(0.))
                 .flex_grow(wide(n))
                 .min_w_0()
                 .px_2()
                 .py_1()
-                .child(StyledText::new(b.text[c.clone()].to_string()).with_highlights(runs))
+                .child(flow(p, &cell, c, &own))
         }))
 }
 
-fn draw(p: &P<'_>, b: &Block) -> Div {
+fn draw(p: &P<'_>, b: &Block, x: &Parts) -> Div {
     let t = p.cx.theme();
     // The gap to the next block belongs to this one; pieces of one code
     // block touch.
@@ -129,32 +300,22 @@ fn draw(p: &P<'_>, b: &Block) -> Div {
         .w_full()
         .pr_3()
         .pl(px(16.0 * b.depth as f32))
+        .text_size(px(size_of(b)))
         .when(!b.goes_on && b.row.as_ref().is_none_or(|r| r.last), |d| {
             d.pb_1()
         });
     if let Some(r) = &b.row {
-        return slot.text_size(px(14.)).child(row(p, b, r));
+        return slot.child(row(p, b, r, x));
     }
     if b.rule {
         return slot.child(div().my_2().h(px(1.)).w_full().bg(t.border));
     }
-    let runs: Vec<_> = b
-        .runs
-        .iter()
-        .filter(|(r, l)| !r.is_empty() && *l != Look::default())
-        .map(|(r, l)| (r.clone(), style(p, l)))
-        .collect();
-    let size = match b.heading {
-        1 => 22.0,
-        2 => 19.0,
-        3 => 17.0,
-        4..=6 => 15.0,
-        _ => 14.0,
-    };
+    if b.formula {
+        return slot.child(own_line(p, b, x));
+    }
     slot.child(
         div()
             .w_full()
-            .text_size(px(size))
             .when(b.heading > 0, |d| {
                 d.pt_1().font_weight(FontWeight::SEMIBOLD)
             })
@@ -164,8 +325,7 @@ fn draw(p: &P<'_>, b: &Block) -> Div {
                     .when(!b.goes_on, |d| d.pb_2().rounded_b(px(4.)))
                     .bg(t.secondary)
                     .font_family(t.mono_font_family.clone())
-                    .text_size(px(12.5))
             })
-            .child(StyledText::new(b.text.clone()).with_highlights(runs)),
+            .child(flow(p, b, &(0..b.text.len()), x)),
     )
 }

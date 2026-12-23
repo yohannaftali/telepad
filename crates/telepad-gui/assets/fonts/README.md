@@ -6,3 +6,6 @@ Fonts inside the program:
   licence (`LICENSE-Hack.txt`).
 - `Ubuntu-Light.ttf` — text of PDF exports; Ubuntu Font Licence 1.0
   (`LICENSE-Ubuntu.txt`).
+
+Inside the `latex-rust` library, for formulas: STIX Two Math, SIL Open Font License 1.1
+(`LICENSE-STIXTwoMath.txt`).

@@ -44,7 +44,7 @@ process, network, database, environment or clock, and it reads and writes no JSO
 | `parse.rs` | The sections of the collection script → `HostReport`; `parse_report(output, swarm)` takes the reader of Swarm's JSON lines from the caller |
 | `collector.rs` | `Scope`, `Job`, `Update`, `ReadError`, `Reach`: what is read and what came of it |
 | `secread.sh`, `security/`, `certs.rs`, `seclog.rs` | The security script and all rules over its answer: findings, approved baseline, IOC matching, application rules, certificates, log events |
-| `files/` | Listings, views, places, file types, archive plans, compare, batch rename checks, transfer settings; the editor's text functions (`text.rs`), encodings (`charset.rs`) and syntax colours (`syntax.rs`); Markdown as blocks to draw, with their source lines (`markup.rs`, #327) |
+| `files/` | Listings, views, places, file types, archive plans, compare, batch rename checks, transfer settings; the editor's text functions (`text.rs`), encodings (`charset.rs`) and syntax colours (`syntax.rs`); Markdown as blocks to draw, with their source lines (`markup.rs`, #327), LaTeX too (`latex.rs`, #328) |
 | `db/` | Engines, targets, tables; SQL quoting, splitting, dangers (`sql.rs`), DDL (`ddl.rs`), import mapping, what a SQL file would do (`restore.rs`) |
 | `docker_actions.rs`, `authorized_keys.rs`, `login_log.rs`, `rdp.rs` | Commands and scripts as text, checked and quoted, and the parsers of their answers |
 | `portainer.rs`, `local_keys.rs`, `table_export.rs`, `update.rs`, `local.rs` | The values of these features |

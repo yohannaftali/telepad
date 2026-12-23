@@ -1846,7 +1846,7 @@ same item large in **Quick Look**; the arrow keys go on to the next or previous 
 | Item | Shown |
 |---|---|
 | Text and code | The first 256 KiB with the editor's colours and its charset; select and copy as you like. **Load anyway** reads the rest, up to the editor's limit. |
-| Markdown | Formatted: headings, emphasis, lists, code, tables. Links are shown with their address and never opened; pictures only by their text. |
+| Markdown | Formatted: headings, emphasis, lists, code, tables, formulas. Links are shown with their address and never opened; pictures only by their text. |
 | PNG, JPEG, GIF, WebP, BMP, SVG | The picture, scaled to fit, with its size in pixels. Pictures over 32 MiB wait for **Load anyway**; over 80 million pixels they are not shown. SVG loads nothing from outside the file. |
 | zip, tar, tar.gz | The files inside, with their sizes |
 | Folders | How many files and folders are in it, and the size of the files directly in it |
@@ -2180,7 +2180,7 @@ full path). Opening a file that already has a tab switches to it.
   highlighted, monospace font, colours by language. The language comes from the file name
   (`.sh`, `.yml` / `.yaml`, `.json`, `.toml`, `.ini` / `.conf` / `.cnf`, `.env`, `Dockerfile`,
   nginx files (`nginx.conf`, files under `/nginx/`), `.py`, `.js`, `.ts`, `.php`, `.sql`,
-  `.md`, `.rs`), else from a `#!` first line (`#!/bin/sh`); the status bar's language menu
+  `.md`, `.tex` / `.sty` / `.cls` / `.bib`, `.rs`), else from a `#!` first line (`#!/bin/sh`); the status bar's language menu
   changes it. Files over 2 MiB are shown without colours.
 - **Markdown** (#327): a `.md` file (or any tab whose language is set to Markdown) has three buttons beside its path:
   - **Code** — the text, as every file opens;
@@ -2196,6 +2196,16 @@ full path). Opening a file that already has a tab switches to it.
   internet. **Save** works in every view.
 
   ![A Markdown file side by side: the code on the left, its preview on the right](images/editor-markdown.png)
+- **Formulas** (#328) in LaTeX notation are drawn in the preview: `$…$` in the text, `$$…$$` on a line of their own.
+  A price stays a price ("between $5 and $10"). A formula that cannot be drawn (a mistake, a command of your own, very
+  long) is shown as its source; hover it for the reason. One wider than the page scrolls sideways.
+
+  ![Formulas in a Markdown file and in its preview](images/editor-formulas.png)
+
+- **LaTeX** (#328): `.tex` files have colours and the same three buttons. The preview is a **simplified view, not the
+  printed page**: title, sections, paragraphs, emphasis, lists, simple tables, verbatim text and formulas. Pictures and
+  other files are named, never opened; references show their label; a command or environment Telepad does not know is
+  shown as its source. Nothing is run and no LaTeX installation is needed.
 
 - **Tabs**: a tab with changes that are not saved shows **●**; **×** (or a middle click,
   or Ctrl+W) closes it. **Right-click** the text for Undo, Cut, Copy, Paste, Find and Go to line with
@@ -2284,7 +2294,7 @@ full path). Opening a file that already has a tab switches to it.
 | Set / unset mark (select by moving) | — | — | — | — | Ctrl+Space | Alt+A, Ctrl+6 |
 | Start of line | Home | Home | Home | Home | Ctrl+A | Ctrl+A |
 | End of line | End | End | End | End | Ctrl+E | Ctrl+E |
-| Preview / back to the code (Markdown) | Ctrl+Shift+V | Ctrl+Shift+V* | Ctrl+Shift+V* | Ctrl+Shift+V* | Ctrl+Shift+V* | Ctrl+Shift+V* |
+| Preview / back to the code (Markdown, LaTeX) | Ctrl+Shift+V | Ctrl+Shift+V* | Ctrl+Shift+V* | Ctrl+Shift+V* | Ctrl+Shift+V* | Ctrl+Shift+V* |
 | Keyboard shortcuts (this list) | Ctrl+K Ctrl+S | F1* | F1* | F1* | Ctrl+H B | Ctrl+G |
 
 \* = that editor has no default for the command; Telepad's choice.

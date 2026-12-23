@@ -39,6 +39,7 @@ use telepad_core::files::text::{self, Charset, FindOpts, Indent};
 use telepad_core::files::{compare, time_text};
 
 use crate::core::Core;
+use crate::formula::Formulas;
 use crate::icons::{self, label};
 use crate::keymap::{self, Cmd, Press, Stroke};
 use crate::markup::{Blocks, new_list, sheet, swap};
@@ -392,7 +393,7 @@ struct Sheet {
     blocks: Blocks,
     /// The text version it shows, and the one being read.
     shows: Option<u64>,
-    reads: Option<u64>,
+    reads: Option<(u64, Lang)>,
     /// Lines of the text it shows.
     lines: usize,
     /// Why there is no preview.
@@ -698,10 +699,12 @@ impl Ed {
             return;
         };
         let version = t.version;
-        if t.view == EdView::Code || t.sheet.reads == Some(version) {
+        if t.view == EdView::Code || t.sheet.reads == Some((version, t.lang)) {
             return;
         }
-        t.sheet.reads = Some(version);
+        let lang = t.lang;
+        t.sheet.reads = Some((version, lang));
+        let formulas = cx.try_global::<Formulas>().cloned();
         let first = t.sheet.shows.is_none();
         t.sheet.task = Some(cx.spawn(async move |me, cx| {
             if !first {
@@ -710,7 +713,10 @@ impl Ed {
             let text = me.read_with(cx, |ed, _| ed.tabs.get(&id).map(|t| t.last.clone()));
             let Ok(Some(text)) = text else { return };
             let read = cx.background_executor().spawn(async move {
-                let blocks = telepad_core::caught(|| Ok(markup::markdown(&text)));
+                let blocks = telepad_core::caught(|| Ok(markup::blocks(lang, &text)));
+                if let (Some(f), Ok(b)) = (formulas, &blocks) {
+                    f.ahead(b);
+                }
                 (blocks, text::line_count(&text))
             });
             let (blocks, lines) = read.await;
@@ -850,7 +856,21 @@ impl Ed {
                 .p_2()
                 .into_any_element()
         };
-        let sheet = div().relative().size_full().child(sheet).child(drawn);
+        let sheet = div()
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .when(t.lang == Lang::Latex, |d| {
+                d.child(
+                    div()
+                        .px_2()
+                        .pt_1()
+                        .child(p.note("Simplified view, not the printed page.")),
+                )
+            })
+            .child(div().flex_1().min_h_0().child(sheet))
+            .child(drawn);
         if t.view == EdView::Preview {
             return page.child(sheet);
         }

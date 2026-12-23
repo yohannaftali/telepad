@@ -2823,7 +2823,7 @@ fn has_up(s: &FileSession, side: Side) -> bool {
 }
 
 /// RGBA pixels as a picture of the window (which wants BGRA).
-fn picture(w: u32, h: u32, rgba: &[u8]) -> Option<Arc<RenderImage>> {
+pub fn picture(w: u32, h: u32, rgba: &[u8]) -> Option<Arc<RenderImage>> {
     let mut px = rgba.to_vec();
     for c in px.as_chunks_mut::<4>().0 {
         c.swap(0, 2);
