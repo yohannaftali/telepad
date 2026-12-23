@@ -2,6 +2,16 @@
 
 Newest first.
 
+## [2026-12-23] — feat(local): Windows features on My Computer — see them and turn them on or off
+- Issue #333 created on GitHub
+- Scope: telepad-domain, telepad-core (local, platform), telepad-app, telepad-gui (host)
+- Labels: enhancement
+
+## [2026-12-23] — feat(local): uninstall a program from My Computer's Installed applications
+- Issue #332 created on GitHub
+- Scope: telepad-domain, telepad-core (local, platform), telepad-app, telepad-gui (host)
+- Labels: enhancement
+
 ## [2026-12-23] — fix(ui): windows of this computer do not reopen when the inventory has no hosts
 - Issue #331 created on GitHub
 - Scope: telepad-app (update)
