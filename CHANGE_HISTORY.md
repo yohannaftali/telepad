@@ -2,6 +2,10 @@
 
 Newest first.
 
+## [2026-12-23] — #328 and #332 tested, merged and closed
+- #328 with PR #330 (previews of files with Windows line endings fixed after CI found it), #332 with PR #334
+- All CI checks and five builds passed for both; what was not tested by hand is in the comment of each issue
+
 ## [2026-12-23] — feat(local): Windows features on My Computer (#333)
 - A section lists every optional feature with its state, read from WMI without administrator rights on its own thread (20 s at most); a note where one is better off (SMB 1.0, Telnet and TFTP clients, PowerShell 2.0). `telepad-check --local` prints them, `--json` has `features`.
 - A box turns one feature on or off after a question with the exact `dism` command, which alone runs as administrator; then the features are read again and other changes are told. Never `/Remove`, never a restart. **Open Windows Features…** opens Windows' own dialog. Logged in `history.db` (kind `computer`).
