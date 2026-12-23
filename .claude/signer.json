@@ -1,0 +1,26 @@
+{
+  "name": "Telepad",
+  "repo": "yohannaftali/telepad",
+  "branch": "main",
+  "workflow": "release.yml",
+  "versionFile": "Cargo.toml",
+  "versionPattern": "(?m)^version = \"([^\"]+)\"",
+  "keyFolder": "~/.telepad-signing",
+  "releaseKey": "telepad-release.key",
+  "spareKey": "telepad-release-spare.key",
+  "publicKeyFolder": "crates/telepad-domain/src/keys",
+  "releasePublicKey": "release.pub",
+  "sparePublicKey": "release-spare.pub",
+  "files": "telepad-{version}-*",
+  "unlisted": ["*.sha256"],
+  "requiredFiles": [
+    "telepad-{version}-windows-x86_64.zip",
+    "telepad-{version}-windows-x86_64-setup.exe",
+    "telepad-{version}-linux-x86_64.zip",
+    "telepad-{version}-linux-aarch64.zip",
+    "telepad-{version}-macos-aarch64.zip",
+    "telepad-{version}-macos-aarch64.dmg",
+    "telepad-{version}-macos-x86_64.zip",
+    "telepad-{version}-macos-x86_64.dmg"
+  ]
+}

@@ -412,7 +412,9 @@ push tag `v<version>`. `.github/workflows/release.yml` builds `telepad-<version>
 for windows-x86_64, linux-x86_64, linux-aarch64, macos-aarch64 and macos-x86_64
 (`scripts/package-windows.ps1`, `scripts/package-unix.sh`), checks each, and publishes them
 all with `.sha256` files and `SHA256SUMS` in one **draft** release, which the owner signs and publishes with
-`pwsh scripts/sign-release.ps1 <version>` (#316; their passphrase: never run by an agent, never a key in the repo or GitHub). Zip names must match `update::asset_name`; on Unix
+`pwsh scripts/sign-release.ps1 <version>` (#316; never a key or passphrase in the repo or GitHub). A release the owner asked for
+is signed and published by the agent with the `signer` skill (settings: `.claude/signer.json`) if this computer has the key;
+the agent never sees the passphrase. Zip names must match `update::asset_name`; on Unix
 the updater sets the execute bit on `telepad-check` (`platform::make_executable`).
 
 ## Tracked Issues
