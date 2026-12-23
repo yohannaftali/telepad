@@ -2,6 +2,10 @@
 
 Newest first.
 
+## [2026-12-23] — #333 tested, merged and closed
+- PR #335. For real on Windows 11: Telnet Client turned on and off again; nothing else changed. Dark theme looked at too
+- Not tested by hand: answering No to Windows' question, a feature that needs a restart or a download, Windows' own dialog, 100 %
+
 ## [2026-12-23] — #328 and #332 tested, merged and closed
 - #328 with PR #330 (previews of files with Windows line endings fixed after CI found it), #332 with PR #334
 - All CI checks and five builds passed for both; what was not tested by hand is in the comment of each issue
