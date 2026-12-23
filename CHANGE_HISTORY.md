@@ -2,6 +2,16 @@
 
 Newest first.
 
+## [2026-12-23] — issues from the architecture audit of 0.11.2
+- #312 fix(security): update serde_json and calamine, run cargo audit in CI (bug)
+- #313 fix(config): import settings and history off the UI thread, in one transaction (bug)
+- #314 fix(files): Cancel stops a running rsync (bug)
+- #315 fix(collector): limit host output, report crashed workers, safe number parsing (bug)
+- #316 feat(update): signed releases (enhancement)
+- #317 refactor(app): split the long update functions, typed errors for the rest (enhancement)
+- #318 chore: #302 leftovers and outdated review notes (enhancement)
+- Proposed for 0.11.3: the first four.
+
 ## [2026-12-22] — release 0.11.2
 - **A down host says why** in the Hosts table, also in a narrow window (#303); **Mac hosts** show processor, macOS version, uptime, load and memory (#306); file lists keep their height in a small window (#297); the password store never stops the window (#299).
 - Inside: typed errors (#300), runtime by area and colours by role (#301), `telepad-domain` (#302).

@@ -556,3 +556,10 @@ the updater sets the execute bit on `telepad-check` (`platform::make_executable`
 | #302 | chore(arch): telepad-domain crate, value types and DTOs for telepad-check --json | closed | 2026-12-22 |
 | #303 | fix(ui): Hosts table cuts a down host's error to a few letters in a narrow window | closed | 2026-12-22 |
 | #306 | fix(collector): macOS hosts show the processor as "?" — read Apple M-series / Intel CPU, cores, OS, uptime, load, memory | closed | 2026-12-22 |
+| #312 | fix(security): update serde_json and calamine, run cargo audit in CI | open | 2026-12-23 |
+| #313 | fix(config): import settings and history off the UI thread, in one transaction | open | 2026-12-23 |
+| #314 | fix(files): Cancel stops a running rsync | open | 2026-12-23 |
+| #315 | fix(collector): limit host output, report crashed workers, safe number parsing | open | 2026-12-23 |
+| #316 | feat(update): signed releases | open | 2026-12-23 |
+| #317 | refactor(app): split the long update functions, typed errors for the rest | open | 2026-12-23 |
+| #318 | chore: #302 leftovers and outdated review notes | open | 2026-12-23 |
