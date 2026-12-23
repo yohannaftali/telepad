@@ -31,9 +31,10 @@
 | Path | What it runs |
 |---|---|
 | `src/lib.rs` | `Window`, `Runtime` (start, `frame`, `dispatch`, `run`: the quick effects and the way to the others), `background`, `spawn` |
-| `src/files.rs` | File windows: `run_files` (listings, transfers, search, archives, editor files) |
+| `src/rdp.rs`, `src/inventory.rs` | Remote Desktop effects (open, settings, saved password); hosts, groups, import and export |
+| `src/files.rs` | File windows: `run_files`, with `files/connection.rs` (the worker that lists, loads and saves), `look.rs` (previews, search, sizes, checksums), `archive.rs`, `copies.rs` (transfers, rsync, Synchronize) |
 | `src/file_workers.rs` | Threads of a file window: browse worker (`FileJob`), thumbnails, previews, extra logins of a transfer, verify, disk use |
-| `src/db.rs` | Database windows: `DbWorker`, `run_db`, one job after the other (`db_job`), exports, dumps, SQL files |
+| `src/db.rs` | Database windows: `DbWorker`, `run_db`, one job after the other (`db_job`), dumps; `db/connection.rs` (the worker), `db/files.rs` (exports, imports, SQL files) |
 | `src/portainer.rs` | Portainer reads and changes, their log entries |
 | `src/security.rs` | Security jobs, helper terminals, Hunts, certificates |
 | `src/schedule.rs` | `update.db` (strategy, last known facts) and the ping rounds |
