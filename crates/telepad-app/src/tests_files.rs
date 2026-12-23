@@ -590,6 +590,35 @@ fn rsync_previews_before_it_runs() {
         "runs once"
     );
 
+    // Cancel (#314): asked of the running program, then shown and logged as
+    // cancelled, not failed; Retry previews again.
+    let fx = send(&mut s, FmMsg::Cancel { id, transfer: tid });
+    assert!(matches!(&fx[..], [FmEffect::Cancel { .. }]), "{fx:?}");
+    let end = FmMsg::Finished {
+        id,
+        transfer: tid,
+        result: Err(FileError::Cancelled),
+    };
+    let fx = update(&mut s, Msg::Files(end), Instant::now());
+    assert_eq!(fs(&s).transfer(tid).unwrap().state, TState::Cancelled);
+    assert!(
+        fx.iter()
+            .any(|e| matches!(e, Effect::Files(FmEffect::Log(l))
+            if l.outcome == telepad_domain::history::Outcome::Cancelled)),
+        "{fx:?}"
+    );
+    let fx = send(&mut s, FmMsg::RetryTransfer { id, transfer: tid });
+    assert!(matches!(&fx[..], [FmEffect::Rsync { dry_run: true, .. }]));
+    send(
+        &mut s,
+        FmMsg::RsyncPreviewed {
+            id,
+            transfer: tid,
+            result: Err(FileError::Cancelled),
+        },
+    );
+    assert_eq!(fs(&s).transfer(tid).unwrap().state, TState::Cancelled);
+
     // Not available: the switch has no effect.
     send(
         &mut s,

@@ -2,9 +2,14 @@
 //! host. Copies go through Telepad's ssh config (`-e "ssh -F …"`) and every
 //! run can be previewed with `--dry-run`.
 
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, Mutex, PoisonError};
+use std::thread;
+use std::time::Duration;
 
-use crate::collector::SshSettings;
+use super::error::FileError;
+use crate::collector::{SshSettings, pipe_reader};
 use crate::config::HostEntry;
 use crate::platform;
 
@@ -122,25 +127,143 @@ pub fn remote_available(settings: &SshSettings, host: &HostEntry) -> Result<(), 
     }
 }
 
-/// Run rsync; returns the changed paths (`--itemize-changes`).
-pub fn run(args: &[String]) -> Result<Vec<String>, String> {
-    let mut c = Command::new("rsync");
-    c.args(args).stdin(Stdio::null());
-    platform::hide_console(&mut c);
-    let out = c.output().map_err(|e| format!("cannot start rsync: {e}"))?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    if out.status.success() {
-        Ok(itemized(&text))
-    } else {
-        let err = String::from_utf8_lossy(&out.stderr);
-        Err(format!("rsync failed: {}", err.trim()))
+/// rsync processes running now; closing Telepad waits for them to stop.
+static RUNNING: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+
+struct Running;
+
+impl Running {
+    fn start() -> Self {
+        *RUNNING.0.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        Running
     }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        *RUNNING.0.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        RUNNING.1.notify_all();
+    }
+}
+
+/// On exit, after every cancel flag is set: until no rsync runs, at most
+/// `limit`. A child process outlives the program that started it.
+pub fn wait_stopped(limit: Duration) {
+    let n = RUNNING.0.lock().unwrap_or_else(PoisonError::into_inner);
+    let _ = RUNNING.1.wait_timeout_while(n, limit, |n| *n > 0);
+}
+
+/// Run rsync; returns the changed paths (`--itemize-changes`). Setting
+/// `cancel` stops it (#314).
+pub fn run(args: &[String], cancel: &AtomicBool) -> Result<Vec<String>, FileError> {
+    let mut c = Command::new("rsync");
+    c.args(args);
+    let (status, out, err) = run_until(c, cancel)?;
+    if status.success() {
+        Ok(itemized(&out))
+    } else {
+        Err(FileError::after(
+            cancel,
+            format!("rsync failed: {}", err.trim()),
+        ))
+    }
+}
+
+/// Run `c` to its end or until `cancel` is set. Its output is read while it
+/// runs: a full pipe would hold it up.
+fn run_until(
+    mut c: Command,
+    cancel: &AtomicBool,
+) -> Result<(ExitStatus, String, String), FileError> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(FileError::Cancelled);
+    }
+    c.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    platform::hide_console(&mut c);
+    let _running = Running::start();
+    let mut child = c.spawn().map_err(|e| format!("cannot start rsync: {e}"))?;
+    let out = pipe_reader(child.stdout.take());
+    let err = pipe_reader(child.stderr.take());
+    let status = loop {
+        if cancel.load(Ordering::Relaxed) {
+            platform::stop_process(&mut child);
+            return Err(FileError::Cancelled);
+        }
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) => thread::sleep(Duration::from_millis(50)),
+            Err(e) => {
+                platform::stop_process(&mut child);
+                return Err(format!("rsync: {e}").into());
+            }
+        }
+    };
+    Ok((
+        status,
+        out.join().unwrap_or_default(),
+        err.join().unwrap_or_default(),
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    use std::time::Instant;
+
+    fn shell(windows: &str, unix: &str) -> Command {
+        let (sh, flag, line) = if cfg!(windows) {
+            ("cmd", "/c", windows)
+        } else {
+            ("sh", "-c", unix)
+        };
+        let mut c = Command::new(sh);
+        c.args([flag, line]);
+        c
+    }
+
+    /// #314: cancel ends the program and what it started, within a second.
+    #[test]
+    fn cancel_stops_a_running_program() {
+        let mark = std::env::temp_dir().join(format!("telepad-314-{}", std::process::id()));
+        let _ = std::fs::remove_file(&mark);
+        let mut c = shell(
+            "ping -n 4 127.0.0.1 >nul & echo late> \"%MARK%\"",
+            "sleep 3; echo late > \"$MARK\"",
+        );
+        c.env("MARK", &mark);
+        let cancel = AtomicBool::new(false);
+        let took = thread::scope(|s| {
+            let job = s.spawn(|| {
+                let r = run_until(c, &cancel);
+                (r, Instant::now())
+            });
+            thread::sleep(Duration::from_millis(300));
+            let at = Instant::now();
+            cancel.store(true, Ordering::Relaxed);
+            let (r, end) = job.join().unwrap();
+            assert_eq!(r.unwrap_err(), FileError::Cancelled);
+            end - at
+        });
+        eprintln!("stopped after {took:?}");
+        assert!(took < Duration::from_secs(3), "{took:?}");
+        thread::sleep(Duration::from_millis(3500));
+        assert!(!mark.exists(), "it went on");
+    }
+
+    /// More output than a pipe holds.
+    #[test]
+    fn a_long_list_is_read_while_it_runs() {
+        let c = shell(
+            "for /l %i in (1,1,9000) do @echo f.st...... made-up/file-%i",
+            "i=0; while [ $i -lt 9000 ]; do i=$((i+1)); echo \"f.st...... made-up/file-$i\"; done",
+        );
+        let (status, out, _) = run_until(c, &AtomicBool::new(false)).unwrap();
+        assert!(status.success());
+        assert_eq!(out.lines().count(), 9000);
+    }
 
     #[test]
     fn builds_rsync_arguments() {

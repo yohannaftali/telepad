@@ -457,6 +457,40 @@ pub fn hide_console(cmd: &mut Command) {
     let _ = cmd;
 }
 
+/// Stop a child process and what it started, and wait for its end. On Unix it
+/// is asked first (SIGTERM: rsync ends its helpers and removes its temporary
+/// files), then killed.
+pub fn stop_process(child: &mut std::process::Child) {
+    let pid = child.id().to_string();
+    #[cfg(target_os = "windows")]
+    let mut ask = {
+        let mut c = Command::new("taskkill");
+        c.args(["/PID", &pid, "/T", "/F"]);
+        c
+    };
+    #[cfg(not(target_os = "windows"))]
+    let mut ask = {
+        let mut c = Command::new("kill");
+        c.args(["-TERM", &pid]);
+        c
+    };
+    hide_console(&mut ask);
+    let asked = ask
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    for _ in 0..if asked { 25 } else { 0 } {
+        if !matches!(child.try_wait(), Ok(None)) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 pub fn command_line(program: &std::path::Path, args: &[String]) -> String {
     std::iter::once(program.display().to_string())
         .chain(args.iter().cloned())

@@ -394,7 +394,8 @@ fn tcp_open(host: &str, port: u16, timeout: Duration) -> Result<(), String> {
     Err(last)
 }
 
-fn pipe_reader<R: Read + Send + 'static>(r: Option<R>) -> thread::JoinHandle<String> {
+/// Everything a child process prints, read on a thread of its own.
+pub(crate) fn pipe_reader<R: Read + Send + 'static>(r: Option<R>) -> thread::JoinHandle<String> {
     thread::spawn(move || {
         let mut buf = Vec::new();
         if let Some(mut r) = r {

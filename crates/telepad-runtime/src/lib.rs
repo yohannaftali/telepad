@@ -675,6 +675,7 @@ impl Runtime {
             let _ = std::fs::remove_dir_all(dir);
         }
         tunnel::close_all();
+        telepad_core::files::rsync::wait_stopped(std::time::Duration::from_secs(3));
         if let Some(t) = self.applying.take() {
             let _ = t.join();
         }

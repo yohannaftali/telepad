@@ -314,23 +314,47 @@ fn rsync_when_both_sides_have_it() {
     std::fs::write(src.join("site").join("index.html"), b"<p>made up</p>").unwrap();
     let mut c = Sftp::connect(&s, &host).unwrap();
     let home = c.realpath(".").unwrap();
+    let cancel = AtomicBool::new(false);
     let sources = vec![src.join("site").display().to_string()];
-    let dry = rsync::run(&rsync::args(
-        &s,
-        &host,
-        true,
-        &sources,
-        &home,
-        true,
-        &transfer::Options::default(),
-    ))
+    let dry = rsync::run(
+        &rsync::args(
+            &s,
+            &host,
+            true,
+            &sources,
+            &home,
+            true,
+            &transfer::Options::default(),
+        ),
+        &cancel,
+    )
     .unwrap();
     assert!(dry.iter().any(|p| p == "site/index.html"), "{dry:?}");
     assert!(
         c.stat(&sftp::join(&home, "site")).is_err(),
         "dry run changes nothing"
     );
-    rsync::run(&rsync::args(
+    rsync::run(
+        &rsync::args(
+            &s,
+            &host,
+            true,
+            &sources,
+            &home,
+            false,
+            &transfer::Options::default(),
+        ),
+        &cancel,
+    )
+    .unwrap();
+    assert_eq!(
+        c.stat(&sftp::join(&home, "site/index.html")).unwrap().size,
+        Some(14)
+    );
+
+    // Cancel (#314): stopped at once, nothing of it left running here.
+    std::fs::write(src.join("site").join("big.bin"), sample(8 << 20)).unwrap();
+    let mut slow = rsync::args(
         &s,
         &host,
         true,
@@ -338,12 +362,34 @@ fn rsync_when_both_sides_have_it() {
         &home,
         false,
         &transfer::Options::default(),
-    ))
-    .unwrap();
-    assert_eq!(
-        c.stat(&sftp::join(&home, "site/index.html")).unwrap().size,
-        Some(14)
     );
+    slow.insert(0, "--bwlimit=200".into());
+    let started = std::time::Instant::now();
+    std::thread::scope(|t| {
+        let job = t.spawn(|| rsync::run(&slow, &cancel));
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        assert!(!job.is_finished(), "still copying");
+        cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(job.join().unwrap(), Err(super::error::FileError::Cancelled));
+    });
+    assert!(started.elapsed() < std::time::Duration::from_secs(4));
+    if cfg!(target_os = "linux") {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let mark = src.display().to_string();
+        let left: Vec<String> = std::fs::read_dir("/proc")
+            .unwrap()
+            .flatten()
+            .filter_map(|e| std::fs::read(e.path().join("cmdline")).ok())
+            .map(|c| String::from_utf8_lossy(&c).replace('\0', " "))
+            .filter(|c| c.contains("rsync") && (c.contains(&mark) || c.contains("--server")))
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+    assert!(
+        c.stat(&sftp::join(&home, "site/big.bin")).is_err(),
+        "half a file never has its name"
+    );
+    lab_sh(&s, &host, "rm -f ~/site/.big.bin.*");
     c.remove(&sftp::join(&home, "site/index.html")).unwrap();
     c.rmdir(&sftp::join(&home, "site")).unwrap();
     let _ = std::fs::remove_dir_all(&src);
