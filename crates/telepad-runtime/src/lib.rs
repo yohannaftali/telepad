@@ -3,6 +3,9 @@
 //! clipboard or the OS. Slow work (collection, update check/download) runs on
 //! background threads; the rest is quick and runs inline.
 
+mod inventory;
+mod rdp;
+
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -227,147 +230,33 @@ impl Runtime {
     fn run(&mut self, effect: Effect) -> Option<Msg> {
         self.ran += 1;
         match effect {
-            Effect::LoadHosts => {
-                let ws = self.ws.as_ref()?;
-                let ssh_config_error = ws
-                    .sync_ssh_config()
-                    .err()
-                    .map(|e| format!("Cannot write {}: {e}", ws.ssh_config.display()));
-                // Groups and clusters come with the hosts (#144, #145).
-                let sets = telepad_core::config::SetKind::ALL
-                    .iter()
-                    .map(|&k| ws.store.sets(k).map(|v| (k, v)))
-                    .collect::<Result<_, _>>()
-                    .map_err(|e| e.to_string());
-                let _ = self
-                    .tx
-                    .send(Msg::Sets(telepad_app::sets::StMsg::Loaded(sets)));
-                // Registered Portainers come with the hosts (#171).
-                let _ = self
-                    .tx
-                    .send(Msg::Portainer(telepad_app::portainer::PtMsg::Loaded(
-                        ws.store.portainers().map_err(|e| e.to_string()),
-                    )));
-                // Remote Desktop settings come with the hosts (#102).
-                let _ = self.tx.send(Msg::RdpLoaded(
-                    ws.store.rdp_all().map_err(|e| e.to_string()),
-                ));
-                let (hosts, refused) = match ws.store.checked_hosts() {
-                    Ok((hosts, refused)) => (Ok(hosts), refused),
-                    Err(e) => (Err(e.to_string()), Vec::new()),
-                };
-                Some(Msg::HostsLoaded {
-                    hosts,
-                    refused,
-                    ssh_config_error,
-                })
-            }
+            effect @ (Effect::LoadHosts
+            | Effect::SaveHost(..)
+            | Effect::DeleteHost { .. }
+            | Effect::PickImportFile
+            | Effect::Sets(..)
+            | Effect::SaveOrder(..)
+            | Effect::ReadPasted(..)
+            | Effect::ReadUserSshConfig
+            | Effect::PreviewImport { .. }
+            | Effect::ApplyImport { .. }
+            | Effect::PickExportFile
+            | Effect::PickKeyFile(..)
+            | Effect::FindKeys) => self.run_inventory(effect),
             Effect::Collect(hosts) => {
                 if let Some((c, _)) = &self.collector {
                     c.enqueue(hosts);
                 }
                 None
             }
-            Effect::SaveHost(entry) => {
-                let ws = self.ws.as_ref()?;
-                Some(Msg::HostSaved(
-                    ws.store
-                        .save_host(&entry)
-                        .map(|id| (id, entry.alias.to_string()))
-                        .map_err(|e| e.to_string()),
-                ))
-            }
-            Effect::DeleteHost { id, alias } => {
-                let ws = self.ws.as_ref()?;
-                Some(Msg::HostDeleted {
-                    id,
-                    alias,
-                    result: ws.store.delete_host(id).map_err(|e| e.to_string()),
-                })
-            }
-            Effect::PickImportFile => {
-                let path = rfd::FileDialog::new()
-                    .set_title("Import hosts (OpenSSH config or JSON host list)")
-                    .add_filter("All files", &["*"])
-                    .add_filter("JSON", &["json"])
-                    .pick_file()?;
-                Some(read_import(path))
-            }
-            Effect::Sets(e) => {
-                use telepad_app::sets::{StEffect, StMsg};
-                let ws = self.ws.as_mut()?;
-                let r = match e {
-                    StEffect::Save { kind, old, set } => {
-                        ws.store.save_set(kind, old.as_deref(), &set)
-                    }
-                    StEffect::Delete { kind, name } => ws.store.delete_set(kind, &name),
-                    StEffect::Order { kind, names } => ws.store.order_sets(kind, &names),
-                    StEffect::Assign { kind, ids, name } => ws.store.assign_set(kind, &ids, &name),
-                };
-                // The generated ssh config carries the names as comments.
-                let r = r
-                    .map_err(|e| e.to_string())
-                    .and_then(|()| ws.sync_ssh_config());
-                Some(Msg::Sets(StMsg::Saved(r)))
-            }
             Effect::Portainer(e) => self.run_portainer(e),
             Effect::Config(e) => self.run_config(e),
             Effect::Security(e) => self.run_security(e),
-            Effect::SaveOrder(ids) => {
-                let ws = self.ws.as_mut()?;
-                let saved = ws.store.save_order(&ids).map_err(|e| e.to_string());
-                Some(Msg::OrderSaved(saved.and_then(|()| ws.sync_ssh_config())))
-            }
             Effect::ReadClipboard => Some(Msg::ClipboardRead(
                 arboard::Clipboard::new()
                     .and_then(|mut c| c.get_text())
                     .map_err(|e| e.to_string()),
             )),
-            Effect::ReadPasted(text) => {
-                let (inventory, problems) = store::parse_pasted(&text);
-                Some(Msg::PasteRead {
-                    inventory,
-                    problems,
-                })
-            }
-            Effect::ReadUserSshConfig => {
-                Some(read_import(telepad_core::expand_home("~/.ssh/config")))
-            }
-            Effect::PreviewImport { inventory, mode } => Some(Msg::ImportPreviewed(
-                self.with_store(|s| s.preview_import(&inventory, mode)),
-            )),
-            Effect::ApplyImport { inventory, mode } => {
-                let ws = self.ws.as_mut()?;
-                Some(Msg::Imported(
-                    ws.store.import(&inventory, mode).map_err(|e| e.to_string()),
-                ))
-            }
-            Effect::PickExportFile => {
-                let ws = self.ws.as_ref()?;
-                let path = rfd::FileDialog::new()
-                    .set_title("Export hosts")
-                    .set_file_name("telepad-hosts.json")
-                    .add_filter("JSON (re-importable, keeps everything)", &["json"])
-                    .add_filter("OpenSSH config", &["config", "conf", "txt"])
-                    .save_file()?;
-                Some(Msg::Exported(export(ws, &path).map(|n| (n, path))))
-            }
-            Effect::PickKeyFile(current) => {
-                // Start where keys live: ~/.ssh is hidden on macOS/Linux, so a
-                // dialog opened in the home folder would not show it.
-                let current = telepad_core::expand_home(current.trim());
-                let start = current
-                    .parent()
-                    .filter(|d| !current.as_os_str().is_empty() && d.is_dir())
-                    .map(Path::to_path_buf)
-                    .or_else(|| Some(telepad_core::expand_home("~/.ssh")).filter(|d| d.is_dir()));
-                let mut dialog = rfd::FileDialog::new().set_title("Private key");
-                if let Some(dir) = start {
-                    dialog = dialog.set_directory(dir);
-                }
-                dialog.pick_file().map(Msg::KeyPicked)
-            }
-            Effect::FindKeys => Some(Msg::KeysFound(telepad_core::find_ssh_keys())),
             Effect::OpenSsh(h) => {
                 let s = self.ssh.as_ref()?;
                 let text = match platform::open_terminal(&s.ssh_program, &s.args(&h, false)) {
@@ -376,152 +265,13 @@ impl Runtime {
                 };
                 Some(Msg::Notice(text))
             }
-            Effect::OpenRdp(h) => {
-                let host = if h.hostname.is_empty() {
-                    h.alias.as_str()
-                } else {
-                    h.hostname.as_str()
-                };
-                // RDP-only hosts keep their RDP port in `port`.
-                let port = if h.access == telepad_core::config::Access::Rdp {
-                    h.port
-                } else {
-                    3389
-                };
-                let saved = self
-                    .ws
-                    .as_ref()
-                    .and_then(|ws| ws.store.rdp_all().ok())
-                    .and_then(|mut m| m.remove(h.alias.as_str()));
-                let text = match saved {
-                    Some(r) => match platform::open_rdp_with(&r, host, port, &h.alias) {
-                        Ok(not) if not.is_empty() => {
-                            format!("Opened Remote Desktop to {} with its settings", h.alias)
-                        }
-                        Ok(not) => format!(
-                            "Opened Remote Desktop to {}; not available in this client: {}",
-                            h.alias,
-                            not.join(", ")
-                        ),
-                        Err(e) => e,
-                    },
-                    None => match platform::open_rdp(host, port) {
-                        Ok(()) => format!("Opened Remote Desktop to {}", h.alias),
-                        Err(e) => e,
-                    },
-                };
-                Some(Msg::Notice(text))
-            }
-            Effect::SaveRdp { alias, settings } => {
-                let ws = self.ws.as_ref()?;
-                let r = ws
-                    .store
-                    .set_rdp(&alias, settings.as_ref())
-                    .map_err(|e| e.to_string());
-                let _ = self.tx.send(Msg::RdpLoaded(
-                    ws.store.rdp_all().map_err(|e| e.to_string()),
-                ));
-                Some(Msg::RdpSaved(r))
-            }
-            // Windows Credential Manager, off the UI thread (#299).
-            Effect::RdpCredCheck { address } => {
-                let v = self.vault.clone();
-                let a = address.clone();
-                self.background(
-                    |e| Msg::RdpCredState {
-                        saved: false,
-                        address: a,
-                        result: Err(e),
-                    },
-                    move || Msg::RdpCredState {
-                        saved: v.rdp_saved(&address),
-                        address,
-                        result: Ok(String::new()),
-                    },
-                );
-                None
-            }
-            Effect::RdpCredSave {
-                address,
-                user,
-                password,
-            } => {
-                let v = self.vault.clone();
-                let a = address.clone();
-                self.background(
-                    |e| Msg::RdpCredState {
-                        saved: false,
-                        address: a,
-                        result: Err(e),
-                    },
-                    move || {
-                        let r = v
-                            .rdp_save(&address, &user, password.expose())
-                            .map(|()| format!("Saved in Windows Credential Manager for {user}"));
-                        Msg::RdpCredState {
-                            saved: v.rdp_saved(&address),
-                            address,
-                            result: r,
-                        }
-                    },
-                );
-                None
-            }
-            Effect::RdpCredForget { address } => {
-                let v = self.vault.clone();
-                let a = address.clone();
-                self.background(
-                    |e| Msg::RdpCredState {
-                        saved: false,
-                        address: a,
-                        result: Err(e),
-                    },
-                    move || {
-                        let r = v
-                            .rdp_forget(&address)
-                            .map(|()| "Removed from Windows Credential Manager".to_string());
-                        Msg::RdpCredState {
-                            saved: v.rdp_saved(&address),
-                            address,
-                            result: r,
-                        }
-                    },
-                );
-                None
-            }
-            Effect::PickRdpFile => {
-                let path = rfd::FileDialog::new()
-                    .set_title("Remote Desktop file")
-                    .add_filter("Remote Desktop", &["rdp"])
-                    .pick_file()?;
-                let r = std::fs::metadata(&path)
-                    .map_err(|e| e.to_string())
-                    .and_then(|m| {
-                        if m.len() > 1 << 20 {
-                            Err("too large for a .rdp file".to_string())
-                        } else {
-                            std::fs::read(&path).map_err(|e| e.to_string())
-                        }
-                    })
-                    .map(|b| {
-                        telepad_core::rdp::RdpSettings::parse(&telepad_core::rdp::decode_file(&b))
-                    })
-                    .map_err(|e| format!("Cannot read {}: {e}", path.display()));
-                Some(Msg::RdpPicked(r))
-            }
-            Effect::ExportRdp { alias, text } => {
-                let path = rfd::FileDialog::new()
-                    .set_title("Save Remote Desktop file")
-                    .set_file_name(format!("{alias}.rdp"))
-                    .add_filter("Remote Desktop", &["rdp"])
-                    .save_file()?;
-                Some(Msg::Notice(
-                    match std::fs::write(&path, telepad_core::rdp::encode_file(&text)) {
-                        Ok(()) => format!("Saved {}", path.display()),
-                        Err(e) => format!("Cannot write {}: {e}", path.display()),
-                    },
-                ))
-            }
+            effect @ (Effect::OpenRdp(..)
+            | Effect::SaveRdp { .. }
+            | Effect::RdpCredCheck { .. }
+            | Effect::RdpCredSave { .. }
+            | Effect::RdpCredForget { .. }
+            | Effect::PickRdpFile
+            | Effect::ExportRdp { .. }) => self.run_rdp(effect),
             Effect::OpenBmcSetup(h) => {
                 let s = self.ssh.as_ref()?;
                 let args = collector::bmc_setup_args(s, &h);
