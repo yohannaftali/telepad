@@ -2,6 +2,11 @@
 
 Newest first.
 
+## [2026-12-23] — feat(editor): Markdown files with Code, Preview and Side by side views
+- Issue #327 created on GitHub
+- Scope: telepad-app (editor), telepad-gui (text_editor, preview)
+- Labels: enhancement
+
 ## [2026-12-23] — feat(ui): open a new page maximized instead of at a small fixed size
 - Issue #326 created on GitHub
 - Scope: telepad-app (workspace), telepad-gui (desk)
