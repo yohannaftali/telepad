@@ -5,7 +5,7 @@
 
 use std::ops::Range;
 
-use super::markup::{Block, Build, FORMULA_MAX, Look};
+use super::markup::{Block, Build, FORMULA_MAX, Look, unix_lines};
 
 /// The argument of a command is looked for this far.
 const ARG_MAX: usize = 2_000;
@@ -154,6 +154,7 @@ struct Reader<'a> {
 
 /// The text of a `.tex` file as blocks to draw.
 pub fn latex(text: &str) -> Vec<Block> {
+    let text = &*unix_lines(text);
     let mut r = Reader {
         src: text,
         o: Build::new(text),
@@ -918,6 +919,13 @@ mod tests {
         assert_eq!(b[4].line, line("\\section"));
         assert_eq!(b[8].line, line("\\item first"));
         assert!(b.is_sorted_by_key(|b| if b.heading == 1 { 0 } else { b.line }));
+    }
+
+    #[test]
+    fn windows_line_endings_change_nothing() {
+        // The checkout may already have them.
+        let unix = PAPER.replace("\r\n", "\n");
+        assert_eq!(latex(&unix), latex(&unix.replace('\n', "\r\n")));
     }
 
     #[test]

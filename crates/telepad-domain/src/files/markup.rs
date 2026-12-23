@@ -3,6 +3,7 @@
 //! with the line it comes from. Links are shown with their address and never
 //! opened, pictures by their text only: nothing is loaded from outside.
 
+use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -90,6 +91,15 @@ pub fn blocks(lang: Lang, text: &str) -> Vec<Block> {
         Lang::Markdown => markdown(text),
         Lang::Latex => super::latex::latex(text),
         _ => Vec::new(),
+    }
+}
+
+/// Without the `\r` of Windows line endings; every line keeps its number.
+pub(super) fn unix_lines(text: &str) -> Cow<'_, str> {
+    if text.contains("\r\n") {
+        Cow::Owned(text.replace("\r\n", "\n"))
+    } else {
+        Cow::Borrowed(text)
     }
 }
 
@@ -283,6 +293,7 @@ impl Build {
 
 /// Markdown as blocks: headings, emphasis, code, lists, tables and quotes.
 pub fn markdown(text: &str) -> Vec<Block> {
+    let text = &*unix_lines(text);
     let opts = Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TASKLISTS
@@ -447,6 +458,12 @@ mod tests {
             b.iter()
                 .all(|b| b.runs.iter().all(|r| r.0.end <= b.text.len()))
         );
+    }
+
+    #[test]
+    fn windows_line_endings_change_nothing() {
+        let t = "# A\n\none\ntwo\n\n```sh\na\n\nb\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n$$\nx\n+ y\n$$\n\n<b>\nraw\n</b>\n";
+        assert_eq!(markdown(t), markdown(&t.replace('\n', "\r\n")));
     }
 
     #[test]
