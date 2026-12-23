@@ -2,6 +2,11 @@
 
 Newest first.
 
+## [2026-12-23] — release 0.12.0
+- Since 0.11.3: Markdown and LaTeX previews (#327, #328), uninstall a program (#332), Windows features (#333), new pages open maximized (#326), windows of this computer reopen without hosts (#331)
+- #326 and #331 tested and merged with PR #336
+- No change of a database format: 0.11.3 and 0.12.0 open the same files
+
 ## [2026-12-23] — feat(ui): new pages open maximized (#326); fix(ui): windows of this computer reopen without hosts (#331)
 - #326: `Workspace::open` starts a new window maximized; one that is open, or comes back with a workspace, keeps its size, place and state. Restore gives the page's normal size
 - With it: a maximized window can be dragged by its title (it gets its normal size back under the mouse), snapped from its Maximize button it remembers that size, and closing a page leads back to the one used before, never to a minimized one
