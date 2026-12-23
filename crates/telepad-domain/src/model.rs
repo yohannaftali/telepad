@@ -57,6 +57,10 @@ pub struct HostReport {
     pub security: Option<Security>,
     /// Installed programs of My Computer on Windows (#211); `None` = not read.
     pub apps: Option<Vec<App>>,
+    /// Windows' optional features (#333), My Computer only.
+    pub features: Option<Vec<crate::features::Feature>>,
+    /// Why they could not be read.
+    pub features_error: Option<String>,
     /// Graphics adapters (#216), daily tier: name, bus, driver, VRAM size.
     pub gpus: Vec<crate::gpu::Gpu>,
     /// Graphics readings of this round (#216): `nvidia-smi`, `amdgpu`.

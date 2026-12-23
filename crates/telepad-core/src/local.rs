@@ -15,6 +15,7 @@ pub use telepad_domain::local::*;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use telepad_domain::features::{ChangeError, Changed, Feature, FeatureChange, change_result};
 use telepad_domain::programs::{NoUninstall, RunError, UninstallCommand};
 
 use crate::model::{HostReport, Listener};
@@ -115,6 +116,38 @@ pub fn read_apps() -> Result<Vec<crate::model::App>, String> {
     Err(ONLY_WINDOWS.into())
 }
 
+/// Windows' optional features (#333); an answer within [`FEATURES_WAIT`].
+pub fn read_features() -> Result<Vec<Feature>, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::caught(security::read_features));
+        });
+        rx.recv_timeout(FEATURES_WAIT).unwrap_or_else(|_| {
+            let secs = FEATURES_WAIT.as_secs();
+            Err(format!("Windows did not answer within {secs} seconds"))
+        })
+    }
+    #[cfg(not(target_os = "windows"))]
+    Err(ONLY_WINDOWS.into())
+}
+
+/// Usually 1 to 2 seconds.
+#[cfg(target_os = "windows")]
+const FEATURES_WAIT: Duration = Duration::from_secs(20);
+
+/// Turns a feature on or off as administrator (Windows asks) and waits for
+/// the end. Not for the UI thread.
+pub fn change_feature(c: &FeatureChange) -> Result<Changed, ChangeError> {
+    change_result(platform::run_shown(FeatureChange::PROGRAM, &c.args(), true))
+}
+
+/// Windows' own "Turn Windows features on or off", until it is closed.
+pub fn windows_features_dialog() -> Result<(), RunError> {
+    platform::run_shown("OptionalFeatures.exe", "", false).map(drop)
+}
+
 /// How the program of this registry key is removed, read now (#332).
 pub fn uninstall_command(key: &str) -> Result<UninstallCommand, NoUninstall> {
     #[cfg(target_os = "windows")]
@@ -129,7 +162,7 @@ pub fn uninstall_command(key: &str) -> Result<UninstallCommand, NoUninstall> {
 /// Starts a program's own uninstaller and waits for its end (#332). Not for
 /// the UI thread.
 pub fn uninstall(c: &UninstallCommand) -> Result<Option<i32>, RunError> {
-    platform::run_shown(c.program(), c.args())
+    platform::run_shown(c.program(), c.args(), false)
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -219,6 +252,10 @@ fn collect_impl(slow: bool) -> Result<HostReport, String> {
     r.maintenance.today = Some(today());
     r.security = Some(security::read_security(run));
     if slow {
+        match read_features() {
+            Ok(f) => r.features = Some(f),
+            Err(e) => r.features_error = Some(e),
+        }
         (r.maintenance.updates, r.maintenance.last_update) = security::read_update(run);
         r.apps = Some(security::read_apps(run).unwrap_or_default());
         r.gpus = sensors::adapters(run);

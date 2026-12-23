@@ -303,7 +303,7 @@ if ($n -gt 0) {
 ";
 
 #[cfg(target_os = "windows")]
-pub use win::{read_apps, read_security, read_uninstall, read_update};
+pub use win::{read_apps, read_features, read_security, read_uninstall, read_update};
 
 #[cfg(target_os = "windows")]
 mod win {
@@ -311,6 +311,7 @@ mod win {
 
     use super::{MpStatus, RegKey, ScProduct, parse_reg};
     use crate::model::{App, Security};
+    use telepad_domain::features::Feature;
     use telepad_domain::programs::{
         NoUninstall, UNINSTALL_KEYS, UninstallCommand, is_uninstall_key,
     };
@@ -422,6 +423,33 @@ mod win {
             firewall_products,
             app_control: Some(super::smartscreen(policy, setting.as_deref())),
         }
+    }
+
+    #[derive(serde::Deserialize)]
+    struct WFeature {
+        #[serde(rename = "Name")]
+        name: Option<String>,
+        #[serde(rename = "Caption")]
+        title: Option<String>,
+        #[serde(rename = "InstallState")]
+        state: Option<u32>,
+    }
+
+    /// Windows' optional features by title (#333).
+    pub fn read_features() -> Result<Vec<Feature>, String> {
+        let con = wmi::WMIConnection::new().map_err(|e| e.to_string())?;
+        let rows: Vec<WFeature> = con
+            .raw_query("SELECT Name, Caption, InstallState FROM Win32_OptionalFeature")
+            .map_err(|e| e.to_string())?;
+        let mut all: Vec<Feature> = rows
+            .into_iter()
+            .filter_map(|f| {
+                let title = f.title.unwrap_or_default();
+                Feature::new(&f.name?, &title, f.state.unwrap_or(0))
+            })
+            .collect();
+        all.sort_by_cached_key(|f| f.title.to_lowercase());
+        Ok(all)
     }
 
     /// Installed programs (64-bit, 32-bit and this user's Uninstall keys).

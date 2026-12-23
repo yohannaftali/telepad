@@ -46,6 +46,8 @@
     "rdp_open": false,
     "security": null,
     "apps": null,
+    "features": null,
+    "features_error": null,
     "gpus": [],
     "gpu_live": [],
     "sec_live": null,
@@ -268,6 +270,14 @@
         "size_kb": 7195
       }
     ],
+    "features": [
+      {
+        "name": "Name-196",
+        "title": "title 197",
+        "state": "on"
+      }
+    ],
+    "features_error": "features_error 197",
     "gpus": [
       {
         "name": "name 198",

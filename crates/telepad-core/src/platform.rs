@@ -1226,12 +1226,13 @@ mod tests {
 
 /// Starts a program with its own windows, as a double-click would, and waits
 /// for its end (#332): the exit code if Windows gives one. Windows itself asks
-/// for administrator rights when the program wants them. A name without a
+/// for administrator rights when the program wants them, or always (`admin`). A name without a
 /// folder is a program of Windows itself.
 #[cfg(target_os = "windows")]
 pub fn run_shown(
     program: &str,
     args: &str,
+    admin: bool,
 ) -> Result<Option<i32>, telepad_domain::programs::RunError> {
     use telepad_domain::programs::RunError;
     use windows_sys::Win32::Foundation::{
@@ -1271,9 +1272,15 @@ pub fn run_shown(
     let file = wide(path.as_os_str());
     let folder = wide(path.parent().unwrap_or(&path).as_os_str());
     let args = wide(args.as_ref());
+    let runas = wide("runas".as_ref());
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        lpVerb: if admin {
+            runas.as_ptr()
+        } else {
+            std::ptr::null()
+        },
         lpFile: file.as_ptr(),
         lpParameters: args.as_ptr(),
         lpDirectory: folder.as_ptr(),
@@ -1322,16 +1329,23 @@ mod run_shown_tests {
 
     #[test]
     fn waits_for_the_program_and_gives_its_code() {
-        let gone = run_shown(r"C:\no such folder\un.exe", "/S");
+        let gone = run_shown(r"C:\no such folder\un.exe", "/S", false);
         assert_eq!(gone, Err(RunError::NotFound));
         // `where` without an argument it knows ends with an error code.
-        assert_eq!(run_shown("where.exe", "/Q where.exe"), Ok(Some(0)));
-        assert_eq!(run_shown("where.exe", "/Q no-such-name-1"), Ok(Some(1)));
+        assert_eq!(run_shown("where.exe", "/Q where.exe", false), Ok(Some(0)));
+        assert_eq!(
+            run_shown("where.exe", "/Q no-such-name-1", false),
+            Ok(Some(1))
+        );
     }
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn run_shown(_: &str, _: &str) -> Result<Option<i32>, telepad_domain::programs::RunError> {
+pub fn run_shown(
+    _: &str,
+    _: &str,
+    _: bool,
+) -> Result<Option<i32>, telepad_domain::programs::RunError> {
     Err(telepad_domain::programs::RunError::Other(
         "only on Windows".into(),
     ))

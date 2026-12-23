@@ -1,6 +1,8 @@
 //! What the user changes on this computer from My Computer (#332): starting
 //! a program's own uninstaller. Every change is asked first and logged.
 
+pub mod features;
+
 use std::time::{Duration, Instant};
 
 use telepad_domain::history::{self, Outcome};
@@ -46,6 +48,8 @@ pub struct LocalWork {
     /// When the programs were last read on their own: an older read of the
     /// whole computer does not bring them back.
     pub apps_read: Option<Instant>,
+    /// Windows features (#333).
+    pub features: features::FeatureWork,
 }
 
 impl LocalWork {
@@ -90,6 +94,8 @@ pub enum LcMsg {
         result: Result<Option<i32>, RunError>,
     },
     Apps(Result<Vec<App>, String>),
+    /// Windows features (#333).
+    Feature(features::FtMsg),
 }
 
 #[derive(Debug, Clone)]
@@ -104,6 +110,8 @@ pub enum LcEffect {
     /// → [`LcMsg::Apps`].
     ReadApps,
     Log(Box<history::Entry>),
+    /// Windows features (#333).
+    Feature(features::FtEffect),
 }
 
 fn log(r: &Removal, outcome: Outcome, error: String) -> LcEffect {
@@ -126,6 +134,7 @@ pub fn update(
 ) -> Vec<LcEffect> {
     let mut fx = Vec::new();
     match msg {
+        LcMsg::Feature(f) => return features::update(m, f, now, say),
         LcMsg::Uninstall(key) => {
             let apps = m.local.report.as_ref().and_then(|r| r.apps.as_ref());
             let app = apps.and_then(|a| a.iter().find(|a| a.key == key)).cloned();
