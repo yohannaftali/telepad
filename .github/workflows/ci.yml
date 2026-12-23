@@ -4,12 +4,26 @@ on:
   push:
     branches: [main]
   pull_request:
+  # New advisories appear without a commit.
+  schedule:
+    - cron: "17 5 * * 1"
 
 permissions:
   contents: read
 
 jobs:
+  # Known flaws in the libraries (#312); what is ignored and why: .cargo/audit.toml.
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo install cargo-audit --version 0.23.0 --locked
+      - run: cargo audit --deny unmaintained --deny unsound
+
   check:
+    if: github.event_name != 'schedule'
     strategy:
       fail-fast: false
       matrix:
@@ -60,6 +74,7 @@ jobs:
   # Database browser (#52–#54) against real servers: the driver code, row edits,
   # rollback, Read-only, cancel and structure changes (tests in db::client::live).
   db-live:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     services:
       mariadb:
@@ -90,6 +105,7 @@ jobs:
   # File window (#62–#64) against a real SSH server with and without SFTP
   # (tests/sshd image, made-up files), including rsync on the Linux runner.
   files-live:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5

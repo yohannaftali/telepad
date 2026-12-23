@@ -22,6 +22,12 @@ it helps), keep it in the crate that needs it (never a GUI library outside `tele
 library at all in `telepad-app`, only ones that compute in `telepad-domain`: its
 `tests/boundary.rs` lists them), and add an entry here in the same PR.
 
+**Known flaws:** CI runs `cargo audit` on every pull request and once a week and fails on a
+published advisory, or on a library that is unmaintained or unsound. Update the library first
+(`cargo update -p <crate>`); only when no fixed version can be used, add the advisory to
+[`.cargo/audit.toml`](../.cargo/audit.toml) with the reason it does not matter here. Run it
+yourself with `cargo audit --deny unmaintained --deny unsound`.
+
 **Contents:** [Overview](#overview) · [GUI](#gui) · [Storage and data](#storage-and-data) ·
 [Network, TLS and updates](#network-tls-and-updates) · [Databases](#databases) ·
 [Files and exports](#files-and-exports) · [Keys and cryptography](#keys-and-cryptography) ·

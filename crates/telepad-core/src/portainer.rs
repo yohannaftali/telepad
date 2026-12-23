@@ -669,6 +669,25 @@ mod tests {
         std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
     }
 
+    /// An answer nested without end is an error (#312). A parser that follows it
+    /// runs out of stack, which ends the whole program, not only this test.
+    #[test]
+    fn endless_nesting_is_refused() {
+        let mut v = "1".to_string();
+        for _ in 0..400 {
+            let text = format!("{}{v}{}", "[".repeat(120), "]".repeat(120))
+                .replace('\\', "\\u005c")
+                .replace('"', "\\u0022");
+            v = format!(r#"{{"$serde_json::private::RawValue":"{text}"}}"#);
+        }
+        for body in [v, "[".repeat(1_000_000)] {
+            assert!(parse_status(body.as_bytes()).is_err());
+            assert!(parse_stacks(body.as_bytes()).is_err());
+            let lines = ["info=active|true|c|n".to_string(), format!("node={body}")];
+            assert!(crate::cluster::parse_swarm(&lines).is_some());
+        }
+    }
+
     #[test]
     fn parses_status_endpoints_and_stacks() {
         assert_eq!(parse_status(&fixture("status.json")).unwrap(), "2.21.4");
