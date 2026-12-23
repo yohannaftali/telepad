@@ -2,6 +2,9 @@
 
 Newest first.
 
+## [2026-12-23] — #327 tested, merged (#329) and closed
+- Checks and builds green on Windows, macOS and Linux; what was tried by hand is in the issue
+
 ## [2026-12-23] — feat(editor): formulas in the Markdown preview, LaTeX colours and a simplified LaTeX preview (#328)
 - Formulas are drawn by `latex-rust` 3.0.3 (pure Rust, STIX Two Math built in) on background threads; mistakes stay as source with the reason; prices stay text.
 - `.tex` / `.sty` / `.cls` / `.bib` have colours; `.tex` has Code, Preview and Side by side. Nothing is run, no file named in the text is opened.
