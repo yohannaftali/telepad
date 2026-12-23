@@ -793,7 +793,7 @@ pub struct ShelfItem {
     pub is_dir: bool,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct FileSession {
     pub id: FmId,
     pub host: HostEntry,
@@ -881,6 +881,52 @@ pub struct SyncView {
 }
 
 impl FileSession {
+    /// A window on `host`, not connected yet.
+    pub fn new(host: HostEntry) -> Self {
+        Self {
+            id: Default::default(),
+            host,
+            status: Default::default(),
+            mode: Default::default(),
+            error: Default::default(),
+            local: Default::default(),
+            remote: Default::default(),
+            remote_home: Default::default(),
+            local_home: Default::default(),
+            transfers: Default::default(),
+            ask: Default::default(),
+            rsync: Default::default(),
+            dialog: Default::default(),
+            op_errors: Default::default(),
+            editor: Default::default(),
+            pending_edit: Default::default(),
+            background: Default::default(),
+            start_paths: Default::default(),
+            open_paths: Default::default(),
+            notice: Default::default(),
+            history: Default::default(),
+            opts: Default::default(),
+            sync: Default::default(),
+            undo: Default::default(),
+            redo: Default::default(),
+            undoing: Default::default(),
+            next_transfer: Default::default(),
+            tabs: Default::default(),
+            shown: Default::default(),
+            next_tab: Default::default(),
+            listing: Default::default(),
+            search: Default::default(),
+            thumbs: Default::default(),
+            usage: Default::default(),
+            extraction: Default::default(),
+            next_usage: Default::default(),
+            next_search: Default::default(),
+            preview: Default::default(),
+            next_preview: Default::default(),
+            saved_tabs: Default::default(),
+        }
+    }
+
     pub fn pane(&self, side: Side) -> &Pane {
         match side {
             Side::Local => &self.local,
@@ -2625,9 +2671,8 @@ pub fn update(
         let id = *next_id;
         sessions.push(FileSession {
             id,
-            host: host.clone(),
             pending_edit: Some(rel),
-            ..Default::default()
+            ..FileSession::new(host.clone())
         });
         drafts.insert(id, FileDraft::default());
         fx.push(FmEffect::LoadHistory {
@@ -2669,11 +2714,10 @@ pub fn update(
         let id = *next_id;
         sessions.push(FileSession {
             id,
-            host: host.clone(),
             start_paths: folders,
             saved_tabs: tabs,
             open_paths: edit,
-            ..Default::default()
+            ..FileSession::new(host.clone())
         });
         drafts.insert(id, FileDraft::default());
         fx.push(FmEffect::LoadHistory {
@@ -2695,8 +2739,7 @@ pub fn update(
         let id = *next_id;
         sessions.push(FileSession {
             id,
-            host: host.clone(),
-            ..Default::default()
+            ..FileSession::new(host.clone())
         });
         drafts.insert(id, FileDraft::default());
         fx.push(FmEffect::LoadHistory {

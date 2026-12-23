@@ -51,7 +51,7 @@ home folder are parameters. `tests/boundary.rs` checks this for it and for `tele
 
 | Path | Role |
 |---|---|
-| `src/alias.rs` | `Alias` (#302): a host's name, made only from safe text (`parse()` / `TryFrom` → `BadAlias`); `Alias::this_computer()` = `LOCAL_ALIAS`, the one name text cannot give. `HostEntry::alias` is one; `Inventory::refused` names the hosts of an import that have none, `Store::checked_hosts` the database rows |
+| `src/alias.rs` | `Alias` (#302): a host's name, made only from safe text (`parse()` / `TryFrom` → `BadAlias`); `Alias::this_computer()` = `LOCAL_ALIAS`, the one name text cannot give. `HostEntry::alias` is one; `Inventory::refused` names the hosts of an import that have none, `Store::checked_hosts` the database rows, `ImportSummary::removed` what a Replace deletes, those rows included (#318). `HostEntry` has no `Default`: `new(Alias)` or `local()` |
 | `src/config.rs`, `src/config_bundle.rs`, `src/hostsync.rs`, `src/store.rs`, `src/prefs.rs`, `src/strategy.rs`, `src/history.rs` | The inventory, settings, workspaces, strategy and log entries as values; parsing / rendering an ssh config; checks and previews |
 | `src/collector.rs`, `src/parse.rs`, `src/cluster.rs`, `src/login_log.rs`, `src/local.rs` | What a read covers (`Scope`), why it failed (`ReadError`), and the parsers of the script's sections (`parse_report` takes the reader of Swarm's JSON lines as a parameter) |
 | `src/macos.rs` | A Mac's system facts (#306): `apply` reads `===MACOS===` (only on Darwin, printed in the daily part: `sw_vers`, processor, cores by kind `CoreKind`; and in the live part: boot time, load, `vm_stat` memory, swap, `top` CPU use) into the fields the `/proc` sections leave empty; `HostReport::cpu_text`; CI's macOS job reads the runner |

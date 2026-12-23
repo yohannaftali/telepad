@@ -212,6 +212,13 @@ fn pending(p: &P<'_>, x: &Pending, busy: bool) -> Div {
     } else {
         f.child(p.note("Nothing changes."))
     };
+    let unnamed = &p.m.config.unnamed;
+    if x.mode == ImportMode::Replace && !unnamed.is_empty() {
+        f = f.child(p.danger(format!(
+            "Hosts removed because Telepad cannot use their name: {}",
+            crate::host_editor::name_list(unnamed)
+        )));
+    }
     let act = if x.areas.iter().any(|a| a.removed > 0) {
         Act::Danger
     } else {

@@ -112,8 +112,8 @@ pub struct Model {
     /// info read): shown on the Authorized keys page.
     pub telepad_key: std::collections::BTreeMap<String, String>,
     /// My Computer (#129): this computer's report, read without SSH while
-    /// its page is open. `entry` is [`HostEntry::local`].
-    pub local: HostState,
+    /// its page is open.
+    pub local: LocalHost,
     /// When My Computer's slow facts were last read (#211: Windows Update,
     /// installed programs; at the Update Strategy's slow interval).
     pub local_slow: Option<Instant>,
@@ -491,7 +491,7 @@ pub enum OverviewPage {
     Docker,
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Clone)]
 pub struct HostState {
     pub entry: HostEntry,
     pub report: Option<HostReport>,
@@ -530,11 +530,53 @@ pub struct HostState {
     pub cert_flag: Option<crate::table::Flag>,
 }
 
+/// The [`HostState`] of My Computer (#129): the only one that exists without
+/// a host, its entry is [`HostEntry::local`].
+#[derive(Debug, Clone)]
+pub struct LocalHost(HostState);
+
+impl Default for LocalHost {
+    fn default() -> Self {
+        Self(HostState::new(HostEntry::local()))
+    }
+}
+
+impl std::ops::Deref for LocalHost {
+    type Target = HostState;
+    fn deref(&self) -> &HostState {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for LocalHost {
+    fn deref_mut(&mut self) -> &mut HostState {
+        &mut self.0
+    }
+}
+
 impl HostState {
+    /// Nothing read yet.
     pub fn new(entry: HostEntry) -> Self {
         Self {
             entry,
-            ..Default::default()
+            report: Default::default(),
+            error: Default::default(),
+            loading: Default::default(),
+            updated: Default::default(),
+            elapsed: Default::default(),
+            static_at: Default::default(),
+            slow_at: Default::default(),
+            known: Default::default(),
+            ping: Default::default(),
+            ping_at: Default::default(),
+            ping_replied: Default::default(),
+            ping_misses: Default::default(),
+            port_open: Default::default(),
+            no_ping: Default::default(),
+            ssh_fails: Default::default(),
+            ssh_at: Default::default(),
+            security_flag: Default::default(),
+            cert_flag: Default::default(),
         }
     }
 

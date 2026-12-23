@@ -858,8 +858,7 @@ mod tests {
         let mut s = SshSettings::new(PathBuf::from("cfg"));
         s.fallback_identity = Some(PathBuf::from("key"));
         let mut h = HostEntry {
-            alias: "nas01".parse().unwrap(),
-            ..Default::default()
+            ..HostEntry::new("nas01".parse().unwrap())
         };
         let a = s.args(&h, true);
         assert_eq!(a.last().unwrap(), "nas01");

@@ -51,12 +51,14 @@ pub enum ImportMode {
     Replace,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ImportSummary {
     pub added: usize,
     pub updated: usize,
     pub unchanged: usize,
-    pub removed: usize,
+    /// Names of the hosts a Replace deletes, rows whose name is no alias
+    /// included (#318).
+    pub removed: Vec<String>,
 }
 
 /// Colour theme: follow the OS, or always light / dark.

@@ -996,7 +996,7 @@ pub fn update(state: &mut State, msg: Msg, now: Instant) -> Vec<Effect> {
                         s.added,
                         s.updated,
                         s.unchanged,
-                        s.removed
+                        s.removed.len()
                     ),
                 );
             }
@@ -2869,6 +2869,25 @@ fn config_now(m: &Model) -> Option<telepad_domain::config_bundle::TelepadConfig>
     Some(c)
 }
 
+/// What applying `new` does. Replace also deletes the hosts whose name is no
+/// alias: they are in the database, not in the document (#318).
+fn config_areas(
+    m: &Model,
+    new: &telepad_domain::config_bundle::TelepadConfig,
+    mode: telepad_domain::store::ImportMode,
+) -> Vec<telepad_domain::config_bundle::AreaChange> {
+    let Some(cur) = config_now(m) else {
+        return Vec::new();
+    };
+    let mut areas = telepad_domain::config_bundle::preview(&cur, new, mode);
+    if mode == telepad_domain::store::ImportMode::Replace
+        && let Some(h) = areas.iter_mut().find(|a| a.area == "Hosts")
+    {
+        h.removed += m.config.unnamed.len();
+    }
+    areas
+}
+
 fn config_pending(
     m: &mut Model,
     source: crate::config::Source,
@@ -2877,9 +2896,7 @@ fn config_pending(
     history: Vec<telepad_domain::history::Entry>,
     mode: telepad_domain::store::ImportMode,
 ) {
-    let areas = config_now(m)
-        .map(|cur| telepad_domain::config_bundle::preview(&cur, &config, mode))
-        .unwrap_or_default();
+    let areas = config_areas(m, &config, mode);
     m.config.error = None;
     m.config.pending = Some(crate::config::Pending {
         source,
@@ -2923,7 +2940,9 @@ fn config_msg(state: &mut State, msg: crate::config::CfgMsg, now: Instant) -> Ve
                     files,
                     config: c,
                     json,
+                    unnamed,
                 } = *b;
+                m.config.unnamed = unnamed;
                 m.config.loading = false;
                 m.config.files = files;
                 d.config.json = json;
@@ -3029,12 +3048,10 @@ fn config_msg(state: &mut State, msg: crate::config::CfgMsg, now: Instant) -> Ve
                 m.config.error = Some(e);
             }
             CfgMsg::Mode(mode) => {
-                let cur = config_now(m);
-                if let Some(p) = &mut m.config.pending {
+                if let Some(mut p) = m.config.pending.take() {
                     p.mode = mode;
-                    if let Some(cur) = &cur {
-                        p.areas = cb::preview(cur, &p.config, mode);
-                    }
+                    p.areas = config_areas(m, &p.config, mode);
+                    m.config.pending = Some(p);
                 }
             }
             CfgMsg::CancelPending => m.config.pending = None,

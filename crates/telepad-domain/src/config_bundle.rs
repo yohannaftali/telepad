@@ -588,11 +588,10 @@ mod tests {
 
     fn host(alias: &str, ip: &str) -> HostEntry {
         HostEntry {
-            alias: alias.parse().unwrap(),
             hostname: ip.into(),
             user: "admin".into(),
             port: 22,
-            ..Default::default()
+            ..HostEntry::new(alias.parse().unwrap())
         }
     }
 
