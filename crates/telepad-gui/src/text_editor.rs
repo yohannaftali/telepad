@@ -821,7 +821,7 @@ impl Ed {
                 // The wheel says which half is in use, even if the mouse did
                 // not move since the last key.
                 let ed = me.clone();
-                window.on_mouse_event(move |e: &ScrollWheelEvent, phase, _, cx| {
+                window.on_mouse_event(move |e: &ScrollEvent, phase, _, cx| {
                     if phase.capture() {
                         let on = here.contains(&e.position);
                         let _ = ed.update(cx, |ed, _| ed.on_sheet = on);
