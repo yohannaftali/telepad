@@ -57,6 +57,7 @@ yourself with `cargo audit --deny unmaintained --deny unsound`.
 | [tar](#tar) | core | tar / tar.gz archives in the file window (#258) |
 | [flate2](#flate2) | core | gzip of SQL / CSV exports and database dumps; reading `.gz` files (#244) |
 | [sha2](#sha2) | domain, core | SHA-256 of downloads, key fingerprints, certificate pins, file checksums |
+| [minisign-verify](#minisign-verify) | domain | the signature of a release before it is installed (#316) |
 | [notify-rust](#notify-rust) | core | the notification at the end of a long copy (#256) |
 | [md-5](#md-5) | core | MD5 of a file in the file window's Properties |
 | [rustls](#rustls) | core | TLS to Portainer with a pinned certificate |
@@ -293,7 +294,7 @@ device exists; same version as GPUI's, so nothing is added to the build.
   where a running `.exe` cannot simply be overwritten.
 - **Who:** `telepad-core`.
 - **Where:** `update.rs`.
-- **When:** after the user clicks Install in the update window and the SHA-256 check passed.
+- **When:** after the user clicks Install in the update window and the signature and SHA-256 checks passed.
 - **Why:** doing this correctly on Windows (rename-then-replace, cleanup on next start) is
   fiddly; this crate is the standard solution.
 - **How:** `install_executables` replaces `telepad-check` next to the running exe first, then
@@ -357,7 +358,19 @@ device exists; same version as GPUI's, so nothing is added to the build.
   connection.
 - **Why:** audited, pure Rust, no OpenSSL.
 - **How:** `Sha256::digest(bytes)`; the update aborts before anything is replaced if the hash
-  differs from the release's `.sha256` file.
+  differs from the release's signed list.
+
+### minisign-verify
+
+- **What:** checks minisign signatures (Ed25519); it cannot make them.
+- **Who:** `telepad-domain`.
+- **Where:** `release_sign.rs`; the public keys are in `src/keys/`.
+- **When:** every update install, before the download.
+- **Why:** small, no dependencies of its own, by the author of minisign, and the signatures can be checked
+  by hand with the usual `minisign` program. Releases are signed with `rsign2`, a tool on the
+  maintainer's computer that is not part of Telepad.
+- **How:** `PublicKey::decode`, `Signature::decode`, `verify(list, signature, false)` (`false`: no
+  old-style signatures). Its `from_file` is not used: the domain opens no files.
 
 ### notify-rust
 

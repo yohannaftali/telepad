@@ -28,6 +28,7 @@ pub mod parse;
 pub mod portainer;
 pub mod prefs;
 pub mod rdp;
+pub mod release_sign;
 pub mod seclog;
 pub mod secret;
 pub mod security;

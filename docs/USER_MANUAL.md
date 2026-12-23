@@ -2827,17 +2827,27 @@ tried again after 30 minutes and the reason shows in **Software update…**.
 1. When a newer version exists, the top bar shows **Update X available**.
 2. Click it (or **☰ → Software update…**) to see the version and a link to the
    release notes.
-3. **Update now** downloads the zip for your platform, verifies it against the release's
-   `.sha256` and replaces `telepad.exe` and `telepad-check.exe`. If anything fails,
-   nothing is replaced.
+3. **Update now** checks the release's signature, downloads the zip for your platform, compares it
+   with the signed list of checksums and replaces `telepad.exe` and `telepad-check.exe`. If
+   anything fails, nothing is replaced.
 4. **Restart now** (or **Restart for X** in the top bar) starts the new version.
 
 **Later** hides the button until the next start; **Check now** checks immediately.
 Your `telepad.db`, `config` and `.env` are never touched. Under **Update source** you
 can turn the checks off or point them at a fork's repository.
 
+If the update is refused, the window says why:
+
+| Message | Meaning |
+|---|---|
+| `this release is not signed` | The release has no signature (yet). Try again later, or ask the maintainer. |
+| `signed with a key this Telepad does not know` | The release comes from somebody else (a fork signs with its own key), or the keys changed since your version: download the new version by hand from the release page. |
+| `signature does not match its files` | The files were changed after they were signed. Do not install them; report it as described in `SECURITY.md`. |
+| `signed list does not name …` | The signature belongs to another version. |
+| `download corrupted` | The download differs from the signed checksum; try again. |
+
 **Install automatically** (under **Update source**, off by default) skips steps 1–3:
-when a check finds a newer version, Telepad downloads it, verifies the `.sha256` and
+when a check finds a newer version, Telepad checks the signature, downloads it and
 installs it in the background. Nothing restarts by itself: the top bar shows
 **Restart for X**, or the new version starts the next time you open Telepad. **Later**
 also pauses automatic installs until the next start.

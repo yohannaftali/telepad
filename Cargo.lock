@@ -5427,6 +5427,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
 
 [[package]]
+name = "minisign-verify"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "beec7eed7f5c4e28fcd0d431e33deda1cc005573e05cf652d00039e7a8877075"
+
+[[package]]
 name = "miniz_oxide"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9102,14 +9108,14 @@ dependencies = [
 
 [[package]]
 name = "telepad-app"
-version = "0.11.2"
+version = "0.11.3"
 dependencies = [
  "telepad-domain",
 ]
 
 [[package]]
 name = "telepad-check"
-version = "0.11.2"
+version = "0.11.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -9118,7 +9124,7 @@ dependencies = [
 
 [[package]]
 name = "telepad-core"
-version = "0.11.2"
+version = "0.11.3"
 dependencies = [
  "aes 0.8.4",
  "argon2",
@@ -9174,9 +9180,10 @@ dependencies = [
 
 [[package]]
 name = "telepad-domain"
-version = "0.11.2"
+version = "0.11.3"
 dependencies = [
  "encoding_rs",
+ "minisign-verify",
  "regex",
  "semver",
  "serde",
@@ -9188,7 +9195,7 @@ dependencies = [
 
 [[package]]
 name = "telepad-gui"
-version = "0.11.2"
+version = "0.11.3"
 dependencies = [
  "async-channel",
  "gpui-kit",
@@ -9204,7 +9211,7 @@ dependencies = [
 
 [[package]]
 name = "telepad-runtime"
-version = "0.11.2"
+version = "0.11.3"
 dependencies = [
  "arboard",
  "rfd",

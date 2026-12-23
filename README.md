@@ -136,7 +136,8 @@ use **Host Management → Import → From ~/.ssh/config**.
 1. Download `telepad-<version>-windows-x86_64.zip` from
    [Releases](https://github.com/yohannaftali/telepad/releases). Optionally compare it
    with the `.sha256` file next to it:
-   `Get-FileHash telepad-*.zip -Algorithm SHA256`.
+   `Get-FileHash telepad-*.zip -Algorithm SHA256`. Releases are signed; how to check the
+   signature by hand is in [SECURITY.md](SECURITY.md).
 2. Unzip it anywhere you can write to, for example `C:\Tools\telepad\`.
 3. Run `telepad.exe`.
 

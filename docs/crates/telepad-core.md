@@ -94,7 +94,7 @@ outside libraries: [DEPENDENCIES.md](../DEPENDENCIES.md)
 | Module | What it does |
 |---|---|
 | `local_keys.rs` | My keys: scan `~/.ssh`, detect and load many private key formats (OpenSSH, PuTTY PPK v2 / v3, PKCS#1 / #8, SEC1, PKCS#12, JWK, OpenPGP), convert, generate with `ssh-keygen` |
-| `update.rs` | Self-update from GitHub releases: check, download, SHA-256 verify, replace both executables, relaunch |
+| `update.rs` | Self-update from GitHub releases: check, signature (`telepad_domain::release_sign`, #316), download, SHA-256 verify, replace both executables, relaunch |
 | `platform.rs` | ssh binary lookup, hidden console, open terminal / RDP / URL / folder, ping, owner-only file permissions, Windows Credential Manager |
 
 ## How the other crates use it
