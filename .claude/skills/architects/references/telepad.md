@@ -20,7 +20,8 @@ Allowed dependencies: `telepad-gui -> telepad-runtime -> telepad-app -> telepad-
 
 - Views change `Drafts` (UI-only state: form text, filters, selection) through `P::edit`; the model changes
   only in `update()`.
-- Native file dialogs (`rfd`) are the one blocking call allowed on the UI thread.
+- Native file dialogs (`rfd`) open only through `Runtime::pick` (#337); nothing blocks the UI thread. A blocking
+  `rfd::FileDialog` is a finding (it ends Telepad on Windows; `clippy.toml` refuses it).
 - Nothing changes a remote host except the confirmed actions listed in AGENTS.md Conventions (terminal
   actions after Enter, typed `add` / `revoke`, SQL after preview, file operations on a user action,
   Portainer API changes from a button).

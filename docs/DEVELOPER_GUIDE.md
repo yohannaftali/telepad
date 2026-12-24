@@ -80,8 +80,8 @@ flowchart LR
   the next `Msg` at once (`Runtime::run` → `Option<Msg>`); slow ones go to
   `Runtime::background`, a thread that sends its `Msg` back over a channel and asks the
   window to repaint (`Window::repaint`). `Runtime::frame` drains the channel at the start of every frame. The UI thread
-  never waits on ssh or the network (the only blocking call allowed is a native file
-  dialog, opened by the runtime).
+  never waits on ssh, the network or a native file dialog (`Runtime::pick`, see
+  [File dialogs](crates/telepad-runtime.md#file-dialogs)).
 
 The loop itself is short (`crates/telepad-gui/src/app.rs` and `telepad-runtime`):
 

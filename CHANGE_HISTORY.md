@@ -2,6 +2,12 @@
 
 Newest first.
 
+## [2026-12-24] — fix(runtime): file dialogs no longer close Telepad (#337)
+- On Windows Telepad ended a few seconds after a file dialog opened: the dialog ran inside `dispatch`, its message loop ran the one-second clock, which borrowed the app a second time
+- All 20 dialogs go through `Runtime::pick` (new `dialog.rs`): the window opens them when nothing is borrowed, owned by the Telepad window; the choice comes back in `frame`, files are read and written on a thread. One dialog at a time. `clippy.toml` refuses the blocking `rfd::FileDialog`; the rule in `AGENTS.md` changed with it
+- Direct dependency `raw-window-handle` in telepad-runtime (it was in the build already)
+- Verified: 4 new runtime tests; by hand on Windows 11 with throwaway data: Export all… held open 62 s, clicked twice, cancelled, saved with and without history; Import… and Folder… held 11 s; hosts exported; Telepad closed with a dialog open. Not verified: dialogs on macOS and Linux by hand, the other dialogs one by one
+
 ## [2026-12-24] — fix(runtime): Telepad closes by itself while a file dialog is open (Config, Export all…)
 - Issue #337 created on GitHub
 - Scope: telepad-runtime (native file dialogs), telepad-gui (core)

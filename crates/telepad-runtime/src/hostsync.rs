@@ -6,6 +6,7 @@ use telepad_app::Msg;
 use telepad_app::hostsync::{HsEffect, HsMsg};
 
 use crate::Runtime;
+use crate::dialog::Pick;
 
 impl Runtime {
     pub(crate) fn run_hostsync(&mut self, e: HsEffect) -> Option<Msg> {
@@ -30,21 +31,19 @@ impl Runtime {
                 })
             }
             HsEffect::Pick { folder } => {
-                let mut dialog = rfd::FileDialog::new().set_title(if folder {
+                let mut ask = rfd::AsyncFileDialog::new().set_title(if folder {
                     "Folder with an OpenSSH config file"
                 } else {
                     "OpenSSH config file"
                 });
                 let ssh = telepad_core::expand_home("~/.ssh");
                 if ssh.is_dir() {
-                    dialog = dialog.set_directory(ssh);
+                    ask = ask.set_directory(ssh);
                 }
-                let picked = if folder {
-                    dialog.pick_folder()
-                } else {
-                    dialog.pick_file()
-                }?;
-                msg(HsMsg::Picked(picked.display().to_string()))
+                let pick = if folder { Pick::Folder } else { Pick::File };
+                self.pick(pick, ask, move |_, path| {
+                    msg(HsMsg::Picked(path?.display().to_string()))
+                })
             }
             HsEffect::Apply {
                 path,

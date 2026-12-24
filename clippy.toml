@@ -1,0 +1,4 @@
+# A blocking dialog ends Telepad (#337): use `Runtime::pick`.
+disallowed-types = [
+    { path = "rfd::FileDialog", reason = "it blocks while the window's state is borrowed (#337); use Runtime::pick", allow-invalid = true },
+]

@@ -22,6 +22,7 @@ use telepad_core::files::sftp::SftpError;
 use telepad_core::history;
 
 use crate::Runtime;
+use crate::dialog::Pick;
 use crate::file_workers::{
     Extra, FileJob, FileWorker, FmOpOut, PreviewJob, PreviewWorker, ThumbWorker, archive_dir,
     archive_end, clipboard_paths, open_remote, preview_job, progress, restart, run_file_op,
@@ -41,7 +42,7 @@ impl Runtime {
                 self.history_send(HistCmd::Clear(history::Scope::Files(alias)))
             }
             FmEffect::ExportHistory(entries) => {
-                Self::history_export(&entries, "telepad-file-history.csv")
+                self.history_export(entries, "telepad-file-history.csv")
             }
             e @ (FmEffect::Preview { .. }
             | FmEffect::Search { .. }
@@ -59,11 +60,11 @@ impl Runtime {
             | FmEffect::Compress { .. }
             | FmEffect::ArchiveCancel(..)) => self.file_archive(e),
             FmEffect::PickFolder { id, side } => {
-                let dest = rfd::FileDialog::new()
-                    .set_title("Extract to")
-                    .pick_folder()
-                    .map(|p| p.display().to_string());
-                Some(fm(FmMsg::ArchivePicked { id, side, dest }))
+                let ask = rfd::AsyncFileDialog::new().set_title("Extract to");
+                self.pick(Pick::Folder, ask, move |_, path| {
+                    let dest = path.map(|p| p.display().to_string());
+                    Some(fm(FmMsg::ArchivePicked { id, side, dest }))
+                })
             }
             FmEffect::OpenFile(path) => telepad_core::platform::open_file(Path::new(&path))
                 .err()

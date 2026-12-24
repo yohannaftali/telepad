@@ -9253,6 +9253,7 @@ name = "telepad-runtime"
 version = "0.12.0"
 dependencies = [
  "arboard",
+ "raw-window-handle",
  "rfd",
  "telepad-app",
  "telepad-core",

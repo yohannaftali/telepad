@@ -5,7 +5,11 @@ use telepad_app::files::{FmMsg, Side};
 
 use super::*;
 
-struct NoWindow;
+/// No window; the file dialogs it was asked to open wait for the test.
+#[derive(Default)]
+struct NoWindow {
+    dialogs: Mutex<Vec<Dialog>>,
+}
 
 impl Window for NoWindow {
     fn repaint(&self) {}
@@ -13,6 +17,9 @@ impl Window for NoWindow {
         true
     }
     fn copy_text(&self, _: String) {}
+    fn open_dialog(&self, dialog: Dialog) {
+        self.dialogs.lock().unwrap().push(dialog);
+    }
     fn close(&self) {}
     fn pdf_fonts(&self) -> Vec<Arc<[u8]>> {
         vec![]
@@ -21,6 +28,7 @@ impl Window for NoWindow {
 
 /// The real runtime without a window, on throwaway files.
 struct Rig {
+    win: Arc<NoWindow>,
     rt: Runtime,
     st: State,
     dir: std::path::PathBuf,
@@ -39,8 +47,9 @@ impl Rig {
         std::fs::create_dir_all(&dir).unwrap();
         let p = |n: &str| Some(dir.join(n).display().to_string());
         let mut st = State::default();
+        let win = Arc::new(NoWindow::default());
         let rt = Runtime::start(
-            Arc::new(NoWindow),
+            win.clone(),
             &mut st,
             Some(config),
             p("t.db").as_deref(),
@@ -49,6 +58,7 @@ impl Rig {
             p("u.db").as_deref(),
         );
         Rig {
+            win,
             rt,
             st,
             dir,
@@ -759,4 +769,124 @@ fn live_file_windows_preview() {
     let dir = r.dir.clone();
     drop(r);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A runtime on throwaway files with an inventory of one made-up host.
+fn dialog_rig(name: &str) -> Rig {
+    let dir = std::env::temp_dir().join(format!("telepad-dlg-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let config = dir.join("config");
+    std::fs::write(&config, "Host demo-a\n  HostName 192.0.2.10\n").unwrap();
+    let rig = Rig::new(&config.display().to_string(), name);
+    let _ = std::fs::remove_dir_all(dir);
+    rig
+}
+
+impl Rig {
+    fn msg(&mut self, m: Msg) {
+        self.rt.dispatch(&mut self.st, m);
+    }
+
+    /// The one dialog the window was asked to open.
+    fn dialog(&self) -> Dialog {
+        let mut all = self.win.dialogs.lock().unwrap();
+        assert_eq!(all.len(), 1);
+        all.remove(0)
+    }
+
+    fn end(self) {
+        let dir = self.dir.clone();
+        drop(self);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// #337: `dispatch` only asks for the dialog; Telepad goes on while it is
+/// open, and the zip is written after the choice.
+#[test]
+fn export_goes_on_while_its_dialog_is_open() {
+    use telepad_app::config::CfgMsg;
+    let mut r = dialog_rig("export");
+    for history in [false, true] {
+        r.st.drafts.config.with_history = history;
+        r.msg(Msg::Config(CfgMsg::Export));
+        let dialog = r.dialog();
+        for _ in 0..3 {
+            r.rt.frame(&mut r.st);
+        }
+        assert!(r.st.model.config.busy.is_some());
+        // The button again: no second dialog.
+        r.msg(Msg::Config(CfgMsg::Export));
+        assert!(r.win.dialogs.lock().unwrap().is_empty());
+
+        let zip = r.dir.join(format!("all-{history}.zip"));
+        dialog.choose(Some(zip.clone()));
+        r.wait("the export", |s| s.model.config.busy.is_none());
+        assert_eq!(r.st.model.config.error, None);
+        let read = telepad_core::config_bundle::read_zip(&zip).unwrap();
+        assert_eq!(read.config.inventory.hosts.len(), 1);
+    }
+    r.end();
+}
+
+/// Cancel, and a dialog that never opened (no window any more), both give the
+/// button back.
+#[test]
+fn a_cancelled_or_lost_dialog_ends_the_export() {
+    use telepad_app::config::CfgMsg;
+    let mut r = dialog_rig("cancel");
+    for lost in [false, true] {
+        r.msg(Msg::Config(CfgMsg::Export));
+        let dialog = r.dialog();
+        if lost {
+            drop(dialog);
+        } else {
+            dialog.choose(None);
+        }
+        r.wait("the end", |s| s.model.config.busy.is_none());
+        assert_eq!(r.st.model.config.error, None);
+    }
+    r.end();
+}
+
+/// Another page asks while a dialog is open: it is told so, and the open
+/// dialog still answers its own page.
+#[test]
+fn one_dialog_at_a_time() {
+    use telepad_app::config::CfgMsg;
+    let mut r = dialog_rig("one");
+    r.msg(Msg::Export);
+    let first = r.dialog();
+    r.msg(Msg::Config(CfgMsg::PickImport));
+    assert!(r.win.dialogs.lock().unwrap().is_empty());
+    assert_eq!(r.st.model.config.busy, None);
+    r.rt.frame(&mut r.st);
+    let said = |s: &State, what: &str| {
+        s.model
+            .message
+            .as_ref()
+            .is_some_and(|(t, _)| t.contains(what))
+    };
+    assert!(said(&r.st, "still open"));
+
+    let out = r.dir.join("hosts.json");
+    first.choose(Some(out.clone()));
+    r.wait("the hosts", |s| said(s, "hosts.json"));
+    assert!(std::fs::read_to_string(out).unwrap().contains("demo-a"));
+    r.end();
+}
+
+/// The page that asked is gone when the answer comes: nothing happens.
+#[test]
+fn an_answer_for_a_closed_page_is_dropped() {
+    let mut r = dialog_rig("late");
+    r.msg(Msg::AddHost);
+    r.msg(Msg::EditorBrowseKey);
+    let dialog = r.dialog();
+    r.msg(Msg::EditorClose);
+    dialog.choose(Some(r.dir.join("id_demo")));
+    r.rt.frame(&mut r.st);
+    assert!(r.st.drafts.editor.is_none());
+    assert!(r.rt.picking.is_none());
+    r.end();
 }

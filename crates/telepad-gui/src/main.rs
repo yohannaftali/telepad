@@ -160,7 +160,7 @@ fn main() {
             ..Default::default()
         };
         let window = open_window(options, cx, move |w, cx| {
-            let core = core::Core::start(&args, cx);
+            let core = core::Core::start(&args, w.window_handle(), cx);
             w.on_next_frame(move |_, _| {
                 println!("first frame after {} ms", started.elapsed().as_millis());
             });

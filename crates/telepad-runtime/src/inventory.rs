@@ -1,5 +1,6 @@
 //! The inventory: hosts, sets, import and export.
 
+use super::config_page::export;
 use super::*;
 
 impl Runtime {
@@ -59,12 +60,15 @@ impl Runtime {
                 })
             }
             Effect::PickImportFile => {
-                let path = rfd::FileDialog::new()
+                let ask = rfd::AsyncFileDialog::new()
                     .set_title("Import hosts (OpenSSH config or JSON host list)")
                     .add_filter("All files", &["*"])
-                    .add_filter("JSON", &["json"])
-                    .pick_file()?;
-                Some(read_import(path))
+                    .add_filter("JSON", &["json"]);
+                self.pick(Pick::File, ask, |rt, path| {
+                    let path = path?;
+                    rt.background(Msg::Notice, move || read_import(path));
+                    None
+                })
             }
             Effect::Sets(e) => {
                 use telepad_app::sets::{StEffect, StMsg};
@@ -108,14 +112,23 @@ impl Runtime {
                 ))
             }
             Effect::PickExportFile => {
-                let ws = self.ws.as_ref()?;
-                let path = rfd::FileDialog::new()
+                let ask = rfd::AsyncFileDialog::new()
                     .set_title("Export hosts")
                     .set_file_name("telepad-hosts.json")
                     .add_filter("JSON (re-importable, keeps everything)", &["json"])
-                    .add_filter("OpenSSH config", &["config", "conf", "txt"])
-                    .save_file()?;
-                Some(Msg::Exported(export(ws, &path).map(|n| (n, path))))
+                    .add_filter("OpenSSH config", &["config", "conf", "txt"]);
+                self.pick(Pick::Save, ask, |rt, path| {
+                    let path = path?;
+                    let inv = match rt.with_store(|s| s.inventory()) {
+                        Ok(inv) => inv,
+                        Err(e) => return Some(Msg::Exported(Err(e))),
+                    };
+                    rt.background(
+                        |e| Msg::Exported(Err(e)),
+                        move || Msg::Exported(export(&inv, &path).map(|n| (n, path))),
+                    );
+                    None
+                })
             }
             Effect::PickKeyFile(current) => {
                 // Start where keys live: ~/.ssh is hidden on macOS/Linux, so a
@@ -126,11 +139,11 @@ impl Runtime {
                     .filter(|d| !current.as_os_str().is_empty() && d.is_dir())
                     .map(Path::to_path_buf)
                     .or_else(|| Some(telepad_core::expand_home("~/.ssh")).filter(|d| d.is_dir()));
-                let mut dialog = rfd::FileDialog::new().set_title("Private key");
+                let mut ask = rfd::AsyncFileDialog::new().set_title("Private key");
                 if let Some(dir) = start {
-                    dialog = dialog.set_directory(dir);
+                    ask = ask.set_directory(dir);
                 }
-                dialog.pick_file().map(Msg::KeyPicked)
+                self.pick(Pick::File, ask, |_, path| path.map(Msg::KeyPicked))
             }
             Effect::FindKeys => Some(Msg::KeysFound(telepad_core::find_ssh_keys())),
             other => {
