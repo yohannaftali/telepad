@@ -2,6 +2,11 @@
 
 Newest first.
 
+## [2026-12-24] — fix(runtime): Telepad closes by itself while a file dialog is open (Config, Export all…)
+- Issue #337 created on GitHub
+- Scope: telepad-runtime (native file dialogs), telepad-gui (core)
+- Labels: bug
+
 ## [2026-12-23] — release 0.12.0
 - Since 0.11.3: Markdown and LaTeX previews (#327, #328), uninstall a program (#332), Windows features (#333), new pages open maximized (#326), windows of this computer reopen without hosts (#331)
 - #326 and #331 tested and merged with PR #336
