@@ -18,6 +18,7 @@ use telepad_core::history;
 use telepad_core::store;
 
 use crate::Runtime;
+use crate::dialog::Pick;
 use crate::history_log::{HistCmd, HistReply};
 
 pub(crate) struct DbWorker {
@@ -389,7 +390,7 @@ impl Runtime {
             DbEffect::ClearLog { key } => {
                 self.history_send(HistCmd::Clear(history::Scope::Db(key)))
             }
-            DbEffect::ExportLog(entries) => Self::history_export(&entries, "telepad-sql-log.csv"),
+            DbEffect::ExportLog(entries) => self.history_export(entries, "telepad-sql-log.csv"),
             DbEffect::LoadProfile { id, target, host } => {
                 let key = target.key();
                 let profile = self

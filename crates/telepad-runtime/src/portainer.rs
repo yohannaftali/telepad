@@ -6,6 +6,7 @@ use telepad_app::Msg;
 use telepad_core::history;
 
 use crate::Runtime;
+use crate::dialog::Pick;
 use crate::history_log::HistCmd;
 use crate::vault;
 
@@ -99,30 +100,44 @@ impl Runtime {
                 None
             }
             PtEffect::PickEnvFile { editor } => {
-                // A native file dialog: the one blocking call allowed here.
-                let path = rfd::FileDialog::new()
+                let ask = rfd::AsyncFileDialog::new()
                     .set_title("Import variables from a .env file")
                     .add_filter("Environment files", &["env", "txt"])
-                    .add_filter("All files", &["*"])
-                    .pick_file()?;
-                let name = path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                let result = match std::fs::metadata(&path) {
-                    Ok(md) if md.len() > 1024 * 1024 => {
-                        Err("larger than 1 MiB: not a .env file?".to_string())
-                    }
-                    Ok(_) => std::fs::read(&path)
-                        .map(|b| String::from_utf8_lossy(&b).into_owned())
-                        .map_err(|e| e.to_string()),
-                    Err(e) => Err(e.to_string()),
-                };
-                Some(Msg::Portainer(PtMsg::VarsFile {
-                    editor,
-                    name,
-                    result,
-                }))
+                    .add_filter("All files", &["*"]);
+                self.pick(Pick::File, ask, move |rt, path| {
+                    let path = path?;
+                    let name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    let (failed, name2) = (name.clone(), name);
+                    rt.background(
+                        move |e| {
+                            Msg::Portainer(PtMsg::VarsFile {
+                                editor,
+                                name: failed,
+                                result: Err(e),
+                            })
+                        },
+                        move || {
+                            let result = match std::fs::metadata(&path) {
+                                Ok(md) if md.len() > 1024 * 1024 => {
+                                    Err("larger than 1 MiB: not a .env file?".to_string())
+                                }
+                                Ok(_) => std::fs::read(&path)
+                                    .map(|b| String::from_utf8_lossy(&b).into_owned())
+                                    .map_err(|e| e.to_string()),
+                                Err(e) => Err(e.to_string()),
+                            };
+                            Msg::Portainer(PtMsg::VarsFile {
+                                editor,
+                                name: name2,
+                                result,
+                            })
+                        },
+                    );
+                    None
+                })
             }
             PtEffect::Pin { name, fingerprint } => {
                 let ws = self.ws.as_mut()?;

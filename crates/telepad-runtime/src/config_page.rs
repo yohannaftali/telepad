@@ -5,23 +5,23 @@ use std::thread;
 
 use telepad_app::Msg;
 use telepad_app::config::Applied;
+use telepad_core::config;
 use telepad_core::config_bundle::{self, Paths, TelepadConfig};
 use telepad_core::history;
 use telepad_core::store;
-use telepad_core::{Workspace, config};
 
 use crate::Runtime;
+use crate::dialog::Pick;
 use crate::unix_now;
 
-pub(crate) fn export(ws: &Workspace, path: &Path) -> Result<usize, String> {
-    let inv = ws.store.inventory().map_err(|e| e.to_string())?;
+pub(crate) fn export(inv: &config::Inventory, path: &Path) -> Result<usize, String> {
     let json = path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("json"));
     let text = if json {
-        store::export_json(&inv).map_err(|e| e.to_string())?
+        store::export_json(inv).map_err(|e| e.to_string())?
     } else {
-        config::to_ssh_config(&inv)
+        config::to_ssh_config(inv)
     };
     std::fs::write(path, text).map_err(|e| e.to_string())?;
     Ok(inv.hosts.len())
@@ -93,60 +93,61 @@ impl Runtime {
                 paused,
                 history,
             } => {
-                let ws = self.ws.as_ref()?;
                 let now = unix_now();
-                let Some(path) = rfd::FileDialog::new()
+                let ask = rfd::AsyncFileDialog::new()
                     .set_title("Export all settings")
                     .set_file_name(cb::zip_name(now))
-                    .add_filter("Telepad config (zip)", &["zip"])
-                    .save_file()
-                else {
-                    return msg(CfgMsg::Exported(Ok(None)));
-                };
-                let c = match cb::collect(&ws.store, &paths, &workspaces, &strategy, &paused) {
-                    Ok(c) => c,
-                    Err(e) => return msg(CfgMsg::Exported(Err(e))),
-                };
-                // History can be large: read and zip off the UI thread.
-                let (tx, win) = (self.tx.clone(), self.win.clone());
-                self.spawn(
-                    |e| Msg::Config(CfgMsg::Exported(Err(e))),
-                    move || {
-                        let r = (|| {
-                            let h = if history {
-                                Some(
-                                    history::History::open(&paths.history, now)
-                                        .and_then(|h| h.all(cb::HISTORY_MAX))
-                                        .map_err(|e| e.to_string())?,
-                                )
-                            } else {
-                                None
+                    .add_filter("Telepad config (zip)", &["zip"]);
+                self.pick(Pick::Save, ask, move |rt, path| {
+                    let done = |r| Msg::Config(CfgMsg::Exported(r));
+                    let Some(path) = path else {
+                        return Some(done(Ok(None)));
+                    };
+                    let ws = rt.ws.as_ref()?;
+                    let c = match cb::collect(&ws.store, &paths, &workspaces, &strategy, &paused) {
+                        Ok(c) => c,
+                        Err(e) => return Some(done(Err(e))),
+                    };
+                    // History can be large: read and zip off the UI thread.
+                    rt.background(
+                        move |e| done(Err(e)),
+                        move || {
+                            let zip = || {
+                                let h = if history {
+                                    Some(
+                                        history::History::open(&paths.history, now)
+                                            .and_then(|h| h.all(cb::HISTORY_MAX))
+                                            .map_err(|e| e.to_string())?,
+                                    )
+                                } else {
+                                    None
+                                };
+                                cb::export_zip(&path, &paths, &c, h.as_deref(), now)?;
+                                Ok(Some(path.clone()))
                             };
-                            cb::export_zip(&path, &paths, &c, h.as_deref(), now)?;
-                            Ok(Some(path))
-                        })();
-                        let _ = tx.send(Msg::Config(CfgMsg::Exported(r)));
-                        win.repaint();
-                    },
-                );
-                None
+                            done(zip())
+                        },
+                    );
+                    None
+                })
             }
             CfgEffect::PickImport => {
-                let path = rfd::FileDialog::new()
+                let ask = rfd::AsyncFileDialog::new()
                     .set_title("Import settings (Telepad config zip)")
-                    .add_filter("Telepad config (zip)", &["zip"])
-                    .pick_file();
-                let Some(p) = path else {
-                    return msg(CfgMsg::ImportRead(Ok(None)));
-                };
-                self.background(
-                    |e| Msg::Config(CfgMsg::ImportRead(Err(e))),
-                    move || {
-                        let r = cb::read_zip(&p).map(|b| Some((p, Box::new(b))));
-                        Msg::Config(CfgMsg::ImportRead(r))
-                    },
-                );
-                None
+                    .add_filter("Telepad config (zip)", &["zip"]);
+                self.pick(Pick::File, ask, |rt, path| {
+                    let Some(p) = path else {
+                        return Some(Msg::Config(CfgMsg::ImportRead(Ok(None))));
+                    };
+                    rt.background(
+                        |e| Msg::Config(CfgMsg::ImportRead(Err(e))),
+                        move || {
+                            let r = cb::read_zip(&p).map(|b| Some((p, Box::new(b))));
+                            Msg::Config(CfgMsg::ImportRead(r))
+                        },
+                    );
+                    None
+                })
             }
             CfgEffect::Apply {
                 config,

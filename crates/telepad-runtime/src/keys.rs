@@ -9,10 +9,11 @@ use telepad_core::platform;
 
 use crate::Runtime;
 use crate::Window;
+use crate::dialog::Pick;
 
 impl Runtime {
     /// My keys tab (#101): scan, ssh-keygen and conversions run on a thread;
-    /// the save / open dialogs here (modal by nature).
+    /// so does what follows the save / open dialogs.
     pub(crate) fn run_mykeys(&mut self, e: telepad_app::mykeys::MkEffect) -> Option<Msg> {
         use telepad_app::mykeys::{MkEffect, MkMsg};
         use telepad_core::local_keys;
@@ -87,41 +88,46 @@ impl Runtime {
                 suggest,
                 user_id,
             } => {
-                let mut dialog =
-                    rfd::FileDialog::new().set_title(format!("Save as {}", target.label()));
+                let mut ask =
+                    rfd::AsyncFileDialog::new().set_title(format!("Save as {}", target.label()));
                 if let Some(dir) = suggest.parent().filter(|d| d.is_dir()) {
-                    dialog = dialog.set_directory(dir);
+                    ask = ask.set_directory(dir);
                 }
                 if let Some(name) = suggest.file_name() {
-                    dialog = dialog.set_file_name(name.to_string_lossy());
+                    ask = ask.set_file_name(name.to_string_lossy());
                 }
-                let Some(dest) = dialog.save_file() else {
-                    return Some(Msg::MyKeys(MkMsg::Converted(Err("Not saved".into()))));
-                };
-                let (tx, win) = (self.tx.clone(), self.win.clone());
-                self.spawn(
-                    |e| Msg::MyKeys(MkMsg::Converted(Err(e))),
-                    move || {
-                        let r = local_keys::convert_file(
-                            &source,
-                            pass_in.expose(),
-                            target,
-                            pass_out.expose(),
-                            &dest,
-                            &user_id,
-                        );
-                        send(tx, win, MkMsg::Converted(r));
-                    },
-                );
-                None
+                self.pick(Pick::Save, ask, move |rt, dest| {
+                    let Some(dest) = dest else {
+                        return Some(Msg::MyKeys(MkMsg::Converted(Err("Not saved".into()))));
+                    };
+                    rt.background(
+                        |e| Msg::MyKeys(MkMsg::Converted(Err(e))),
+                        move || {
+                            Msg::MyKeys(MkMsg::Converted(local_keys::convert_file(
+                                &source,
+                                pass_in.expose(),
+                                target,
+                                pass_out.expose(),
+                                &dest,
+                                &user_id,
+                            )))
+                        },
+                    );
+                    None
+                })
             }
             MkEffect::PickImport { dir } => {
-                let mut dialog = rfd::FileDialog::new().set_title("Import a key file");
+                let mut ask = rfd::AsyncFileDialog::new().set_title("Import a key file");
                 if dir.is_dir() {
-                    dialog = dialog.set_directory(&dir);
+                    ask = ask.set_directory(&dir);
                 }
-                let path = dialog.pick_file()?;
-                Some(Msg::MyKeys(MkMsg::Picked(Some(local_keys::inspect(&path)))))
+                self.pick(Pick::File, ask, |rt, path| {
+                    let path = path?;
+                    rt.background(Msg::Notice, move || {
+                        Msg::MyKeys(MkMsg::Picked(Some(local_keys::inspect(&path))))
+                    });
+                    None
+                })
             }
             MkEffect::CopyText(text) => {
                 if let Err(e) = arboard::Clipboard::new().and_then(|mut c| c.set_text(text)) {

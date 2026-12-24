@@ -40,7 +40,7 @@ telepad-gui ──► telepad-runtime ──► telepad-app ──► telepad-do
 | `crates/telepad-domain` | Values, rules and parsers of what hosts print (#302) | libraries that only compute; **no I/O, no JSON / TOML, no clock** (`tests/boundary.rs`) |
 | `crates/telepad-core` | The I/O of the domain: inventory database, ssh collection, files, databases, platform, self-update | `telepad-domain` + its own deps; **no GUI** |
 | `crates/telepad-app` | Model–View–Update: `State`, `Msg`, `Effect`, `update()` | `telepad-domain` only; **no GUI, no I/O** |
-| `crates/telepad-runtime` | Runs the effects, for any window (`trait Window`, #274) | domain, core, app, rfd, arboard; **no GUI toolkit** |
+| `crates/telepad-runtime` | Runs the effects, for any window (`trait Window`, #274) | domain, core, app, rfd, raw-window-handle, arboard; **no GUI toolkit** |
 | `crates/telepad-gui` | the GPUI window → binary `telepad` | core, app, runtime, gpui-kit |
 | `crates/telepad-check` | Headless CLI → binary `telepad-check` | core only |
 
@@ -153,7 +153,8 @@ everything that is JSON or TOML text (`src/json.rs`: values kept as JSON in a da
 | Path | Role |
 |---|---|
 | `src/vault.rs` | `Vault` (#299): the OS password store (database passwords, Portainer tokens, Remote Desktop passwords) behind a trait, `OsVault` the real one, called only from worker threads; tests use a fake |
-| `src/lib.rs` | `Window` (repaint, focused, copy_text, close, pdf_fonts: all it knows of the window), `Runtime` (start, `frame` (says whether the model may have changed, #296), `dispatch`, `run`: the quick effects and the way to the others), `background` / `spawn` (#315: first argument = the answer when the job panics) |
+| `src/lib.rs` | `Window` (repaint, focused, copy_text, open_dialog, close, pdf_fonts: all it knows of the window), `Runtime` (start, `frame` (says whether the model may have changed, #296), `dispatch`, `run`: the quick effects and the way to the others), `background` / `spawn` (#315: first argument = the answer when the job panics) |
+| `src/dialog.rs` | Native file dialogs (#337): `Runtime::pick` (kind, `rfd::AsyncFileDialog`, what follows the choice), `Dialog` (`over` its window, `open`), opened by the window through `Window::open_dialog`; the choice comes back in `frame`; a lost dialog counts as cancelled |
 | `src/files.rs` | File windows: `run_files` (listings, transfers, search, archives, editor files) |
 | `src/file_workers.rs` | Threads of a file window: browse worker (`FileJob`), thumbnails, previews, extra logins of a transfer, verify, disk use |
 | `src/db.rs` | Database windows: `DbWorker`, `run_db`, one job after the other (`db_job`), exports, dumps, SQL files |
@@ -342,7 +343,9 @@ in `update()` with a test → run the effect in `telepad-runtime` → draw/emit 
 - Host fields are validated (`HostEntry::validate`) before saving or importing: single-line values,
   safe alias, no `Host`/`Match`/`Include` as per-host options — the DB is rendered into an ssh config.
 - Schema changes: bump `SCHEMA_VERSION` in `store.rs` and migrate from the old `user_version`.
-- Native file dialogs (`rfd`) are the one allowed blocking call on the UI thread (modal by nature);
+- Native file dialogs (`rfd`) only through `Runtime::pick` (#337), one at a time, never the blocking `rfd::FileDialog`
+  (`clippy.toml` refuses it): a dialog runs its own message loop, so opened inside `dispatch`, while GPUI's app is
+  borrowed, it ends Telepad. The window opens it when nothing is borrowed; what follows the choice runs on a thread;
   they are opened by the runtime, never by a view.
 - Host values are passed to processes as separate arguments, never through a shell string.
 - SSH: `BatchMode=yes` (never prompts), `StrictHostKeyChecking=accept-new`
@@ -591,4 +594,4 @@ the updater sets the execute bit on `telepad-check` (`platform::make_executable`
 | #331 | fix(ui): windows of this computer do not reopen when the inventory has no hosts | closed | 2026-12-23 |
 | #332 | feat(local): uninstall a program from My Computer's Installed applications | closed | 2026-12-23 |
 | #333 | feat(local): Windows features on My Computer — see them and turn them on or off | closed | 2026-12-23 |
-| #337 | fix(runtime): Telepad closes by itself while a file dialog is open (Config, Export all…) | open | 2026-12-24 |
+| #337 | fix(runtime): Telepad closes by itself while a file dialog is open (Config, Export all…) | ready-for-review | 2026-12-24 |

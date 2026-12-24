@@ -11,6 +11,7 @@ use telepad_core::history;
 use telepad_core::store;
 
 use crate::Runtime;
+use crate::dialog::Pick;
 use crate::unix_now;
 
 /// Work for the `history.db` thread (#100).
@@ -95,18 +96,25 @@ impl Runtime {
     }
 
     /// Save history entries as CSV where the user says (native dialog).
-    pub(crate) fn history_export(entries: &[history::Entry], name: &str) -> Option<Msg> {
-        let path = rfd::FileDialog::new()
+    pub(crate) fn history_export(
+        &mut self,
+        entries: Vec<history::Entry>,
+        name: &str,
+    ) -> Option<Msg> {
+        let ask = rfd::AsyncFileDialog::new()
             .set_title("Export history")
             .set_file_name(name)
-            .add_filter("CSV", &["csv"])
-            .save_file()?;
-        Some(Msg::Notice(
-            match std::fs::write(&path, history::to_csv(entries)) {
-                Ok(()) => format!("{} entries written to {}", entries.len(), path.display()),
-                Err(e) => format!("Cannot write {}: {e}", path.display()),
-            },
-        ))
+            .add_filter("CSV", &["csv"]);
+        self.pick(Pick::Save, ask, |rt, path| {
+            let path = path?;
+            rt.background(Msg::Notice, move || {
+                Msg::Notice(match std::fs::write(&path, history::to_csv(&entries)) {
+                    Ok(()) => format!("{} entries written to {}", entries.len(), path.display()),
+                    Err(e) => format!("Cannot write {}: {e}", path.display()),
+                })
+            });
+            None
+        })
     }
 
     /// On exit: wait until the history thread wrote everything sent to it.

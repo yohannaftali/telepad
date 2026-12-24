@@ -18,6 +18,7 @@ const FRAME_GAP: Duration = Duration::from_millis(100);
 enum Ask {
     Frame,
     Copy(String),
+    Dialog(Box<telepad_runtime::Dialog>),
     Close,
 }
 
@@ -43,6 +44,10 @@ impl telepad_runtime::Window for GpuiWindow {
 
     fn copy_text(&self, text: String) {
         let _ = self.asks.try_send(Ask::Copy(text));
+    }
+
+    fn open_dialog(&self, dialog: telepad_runtime::Dialog) {
+        let _ = self.asks.try_send(Ask::Dialog(Box::new(dialog)));
     }
 
     fn close(&self) {
@@ -74,7 +79,8 @@ pub struct Core {
 }
 
 impl Core {
-    pub fn start(args: &Args, cx: &mut App) -> Entity<Self> {
+    /// `handle`: the window shown, which file dialogs belong to.
+    pub fn start(args: &Args, handle: AnyWindowHandle, cx: &mut App) -> Entity<Self> {
         let (asks, asked) = async_channel::unbounded();
         let waiting = Arc::new(AtomicBool::new(false));
         let focused = Arc::new(AtomicBool::new(false));
@@ -99,6 +105,19 @@ impl Core {
             // so a hundred hosts answering do not draw a hundred frames.
             cx.spawn(async move |this, cx| {
                 while let Ok(ask) = asked.recv().await {
+                    // Opened here, where the app is not borrowed (#337): the
+                    // dialog's own message loop may run any task of the app.
+                    // Without the window the dialog is dropped: cancelled.
+                    let ask = match ask {
+                        Ask::Dialog(dialog) => {
+                            if let Ok(dialog) = handle.update(cx, |_, w, _| dialog.over(w)) {
+                                let answered = dialog.open();
+                                cx.background_executor().spawn(answered).detach();
+                            }
+                            continue;
+                        }
+                        ask => ask,
+                    };
                     let frame = matches!(ask, Ask::Frame);
                     let ok = this.update(cx, |core, cx| match ask {
                         Ask::Frame => {
@@ -108,6 +127,7 @@ impl Core {
                         }
                         Ask::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
                         Ask::Close => cx.quit(),
+                        Ask::Dialog(_) => {}
                     });
                     if ok.is_err() {
                         break;

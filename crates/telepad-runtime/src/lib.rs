@@ -16,6 +16,7 @@ use std::time::Instant;
 
 mod config_page;
 mod db;
+mod dialog;
 mod file_workers;
 mod files;
 mod history_log;
@@ -40,8 +41,9 @@ use telepad_core::store;
 use telepad_core::update::{self, Updater, relaunch};
 use telepad_core::{Workspace, open_workspace, platform};
 
-use self::config_page::export;
 use self::db::{DbWorker, cancel, read_import};
+pub use self::dialog::Dialog;
+use self::dialog::{Pick, Then};
 use self::file_workers::{FileWorker, archive_dir};
 use self::history_log::HistCmd;
 use self::schedule::{StrategyCmd, ping_all};
@@ -57,6 +59,9 @@ pub trait Window: Send + Sync {
     /// The window is the one in front.
     fn focused(&self) -> bool;
     fn copy_text(&self, text: String);
+    /// Open a file dialog ([`Dialog::open`]) once this call and everything
+    /// around it has returned, never inside it (#337).
+    fn open_dialog(&self, dialog: Dialog);
     /// Close the window; Telepad ends (its new version has started).
     fn close(&self);
     /// Font files a PDF export embeds (#153), in fallback order: those the
@@ -96,6 +101,13 @@ pub struct Runtime {
     ran: u64,
     /// The OS password store, used only from worker threads (#299).
     vault: Arc<dyn vault::Vault>,
+    /// The open file dialog (#337): what follows its choice, and the way the
+    /// choice comes back.
+    picking: Option<Then>,
+    picked: (
+        Sender<Option<std::path::PathBuf>>,
+        Receiver<Option<std::path::PathBuf>>,
+    ),
 }
 
 fn unix_now() -> i64 {
@@ -135,6 +147,8 @@ impl Runtime {
             sec_cancel: Arc::new(Mutex::new(Default::default())),
             ran: 0,
             vault: Arc::new(vault::OsVault),
+            picking: None,
+            picked: mpsc::channel(),
         };
         match open_workspace(cli_config, cli_db) {
             Ok(ws) => {
@@ -205,7 +219,9 @@ impl Runtime {
             incoming.extend(rx.try_iter().map(Msg::Collected));
         }
         incoming.extend(self.rx.try_iter());
-        let arrived = !incoming.is_empty();
+        let (chosen, follows) = self.take_pick();
+        incoming.extend(follows);
+        let arrived = chosen || !incoming.is_empty();
         for msg in incoming {
             self.dispatch(state, msg);
         }
@@ -434,24 +450,26 @@ impl Runtime {
             Effect::ExportTable { data, format } => {
                 use telepad_core::table_export::{self as te};
                 let now = unix_now();
-                let path = rfd::FileDialog::new()
+                let ask = rfd::AsyncFileDialog::new()
                     .set_title(format!("Export {} as {}", data.title, format.title()))
                     .set_file_name(te::file_name(&data.title, now, format))
-                    .add_filter(format.title(), &[format.ext()])
-                    .save_file()?;
-                let fonts = self.win.pdf_fonts();
-                self.background(
-                    |e| Msg::Table(telepad_app::grid::TableMsg::Exported(Err(e))),
-                    move || {
-                        let generated = format!("Telepad · {} UTC", history::format_utc(now));
-                        let refs: Vec<&[u8]> = fonts.iter().map(|f| f.as_ref()).collect();
-                        let r = te::render(&data, format, &refs, &generated)
-                            .and_then(|b| te::write(&path, &b))
-                            .map(|()| (data.rows.len(), path));
-                        Msg::Table(telepad_app::grid::TableMsg::Exported(r))
-                    },
-                );
-                None
+                    .add_filter(format.title(), &[format.ext()]);
+                self.pick(Pick::Save, ask, move |rt, path| {
+                    let path = path?;
+                    let fonts = rt.win.pdf_fonts();
+                    rt.background(
+                        |e| Msg::Table(telepad_app::grid::TableMsg::Exported(Err(e))),
+                        move || {
+                            let generated = format!("Telepad · {} UTC", history::format_utc(now));
+                            let refs: Vec<&[u8]> = fonts.iter().map(|f| f.as_ref()).collect();
+                            let r = te::render(&data, format, &refs, &generated)
+                                .and_then(|b| te::write(&path, &b))
+                                .map(|()| (data.rows.len(), path));
+                            Msg::Table(telepad_app::grid::TableMsg::Exported(r))
+                        },
+                    );
+                    None
+                })
             }
             Effect::OpenUrl(url) => platform::open_url(&url).err().map(Msg::Notice),
             Effect::OpenFolder(dir) => platform::open_folder(&dir).err().map(Msg::Notice),

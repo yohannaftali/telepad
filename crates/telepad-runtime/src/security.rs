@@ -10,32 +10,13 @@ use telepad_core::security::{ioc, profiles};
 use telepad_core::store;
 
 use crate::Runtime;
+use crate::dialog::Pick;
 use crate::history_log::HistCmd;
 use crate::schedule::StrategyCmd;
 use crate::unix_now;
 
 /// Security jobs running at once (#237, #238, #240).
 pub(crate) const SEC_JOBS: usize = 4;
-
-/// Ask where, then write the IOC list.
-fn export_iocs(format: IocFormat, iocs: &[ioc::Ioc], now: i64) -> Option<Msg> {
-    let (ext, text) = match format {
-        IocFormat::Csv => ("csv", ioc::to_csv(iocs)),
-        IocFormat::Text => ("txt", ioc::to_plain(iocs)),
-        IocFormat::Stix => ("json", ioc::to_stix(iocs, now)),
-    };
-    let path = rfd::FileDialog::new()
-        .set_title("Export IOCs")
-        .set_file_name(format!("telepad-iocs.{ext}"))
-        .add_filter(ext, &[ext])
-        .save_file()?;
-    Some(Msg::Notice(
-        match telepad_core::table_export::write(&path, text.as_bytes()) {
-            Ok(()) => format!("Exported to {}", path.display()),
-            Err(e) => format!("Export failed: {e}"),
-        },
-    ))
-}
 
 impl Runtime {
     /// Security page effects (#235-#240).
@@ -139,31 +120,66 @@ impl Runtime {
                 saved(self.ws.as_ref()?.store.save_sec_host(&alias, &opts))
             }
             ScEffect::PickIocFile => {
-                let path = rfd::FileDialog::new()
+                let ask = rfd::AsyncFileDialog::new()
                     .set_title("Import IOCs (CSV, plain text or STIX 2.1 JSON)")
                     .add_filter("IOC lists", &["csv", "txt", "json"])
-                    .add_filter("All files", &["*"])
-                    .pick_file()?;
-                let name = path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                let r = match std::fs::metadata(&path) {
-                    Ok(md) if md.len() > 16 * 1024 * 1024 => {
-                        Err(format!("{name} is larger than 16 MiB"))
-                    }
-                    _ => std::fs::read(&path)
-                        .map(|b| {
-                            (
-                                ioc::import(&String::from_utf8_lossy(&b), &name),
-                                name.clone(),
-                            )
-                        })
-                        .map_err(|e| format!("{}: {e}", path.display())),
-                };
-                Some(Msg::Security(ScMsg::IocPicked(r)))
+                    .add_filter("All files", &["*"]);
+                self.pick(Pick::File, ask, |rt, path| {
+                    let path = path?;
+                    rt.background(
+                        |e| Msg::Security(ScMsg::IocPicked(Err(e))),
+                        move || {
+                            let name = path
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_default();
+                            let r = match std::fs::metadata(&path) {
+                                Ok(md) if md.len() > 16 * 1024 * 1024 => {
+                                    Err(format!("{name} is larger than 16 MiB"))
+                                }
+                                _ => std::fs::read(&path)
+                                    .map(|b| {
+                                        (
+                                            ioc::import(&String::from_utf8_lossy(&b), &name),
+                                            name.clone(),
+                                        )
+                                    })
+                                    .map_err(|e| format!("{}: {e}", path.display())),
+                            };
+                            Msg::Security(ScMsg::IocPicked(r))
+                        },
+                    );
+                    None
+                })
             }
-            ScEffect::ExportIocs { format, iocs, now } => export_iocs(format, &iocs, now),
+            ScEffect::ExportIocs { format, iocs, now } => {
+                let ext = match format {
+                    IocFormat::Csv => "csv",
+                    IocFormat::Text => "txt",
+                    IocFormat::Stix => "json",
+                };
+                let ask = rfd::AsyncFileDialog::new()
+                    .set_title("Export IOCs")
+                    .set_file_name(format!("telepad-iocs.{ext}"))
+                    .add_filter(ext, &[ext]);
+                self.pick(Pick::Save, ask, move |rt, path| {
+                    let path = path?;
+                    rt.background(Msg::Notice, move || {
+                        let text = match format {
+                            IocFormat::Csv => ioc::to_csv(&iocs),
+                            IocFormat::Text => ioc::to_plain(&iocs),
+                            IocFormat::Stix => ioc::to_stix(&iocs, now),
+                        };
+                        Msg::Notice(
+                            match telepad_core::table_export::write(&path, text.as_bytes()) {
+                                Ok(()) => format!("Exported to {}", path.display()),
+                                Err(e) => format!("Export failed: {e}"),
+                            },
+                        )
+                    });
+                    None
+                })
+            }
             ScEffect::Approve { alias, items } => {
                 self.strategy_send(StrategyCmd::Approve(alias, items))
             }

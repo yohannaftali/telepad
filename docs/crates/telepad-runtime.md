@@ -14,7 +14,7 @@
 |---|---|
 | Kind | library (`telepad_runtime`) |
 | Used by | [`telepad-gui`](telepad-gui.md) |
-| Depends on | `telepad-core`, `telepad-app`, `rfd`, `arboard` — **never GPUI or another GUI toolkit** |
+| Depends on | `telepad-core`, `telepad-app`, `rfd`, `raw-window-handle`, `arboard` — **never GPUI or another GUI toolkit** |
 | Size | ~5 000 lines |
 | Tests | `cargo test -p telepad-runtime`; the live ones (`live_*`: undo, move, preview, thumbnails, transfer queue) need `TELEPAD_TEST_SSH` and run in CI's `files-live` job |
 
@@ -22,7 +22,7 @@
 
 - **It is the only code of the app that touches the outside world** (database, ssh, network,
   files, clipboard, OS). Slow work runs on threads; **the UI thread never waits on ssh or the
-  network**. Native file dialogs (`rfd`) are the one allowed blocking call: they are modal by nature.
+  network**. Native file dialogs do not block either: see [File dialogs](#file-dialogs).
 - **It changes no state**: results go back as `Msg`s through `update()`.
 - **What it needs from a window goes into the `Window` trait**, nothing else.
 
@@ -32,6 +32,7 @@
 |---|---|
 | `src/lib.rs` | `Window`, `Runtime` (start, `frame`, `dispatch`, `run`: the quick effects and the way to the others), `background`, `spawn` |
 | `src/rdp.rs`, `src/inventory.rs` | Remote Desktop effects (open, settings, saved password); hosts, groups, import and export |
+| `src/dialog.rs` | Native file dialogs: `Runtime::pick`, `Dialog` (#337) |
 | `src/files.rs` | File windows: `run_files`, with `files/connection.rs` (the worker that lists, loads and saves), `look.rs` (previews, search, sizes, checksums), `archive.rs`, `copies.rs` (transfers, rsync, Synchronize) |
 | `src/file_workers.rs` | Threads of a file window: browse worker (`FileJob`), thumbnails, previews, extra logins of a transfer, verify, disk use |
 | `src/db.rs` | Database windows: `DbWorker`, `run_db`, one job after the other (`db_job`), dumps; `db/connection.rs` (the worker), `db/files.rs` (exports, imports, SQL files) |
@@ -53,6 +54,7 @@ pub trait Window: Send + Sync {
     fn repaint(&self);                       // a result is there: call frame() and draw
     fn focused(&self) -> bool;               // notifications only when it is not (#256)
     fn copy_text(&self, text: String);
+    fn open_dialog(&self, dialog: Dialog);   // later, when nothing is borrowed (#337)
     fn close(&self);                         // the updated Telepad has started
     fn pdf_fonts(&self) -> Vec<Arc<[u8]>>;   // the fonts it draws with, for PDF exports
 }
@@ -61,6 +63,29 @@ pub trait Window: Send + Sync {
 It is called from any thread. A new window implements it (GPUI: `telepad-gui/src/core.rs`), makes
 a `State`, calls `Runtime::start`, then `frame` and `dispatch` as below, and on exit `flush_prefs`,
 `flush_history`, `flush_strategy` and `shutdown`. The tests use `NoWindow`.
+
+## File dialogs
+
+A native dialog runs a message loop of its own, and on Windows that loop also runs GPUI's tasks. Opened
+inside `dispatch`, while the app is borrowed, the next task borrows it again and the process ends (#337). So:
+
+```rust
+let ask = rfd::AsyncFileDialog::new().set_title("Export history");
+self.pick(Pick::Save, ask, move |rt, path| {   // None: cancelled
+    let path = path?;
+    rt.background(Msg::Notice, move || Msg::Notice(write(&path)));
+    None
+})
+```
+
+1. `pick` keeps what follows the choice and gives the window a `Dialog`; `dispatch` returns at once.
+2. The window calls `dialog.over(window)` and `dialog.open()` on its own thread, outside every update, and
+   awaits the future in the background (`telepad-gui/src/core.rs`, `Ask::Dialog`).
+3. The choice comes through a channel; the next `frame` runs what follows. It is on the UI thread, so files are
+   read and written in `background`.
+
+One dialog at a time: a second `pick` is cancelled with a notice. A `Dialog` dropped without an answer counts as
+cancelled. Tests answer with `Dialog::choose`. `clippy.toml` refuses the blocking `rfd::FileDialog`.
 
 ## Runtime
 

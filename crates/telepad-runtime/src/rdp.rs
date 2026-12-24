@@ -120,37 +120,52 @@ impl Runtime {
                 None
             }
             Effect::PickRdpFile => {
-                let path = rfd::FileDialog::new()
+                let ask = rfd::AsyncFileDialog::new()
                     .set_title("Remote Desktop file")
-                    .add_filter("Remote Desktop", &["rdp"])
-                    .pick_file()?;
-                let r = std::fs::metadata(&path)
-                    .map_err(|e| e.to_string())
-                    .and_then(|m| {
-                        if m.len() > 1 << 20 {
-                            Err("too large for a .rdp file".to_string())
-                        } else {
-                            std::fs::read(&path).map_err(|e| e.to_string())
-                        }
-                    })
-                    .map(|b| {
-                        telepad_core::rdp::RdpSettings::parse(&telepad_core::rdp::decode_file(&b))
-                    })
-                    .map_err(|e| format!("Cannot read {}: {e}", path.display()));
-                Some(Msg::RdpPicked(r))
+                    .add_filter("Remote Desktop", &["rdp"]);
+                self.pick(Pick::File, ask, |rt, path| {
+                    let path = path?;
+                    rt.background(
+                        |e| Msg::RdpPicked(Err(e)),
+                        move || {
+                            let r = std::fs::metadata(&path)
+                                .map_err(|e| e.to_string())
+                                .and_then(|m| {
+                                    if m.len() > 1 << 20 {
+                                        Err("too large for a .rdp file".to_string())
+                                    } else {
+                                        std::fs::read(&path).map_err(|e| e.to_string())
+                                    }
+                                })
+                                .map(|b| {
+                                    telepad_core::rdp::RdpSettings::parse(
+                                        &telepad_core::rdp::decode_file(&b),
+                                    )
+                                })
+                                .map_err(|e| format!("Cannot read {}: {e}", path.display()));
+                            Msg::RdpPicked(r)
+                        },
+                    );
+                    None
+                })
             }
             Effect::ExportRdp { alias, text } => {
-                let path = rfd::FileDialog::new()
+                let ask = rfd::AsyncFileDialog::new()
                     .set_title("Save Remote Desktop file")
                     .set_file_name(format!("{alias}.rdp"))
-                    .add_filter("Remote Desktop", &["rdp"])
-                    .save_file()?;
-                Some(Msg::Notice(
-                    match std::fs::write(&path, telepad_core::rdp::encode_file(&text)) {
-                        Ok(()) => format!("Saved {}", path.display()),
-                        Err(e) => format!("Cannot write {}: {e}", path.display()),
-                    },
-                ))
+                    .add_filter("Remote Desktop", &["rdp"]);
+                self.pick(Pick::Save, ask, move |rt, path| {
+                    let path = path?;
+                    rt.background(Msg::Notice, move || {
+                        Msg::Notice(
+                            match std::fs::write(&path, telepad_core::rdp::encode_file(&text)) {
+                                Ok(()) => format!("Saved {}", path.display()),
+                                Err(e) => format!("Cannot write {}: {e}", path.display()),
+                            },
+                        )
+                    });
+                    None
+                })
             }
             other => {
                 debug_assert!(false, "not here: {other:?}");

@@ -41,6 +41,7 @@ yourself with `cargo audit --deny unmaintained --deny unsound`.
 | [async-channel](#async-channel) | gui | results of threads to the window |
 | [pulldown-cmark](#pulldown-cmark) | domain | Markdown in the file preview and the editor |
 | [rfd](#rfd) | runtime | native open / save file dialogs |
+| [raw-window-handle](#raw-window-handle) | runtime | the window a file dialog belongs to |
 | [arboard](#arboard) | runtime | system clipboard |
 | [rusqlite](#rusqlite) | core | `telepad.db`, `preference.db`, `history.db`, `update.db` |
 | [serde / serde_json](#serde-and-serde_json) | core, check | JSON import / export, `--json`, Portainer API, saved facts |
@@ -122,14 +123,24 @@ device exists; same version as GPUI's, so nothing is added to the build.
 - **What:** "Rust File Dialog" — the operating system's native open / save / folder dialogs
   (Windows common dialogs, macOS `NSOpenPanel`, GTK / portal on Linux).
 - **Who:** `telepad-runtime`.
-- **Where:** `src/lib.rs` (`rfd::FileDialog::new()…pick_file()` / `save_file()`).
+- **Where:** `src/dialog.rs` (`Dialog`, `Runtime::pick`); each area builds its `rfd::AsyncFileDialog`.
 - **When:** choosing an IdentityFile, importing / exporting hosts, `.rdp` files, keys,
   database import / export files, table exports, the Host Management config file.
 - **Why:** users expect their own OS dialog (favourites, network drives, recent places);
   drawing our own would be worse and much more code.
-- **How:** a view returns a `Msg`, `update()` returns an `Effect::Pick…`, and the runtime opens
-  the dialog. It is the **one allowed blocking call on the UI thread** (dialogs are modal
-  anyway); views never call it.
+- **How:** a view returns a `Msg`, `update()` returns an `Effect::Pick…`, and the runtime prepares
+  the dialog with `Runtime::pick`. The window opens it when nothing of it is borrowed; the blocking
+  `rfd::FileDialog` would end Telepad (#337) and is refused by `clippy.toml`. Views never call it.
+
+### raw-window-handle
+
+- **What:** the traits by which Rust windows give their native handle.
+- **Who:** `telepad-runtime`.
+- **Where:** `src/dialog.rs` (`Dialog::over`).
+- **When:** a file dialog opens.
+- **Why:** `rfd` takes the owner window by these traits; so the dialog stays in front of Telepad and
+  the runtime still knows no GUI toolkit. `rfd` and GPUI bring the library anyway.
+- **How:** the GPUI window passes itself: `dialog.over(window)`.
 
 ### arboard
 

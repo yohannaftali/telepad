@@ -2939,6 +2939,7 @@ also pauses automatic installs until the next start.
 | `no common SSH algorithm (legacy host)` | Add e.g. `KexAlgorithms +diffie-hellman-group1-sha1` under **Other ssh options**. |
 | Sensors: `ipmitool not installed` / `sudo rule missing` | Use **Set up BMC access…** on that host. |
 | My Computer Sensors: `this PC publishes no CPU or board temperatures to Windows` / `only the GPU is readable` | Expected on many desktop PCs: the board does not publish its temperatures to Windows, and reading them needs a hardware driver, which Telepad does not install ([Sensors on each computer](#sensors-on-each-computer)). |
+| `Another file dialog is still open` | Telepad shows one open / save dialog at a time. Finish or cancel the one that is open (it may be behind another program), then click again. |
 | Update check: `cannot reach GitHub` | No internet or a proxy blocks `api.github.com`; Telepad keeps working without updates. |
 | `Database from a newer Telepad` / `was upgraded by a newer Telepad` | A newer Telepad upgraded the database schema beyond what this copy supports. Your data is unchanged; click **Update Telepad** on that screen (or download the latest release) and restart. Newer databases with additive changes still open with a status-bar note (`database from a newer Telepad (schema n): some features need an update`) without touching the newer data. |
 

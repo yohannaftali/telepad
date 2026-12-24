@@ -10,4 +10,6 @@ repository.workspace = true
 telepad-core.workspace = true
 telepad-app.workspace = true
 rfd.workspace = true
+# The window a file dialog belongs to (rfd takes it by these traits).
+raw-window-handle.workspace = true
 arboard.workspace = true
