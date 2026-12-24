@@ -9146,14 +9146,14 @@ dependencies = [
 
 [[package]]
 name = "telepad-app"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "telepad-domain",
 ]
 
 [[package]]
 name = "telepad-check"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -9162,7 +9162,7 @@ dependencies = [
 
 [[package]]
 name = "telepad-core"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "aes 0.8.4",
  "argon2",
@@ -9219,7 +9219,7 @@ dependencies = [
 
 [[package]]
 name = "telepad-domain"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "encoding_rs",
  "minisign-verify",
@@ -9235,7 +9235,7 @@ dependencies = [
 
 [[package]]
 name = "telepad-gui"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "async-channel",
  "gpui-kit",
@@ -9250,7 +9250,7 @@ dependencies = [
 
 [[package]]
 name = "telepad-runtime"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "arboard",
  "raw-window-handle",

@@ -2,6 +2,11 @@
 
 Newest first.
 
+## [2026-12-24] — release 0.12.1
+- Since 0.12.0: file dialogs no longer close Telepad on Windows (#337)
+- #337 tested and merged with PR #338; CI on main green on Windows, macOS and Linux
+- No change of a database format: 0.12.0 and 0.12.1 open the same files
+
 ## [2026-12-24] — fix(runtime): file dialogs no longer close Telepad (#337)
 - On Windows Telepad ended a few seconds after a file dialog opened: the dialog ran inside `dispatch`, its message loop ran the one-second clock, which borrowed the app a second time
 - All 20 dialogs go through `Runtime::pick` (new `dialog.rs`): the window opens them when nothing is borrowed, owned by the Telepad window; the choice comes back in `frame`, files are read and written on a thread. One dialog at a time. `clippy.toml` refuses the blocking `rfd::FileDialog`; the rule in `AGENTS.md` changed with it

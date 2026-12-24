@@ -594,4 +594,4 @@ the updater sets the execute bit on `telepad-check` (`platform::make_executable`
 | #331 | fix(ui): windows of this computer do not reopen when the inventory has no hosts | closed | 2026-12-23 |
 | #332 | feat(local): uninstall a program from My Computer's Installed applications | closed | 2026-12-23 |
 | #333 | feat(local): Windows features on My Computer — see them and turn them on or off | closed | 2026-12-23 |
-| #337 | fix(runtime): Telepad closes by itself while a file dialog is open (Config, Export all…) | ready-for-review | 2026-12-24 |
+| #337 | fix(runtime): Telepad closes by itself while a file dialog is open (Config, Export all…) | closed | 2026-12-24 |

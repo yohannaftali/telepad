@@ -4,7 +4,7 @@ members = ["crates/telepad-domain", "crates/telepad-core", "crates/telepad-app",
 default-members = ["crates/telepad-gui", "crates/telepad-check"]
 
 [workspace.package]
-version = "0.12.0"
+version = "0.12.1"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/yohannaftali/telepad"
